@@ -102,8 +102,9 @@ def test_parse_detail_fixture() -> None:
     assert len(detail.images) == 7
 
 
-def test_newest_requests_the_date_descending_sort() -> None:
+def test_newest_keeps_the_robots_allowed_city_url() -> None:
     adapter = _adapter()
     query = adapter.queries(("malopolskie",))[0]
 
-    assert adapter.newest(query).url.endswith("?sort_by=date_desc")
+    # robots.txt disallows any URL with a sort_by query parameter.
+    assert "sort_by" not in adapter.newest(query).url

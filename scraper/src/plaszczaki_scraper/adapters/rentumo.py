@@ -83,8 +83,14 @@ class RentumoAdapter(BaseAdapter):
         return queries
 
     def newest(self, query: Query) -> Query:
-        """Rentumo's date-descending sort parameter."""
-        return query.with_param("sort_by", "date_desc")
+        """Keep Rentumo's plain city URL.
+
+        Its robots.txt carries ``Disallow: *?sort_by=*``, so the old
+        ``sort_by=date_desc`` sort made every search URL robots-blocked. City
+        pages are allowed and the runner falls back to scanning the configured
+        newest pages unsorted.
+        """
+        return query
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         tree = _document(html)
