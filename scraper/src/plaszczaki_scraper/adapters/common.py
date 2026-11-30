@@ -14,12 +14,13 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 from lxml import html as lxml_html
 
+from plaszczaki_scraper.models import OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
     parse_area,
@@ -52,6 +53,7 @@ STREET_RE = re.compile(
     r"\b(?:ul\.|ulica|al\.|aleja|os\.|pl\.|plac)\s*"
     r"[A-ZŻŹĆĄŚĘŁÓŃ][\wąćęłńóśźż.\- ]{1,45}?\s+\d+[A-Za-z]?"
     r"(?:\s*/\s*\d+[A-Za-z]?)?",
+    re.I,
 )
 STREET_PREFIX_RE = re.compile(r"^(?:ul\.|ulica|al\.|aleja|os\.|pl\.|plac)\s*", re.I)
 STREET_NUMBER_RE = re.compile(r"^(?P<name>.+?)\s+\d+[A-Za-z]?(?:/\d+[A-Za-z]?)?$")
@@ -94,6 +96,8 @@ PROPERTY_MARKERS: tuple[tuple[str, str], ...] = (
     ("kawalerka", "flat"),
     ("mieszkan", "flat"),
     ("lokal mieszkalny", "flat"),
+    ("lokalu mieszkaln", "flat"),
+    ("lokal mieszkaln", "flat"),
     ("lokal użytkow", "commercial"),
     ("lokal uzytkow", "commercial"),
     ("lokal usługow", "commercial"),
@@ -115,6 +119,7 @@ PROPERTY_MARKERS: tuple[tuple[str, str], ...] = (
     ("dzialk", "plot"),
     ("grunt", "plot"),
     ("ziemi", "plot"),
+    ("nieruchom", "other"),
 )
 
 OFFER_MARKERS: tuple[tuple[str, str], ...] = (
@@ -132,7 +137,7 @@ NON_PROPERTY_MARKERS = (
     "maszyn",
     "samochod",
     "pojazd",
-    "ruchomo",
+    "ruchomosci",
     "prawo autorskie",
     "wierzytelno",
     "wierzytelnos",
@@ -400,30 +405,37 @@ def find_case_number(raw: str) -> str | None:
     return text(match.group(1))
 
 
+_CITY_SUFFIX = r"(?:u|a|e|em|ie|owi|ach|ow|om|ami|ę|ą|y|i|ego|emu|ym|im|ich|ymi|imi)?"
+_FINAL_VOWELS = "aąeęioóuy"
+
+
 def find_city(raw: str, regions: RegionRegistry) -> str | None:
     """Find a configured city name in free text, tolerating inflection.
 
-    ``Krakowie`` matches ``Kraków`` by comparing a stem without the final
-    vowel, so prose like "położony w Krakowie" still resolves to the city.
+    ``Krakowie`` matches ``Kraków`` via a stem without the final vowel, but the
+    suffix must be one of the Polish locative endings.  That keeps
+    ``Tarnowskie Góry`` from matching ``Tarnów`` and ``nad Wisłą`` from matching
+    the town of ``Wisła``.
     """
-    normalized = f" {normalize_text(raw)} "
-    candidates: list[tuple[int, str]] = []
+    normalized = normalize_text(raw)
+    candidates: list[tuple[int, int, str]] = []
     for region in regions.config.regions.values():
         for city in region.cities:
             key = normalize_text(city)
             if len(key) < 4:
                 continue
-            index = normalized.find(f" {key}")
-            if index == -1 and len(key) >= 5:
-                index = normalized.find(f" {key[:-1]}")
-                if index == -1 and len(key) >= 6:
-                    index = normalized.find(key[:5])
-            if index != -1:
-                candidates.append((index, city))
+            stem = key[:-1] if key[-1] in _FINAL_VOWELS else key
+            alternatives = [re.escape(key)]
+            if len(key) >= 5:
+                alternatives.append(f"{re.escape(stem)}{_CITY_SUFFIX}")
+            pattern = re.compile(rf"(?<!nad )\b(?:{'|'.join(alternatives)})\b")
+            match = pattern.search(normalized)
+            if match is not None:
+                candidates.append((match.start(), -len(city), city))
     if not candidates:
         return None
-    candidates.sort(key=lambda pair: (pair[0], -len(pair[1])))
-    return candidates[0][1]
+    candidates.sort()
+    return candidates[0][2]
 
 
 def find_voivodeship(raw: str, regions: RegionRegistry) -> str | None:
@@ -431,24 +443,25 @@ def find_voivodeship(raw: str, regions: RegionRegistry) -> str | None:
     for region in regions.config.regions.values():
         names = {normalize_text(region.id), normalize_text(region.name)}
         names.update(normalize_text(alias) for alias in region.aliases)
-        if any(name and name in normalized for name in names):
-            return region.id
+        for name in names:
+            if name and re.search(rf"\b{re.escape(name)}\b", normalized):
+                return region.id
     return None
 
 
-def property_type_from_text(raw: str, fallback: str = "other") -> str:
+def property_type_from_text(raw: str, fallback: PropertyType = "other") -> PropertyType:
     normalized = normalize_text(raw)
     for marker, kind in PROPERTY_MARKERS:
         if normalize_text(marker) in normalized:
-            return kind
+            return cast(PropertyType, kind)
     return fallback
 
 
-def offer_type_from_text(raw: str, fallback: str = "other") -> str:
+def offer_type_from_text(raw: str, fallback: OfferType = "other") -> OfferType:
     normalized = normalize_text(raw)
     for marker, kind in OFFER_MARKERS:
         if normalize_text(marker) in normalized:
-            return kind
+            return cast(OfferType, kind)
     return fallback
 
 

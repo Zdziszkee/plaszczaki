@@ -157,7 +157,7 @@ area, location and auction date. `pge` reads the public
 `datahub.gkpge.pl/api/geo/property` feed with `voivodeshipCode=12/24`; the feed
 already contains coordinates, address, price and area, so no detail hydration
 is needed. The DGLP Lasów Państwowych PDF index is catalogued as `planned` and
-still needs the PDF lane.
+still needs a dedicated parser for its several art. 40a table layouts.
 
 `geocode` drains the street-level geocoding queue in
 `data/cache/geocode.db` with Nominatim at 1 req/s. Queries are structured

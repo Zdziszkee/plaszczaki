@@ -12,14 +12,16 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import Query, SearchPage
 from plaszczaki_scraper.adapters.common import (
     detail_facts,
     find_area,
     find_city,
     find_price,
+    find_street,
     find_voivodeship,
     is_property_listing,
     iter_pages_urls,
@@ -151,16 +153,25 @@ class HtmlSourceAdapter:
 
     def _summary(
         self,
-        anchor: object,
+        anchor: Any,
         url: str,
         external_id: str,
         query: Query,
     ) -> Listing | None:
         card = self._card(anchor)
         raw = text(card) or ""
-        heading = text(card.xpath(".//h1 | .//h2 | .//h3"))
-        title = heading if heading and len(heading) >= 10 else text(anchor)
-        title = title or heading or external_id
+        anchor_text = text(anchor)
+        heading = text(card.xpath(".//h1 | .//h2 | .//h3 | .//h4"))
+        alt = text(card.xpath(".//img/@alt | .//img/@title | .//a/@title"))
+        if heading and len(heading) >= 8:
+            title = heading
+        elif alt and len(alt) >= 8:
+            title = alt
+        else:
+            title = anchor_text or heading or alt
+        if title and re.fullmatch(r"[\d\s/]+", title):
+            title = alt or heading or title
+        title = title or external_id
         if not title:
             return None
         if self.require_property and not is_property_listing(f"{title} {raw}"):
@@ -169,14 +180,40 @@ class HtmlSourceAdapter:
         if any(normalize_text(keyword) in normalized for keyword in self.exclude_keywords):
             return None
 
-        city = self.fixed_city or find_city(f"{title} {raw} {url}", self.regions)
+        city = self.fixed_city or find_city(title, self.regions) or find_city(url, self.regions)
+        if city is None:
+            location = text(
+                card.xpath(
+                    ".//*[contains(@class,'location') or contains(@class,'city') "
+                    "or contains(@class,'miejscow') or contains(@class,'lokalizacja')]",
+                ),
+            )
+            if location:
+                city = find_city(location, self.regions)
+        if city is None and (
+            find_street(raw) is not None
+            or re.search(r"\b(?:gmina|miejscowosc|lokalizacja|adres)\b", normalize_text(raw))
+        ):
+            city = find_city(raw, self.regions)
         voivodeship = self.fixed_voivodeship or find_voivodeship(raw, self.regions)
+        if (
+            voivodeship is None
+            and self.region_specs
+            and query.region in self.regions.config.regions
+        ):
+            voivodeship = query.region
         price = find_price(raw)
         area = find_area(raw)
         property_type = property_type_from_text(f"{title} {raw}", query.property_type)
-        offer_type = offer_type_from_text(title, query.offer_type)
+        offer_type = offer_type_from_text(f"{title} {raw}", query.offer_type)
         if offer_type == "other":
             offer_type = query.offer_type
+        price_kind = "call" if price is None else "asking"
+        if price is not None and re.search(
+            r"(cena wywolawcza|licytacj|przetarg)",
+            normalize_text(raw),
+        ):
+            price_kind = "starting"
 
         return Listing(
             source_id=self.source_id,
@@ -186,7 +223,7 @@ class HtmlSourceAdapter:
             offer_type=offer_type,
             property_type=property_type,
             market="secondary",
-            price_kind="call" if price is None else "asking",
+            price_kind=price_kind,
             price_unit="monthly" if offer_type in {"rent", "lease"} else "total",
             price_pln=price,
             area_m2=area,
@@ -196,25 +233,25 @@ class HtmlSourceAdapter:
             extra={"list_text": raw[:1500]},
         )
 
-    def _card(self, anchor: object) -> object:
+    def _card(self, anchor: Any) -> Any:
         node = anchor
-        best = getattr(anchor, "getparent", lambda: None)()
-        for _ in range(5):
+        best: Any = getattr(anchor, "getparent", lambda: None)()
+        for _ in range(6):
             node = getattr(node, "getparent", lambda: None)()
             if node is None:
                 break
             classes = node.get("class") or ""
             raw = text(node) or ""
-            if _CARD_CLASS.search(classes) and len(raw) <= 2000:
-                return node
-            if 20 <= len(raw) <= 1500 and (
+            matches_class = bool(_CARD_CLASS.search(classes)) and len(raw) <= 1500
+            has_fact = 20 <= len(raw) <= 1200 and (
                 find_price(raw) is not None or find_area(raw) is not None
-            ):
+            )
+            if matches_class or has_fact:
                 best = node
         return best if best is not None else anchor
 
     @staticmethod
-    def _looks_empty(document: object) -> bool:
+    def _looks_empty(document: Any) -> bool:
         normalized = normalize_text(visible_text(document))[:4000]
         return "brak ofert" in normalized or "brak ogloszen" in normalized
 
@@ -278,12 +315,15 @@ class HtmlSourceAdapter:
         if not segments:
             return None
         last = segments[-1]
-        match = _LONG_DIGITS.search(last)
-        if match is None and len(segments) >= 2:
-            match = _LONG_DIGITS.search(segments[-2])
-        if match is not None:
-            return match.group(1)
-        return re.sub(r"[^a-z0-9]+", "-", last.lower()).strip("-") or None
+        trailing = re.search(r",(\d+)$", last)
+        if trailing is not None:
+            return trailing.group(1)
+        if re.fullmatch(r"\d+", last):
+            return last
+        if len(segments) >= 2 and re.fullmatch(r"\d+", segments[-2]):
+            return segments[-2]
+        slug = re.sub(r"[^a-z0-9]+", "-", last.lower()).strip("-")
+        return slug or None
 
 
 class StaticHtmlAdapter(HtmlSourceAdapter):

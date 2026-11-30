@@ -30,13 +30,14 @@
 			"label": "Allegro Nieruchomości",
 			"kind": "portal",
 			"tier": 1,
-			"status": "planned",
+			"status": "blocked",
 			"enabled": false,
 			"urls": [
 				"https://allegro.pl/dzial/nieruchomosci"
 			],
-			"notes": "DataDome challenge clears in Patchright Chromium stealth (HTTP 200, 221 links, no challenge on 2026-11-26); adapter not written yet.",
-			"last_verified": "2026-11-30"
+			"notes": "DataDome returns 403 through Patchright stealth on 2026-11-30; there is no public API without OAuth.",
+			"last_verified": "2026-11-30",
+			"blocker": "waf"
 		},
 		{
 			"id": "allegrolokalnie",
@@ -224,13 +225,22 @@
 			"label": "Kazo",
 			"kind": "portal",
 			"tier": 1,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://kazo.pl"
 			],
-			"notes": "No coordinates anywhere; detail pages only expose BreadcrumbList JSON-LD and no map/marker data.",
-			"last_verified": "2026-11-25"
+			"notes": "Server-rendered listing cards; the detail title/slug and page text carry the street address; the geocoder resolves coordinates.",
+			"adapter": "kazo",
+			"refresh_minutes": 180,
+			"rps": 1.0,
+			"incremental": false,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "kupbezposrednio",
@@ -567,13 +577,22 @@
 			"label": "Szukam Nieruchomości",
 			"kind": "commercial",
 			"tier": 2,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://www.szukam-nieruchomosci.com"
 			],
-			"notes": "Commercial classifieds only; main listings have no coordinates; /oferty/mieszkania and /oferty/domy return 404.",
-			"last_verified": "2026-11-25"
+			"notes": "Commercial leaf categories under /oferty/* with /page/N/ pagination; detail pages carry the street address.",
+			"adapter": "szukam-nieruchomosci",
+			"refresh_minutes": 180,
+			"rps": 0.5,
+			"incremental": false,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "tabelaofert",
@@ -646,13 +665,22 @@
 			"label": "Działki na Sprzedaż",
 			"kind": "commercial",
 			"tier": 3,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://dzialkinasprzedaz.pl"
 			],
-			"notes": "City paths only; detail street address not verified.",
-			"last_verified": "2026-11-25"
+			"notes": "Category cards under /ogloszenia/*; detail pages expose the street address; the geocoder resolves coordinates.",
+			"adapter": "dzialkinasprzedaz",
+			"refresh_minutes": 360,
+			"rps": 0.5,
+			"incremental": false,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "dglp",
@@ -664,8 +692,9 @@
 			"urls": [
 				"https://www.gov.pl/web/dglp/nieruchomosci-przeznaczone-do-sprzedazy"
 			],
-			"notes": "DGLP publication index; year pages list PDF attachments (art. 40a wykazy) for RDLP/nadleśnictwa. The PDF lane can parse them; the adapter still needs the RDLP Kraków/Katowice filter. There is no HTML listing feed.",
-			"last_verified": "2026-11-26"
+			"notes": "Year pages under /web/dglp/rok-* list RDLP Katowice/Kraków art. 40a wykazy as PDFs. The PDFs use several table layouts, so the adapter still needs a dedicated column parser before it can be enabled.",
+			"refresh_minutes": 1440,
+			"last_verified": "2026-11-30"
 		},
 		{
 			"id": "luksusowemieszkania",
@@ -694,13 +723,22 @@
 			"label": "LuxuryEstate",
 			"kind": "luxury",
 			"tier": 3,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://www.luxuryestate.com/pl/poland"
 			],
-			"notes": "AWS WAF script is loaded but not enforced; listing HTML embeds JSON with prices and lat/lng for 82 offers.",
-			"last_verified": "2026-11-25"
+			"notes": "tracking-hydration JSON on /pl/poland carries lat/lng, price, area and type; ?page=N pagination; details are hydrated for descriptions.",
+			"adapter": "luxuryestate",
+			"refresh_minutes": 180,
+			"rps": 0.5,
+			"incremental": true,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "magazyny-online",
@@ -923,13 +961,22 @@
 			"label": "KBS Bank Nieruchomości",
 			"kind": "government",
 			"tier": 4,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://www.kbsbank.com.pl/nasz-bank/nieruchomosci-i-wierzytelnosci-na-sprzedaz"
 			],
-			"notes": "Sale/lease PDFs carry a text layer with street addresses; the PDF lane plus the geocoder can resolve coordinates.",
-			"last_verified": "2026-11-30"
+			"notes": "Prose page plus one PDF regulation per property; the PDF text carries the address and usable/land area; price stays call when absent.",
+			"adapter": "kbsbank",
+			"refresh_minutes": 1440,
+			"rps": 0.5,
+			"incremental": false,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": false,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "komornik",
@@ -959,13 +1006,22 @@
 			"label": "Komunikaty",
 			"kind": "auction",
 			"tier": 4,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://www.komunikaty.pl"
 			],
-			"notes": "No coordinates on detail pages.",
-			"last_verified": "2026-11-25"
+			"notes": "Property category lists under /ogloszenia/kategoria-nieruchomosci/N; detail notices carry the address and price.",
+			"adapter": "komunikaty",
+			"refresh_minutes": 180,
+			"rps": 0.5,
+			"incremental": true,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "kowr",
@@ -997,13 +1053,22 @@
 			"label": "Licytacje Syndyka",
 			"kind": "auction",
 			"tier": 4,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://licytacjesyndyka.pl"
 			],
-			"notes": "Regional /ogloszenia/{region}/ paths exist; street address and auction fields not yet implemented.",
-			"last_verified": "2026-11-25"
+			"notes": "Server-rendered announcement cards; /ogloszenie-<slug>/ details carry the address and starting price.",
+			"adapter": "licytacjesyndyka",
+			"refresh_minutes": 180,
+			"rps": 0.5,
+			"incremental": true,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "mapalicytacji",
@@ -1055,13 +1120,22 @@
 			"label": "Orlen Nieruchomości",
 			"kind": "government",
 			"tier": 4,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://www.orlen.pl/pl/dla-biznesu/przetargi-i-dostawy/przetargi/zbycie-nieruchomosci"
 			],
-			"notes": "PDF rows carry street addresses in a text layer; the PDF lane plus the geocoder can resolve coordinates, and region filtering happens on the parsed address.",
-			"last_verified": "2026-11-30"
+			"notes": "Announcement PDFs under /zbycie-nieruchomosci; each PDF is a table with location, voivodeship, area, starting price and deposit.",
+			"adapter": "orlen",
+			"refresh_minutes": 1440,
+			"rps": 0.4,
+			"incremental": false,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": false,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "otoprzetargi",
@@ -1148,13 +1222,22 @@
 			"label": "PKP Cargo",
 			"kind": "government",
 			"tier": 4,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://www.pkpcargo.com"
 			],
-			"notes": "Detail prose only; no coordinates.",
-			"last_verified": "2026-11-25"
+			"notes": "Single /nieruchomosci-pkp-cargo/ list of <li> property lines; the geocoder resolves the address.",
+			"adapter": "pkp-cargo",
+			"refresh_minutes": 1440,
+			"rps": 1.0,
+			"incremental": false,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": false,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "poczta-polska",
@@ -1183,26 +1266,44 @@
 			"label": "Portal Urzędowy",
 			"kind": "auction",
 			"tier": 4,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://portalurzedowy.pl"
 			],
-			"notes": "Nationwide category page only, no voivodeship filter; detail street address unverified.",
-			"last_verified": "2026-11-25"
+			"notes": "Municipal notices under /ogloszenia with ?strona=N pagination; detail pages carry the address and price.",
+			"adapter": "portalurzedowy",
+			"refresh_minutes": 180,
+			"rps": 0.5,
+			"incremental": true,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "smlokum",
 			"label": "SMLOKUM",
 			"kind": "government",
 			"tier": 4,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://www.smlokum.pl"
 			],
-			"notes": "Sosnowiec listings have descriptions but no coordinates.",
-			"last_verified": "2026-11-25"
+			"notes": "Joomla przetargi category (id=9); Sosnowiec flats and commercial units; detail articles carry the address.",
+			"adapter": "smlokum",
+			"refresh_minutes": 1440,
+			"rps": 0.5,
+			"incremental": false,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "srk",
@@ -1233,26 +1334,44 @@
 			"label": "Syndyk Licytacje",
 			"kind": "auction",
 			"tier": 4,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://syndyk-licytacje.pl"
 			],
-			"notes": "No coordinates on detail pages.",
-			"last_verified": "2026-11-25"
+			"notes": "WordPress category /category/nieruchomosci/ with /page/N/ pagination; post text carries the street address.",
+			"adapter": "syndyk-licytacje",
+			"refresh_minutes": 180,
+			"rps": 1.0,
+			"incremental": true,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "syndyk-org",
 			"label": "Syndyk.org",
 			"kind": "auction",
 			"tier": 4,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://syndyk.org/sprzedaz"
 			],
-			"notes": "Server-rendered bankruptcy-sale notices with street addresses in the text; the geocoder can resolve coordinates.",
-			"last_verified": "2026-11-30"
+			"notes": "Kadence/WordPress cards; detail text carries the street address and starting price; the geocoder resolves coordinates.",
+			"adapter": "syndyk-org",
+			"refresh_minutes": 180,
+			"rps": 1.0,
+			"incremental": true,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "syndykaukcje",
@@ -1281,26 +1400,36 @@
 			"label": "Syndyk Sprzeda",
 			"kind": "auction",
 			"tier": 4,
-			"status": "planned",
+			"status": "blocked",
 			"enabled": false,
 			"urls": [
 				"https://www.syndyksprzeda.com"
 			],
-			"notes": "No coordinates on detail pages.",
-			"last_verified": "2026-11-25"
+			"notes": "Wix single-page app; listings are not in the server HTML and there is no public data API.",
+			"last_verified": "2026-11-30",
+			"blocker": "spa"
 		},
 		{
 			"id": "syndyksprzedaje",
 			"label": "Syndyk Sprzedaje",
 			"kind": "auction",
 			"tier": 4,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://syndyksprzedaje.pl"
 			],
-			"notes": "No coordinates on detail pages.",
-			"last_verified": "2026-11-25"
+			"notes": "Server-rendered cards; /ogloszenie/<id>-<slug> details carry the city and price.",
+			"adapter": "syndyksprzedaje",
+			"refresh_minutes": 180,
+			"rps": 1.0,
+			"incremental": true,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "tauron",
@@ -1329,13 +1458,22 @@
 			"label": "Tu Zamieszkam",
 			"kind": "auction",
 			"tier": 4,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://tu-zamieszkam.pl/przetargi"
 			],
-			"notes": "No coordinates on detail pages.",
-			"last_verified": "2026-11-25"
+			"notes": "Region tender pages /przetargi/wojewodztwo/{region} with ?strona=N pagination; detail pages carry the address and auction date.",
+			"adapter": "tu-zamieszkam",
+			"refresh_minutes": 180,
+			"rps": 0.5,
+			"incremental": true,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "zgm-gliwice",

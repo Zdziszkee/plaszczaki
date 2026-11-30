@@ -16,6 +16,37 @@ from plaszczaki_scraper.regions import RegionRegistry
 
 _ADAPTERS: dict[str, tuple[str, str]] = {
     "adresowo": ("plaszczaki_scraper.adapters.adresowo", "AdresowoAdapter"),
+    "dglp": ("plaszczaki_scraper.adapters.dglp", "DglpAdapter"),
+    "dzialkinasprzedaz": (
+        "plaszczaki_scraper.adapters.dzialkinasprzedaz",
+        "DzialkinasprzedazAdapter",
+    ),
+    "kazo": ("plaszczaki_scraper.adapters.kazo", "KazoAdapter"),
+    "kbsbank": ("plaszczaki_scraper.adapters.kbsbank", "KbsbankAdapter"),
+    "komunikaty": ("plaszczaki_scraper.adapters.komunikaty", "KomunikatyAdapter"),
+    "licytacjesyndyka": (
+        "plaszczaki_scraper.adapters.licytacjesyndyka",
+        "LicytacjeSyndykaAdapter",
+    ),
+    "luxuryestate": ("plaszczaki_scraper.adapters.luxuryestate", "LuxuryEstateAdapter"),
+    "orlen": ("plaszczaki_scraper.adapters.orlen", "OrlenAdapter"),
+    "pkp-cargo": ("plaszczaki_scraper.adapters.pkp_cargo", "PkpCargoAdapter"),
+    "portalurzedowy": (
+        "plaszczaki_scraper.adapters.portalurzedowy",
+        "PortalUrzedowyAdapter",
+    ),
+    "smlokum": ("plaszczaki_scraper.adapters.smlokum", "SmlokumAdapter"),
+    "syndyk-licytacje": (
+        "plaszczaki_scraper.adapters.syndyk_licytacje",
+        "SyndykLicytacjeAdapter",
+    ),
+    "syndyk-org": ("plaszczaki_scraper.adapters.syndyk_org", "SyndykOrgAdapter"),
+    "syndyksprzedaje": (
+        "plaszczaki_scraper.adapters.syndyksprzedaje",
+        "SyndyksprzedajeAdapter",
+    ),
+    "szukam-nieruchomosci": ("plaszczaki_scraper.adapters.szukam", "SzukamAdapter"),
+    "tu-zamieszkam": ("plaszczaki_scraper.adapters.tu_zamieszkam", "TuZamieszkamAdapter"),
     "allegrolokalnie": (
         "plaszczaki_scraper.adapters.allegrolokalnie",
         "AllegrolokalnieAdapter",
