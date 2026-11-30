@@ -44,6 +44,14 @@ class LLMConfigError(RuntimeError):
     """Raised when the LLM lane is missing configuration."""
 
 
+class LLMStatusError(RuntimeError):
+    """Raised when a chat completion returns a non-200 status."""
+
+    def __init__(self, status: int, text: str) -> None:
+        super().__init__(f"LLM HTTP {status}: {text[:200]}")
+        self.status = status
+
+
 @dataclass(frozen=True, slots=True)
 class ModelInfo:
     id: str
@@ -203,12 +211,14 @@ def chat(
 
 def check_models(
     *,
-    limit: int = 10,
+    limit: int | None = None,
     timeout: float = DEFAULT_TIMEOUT,
 ) -> dict[str, Any]:
-    """Try each free model with a tiny JSON extraction request."""
+    """Try every free model with a tiny JSON extraction request."""
     models = fetch_models(timeout=timeout)
-    candidates = free_models(models)[:limit]
+    candidates = free_models(models)
+    if limit is not None:
+        candidates = candidates[:limit]
     key = api_key()
 
     results: list[dict[str, Any]] = []

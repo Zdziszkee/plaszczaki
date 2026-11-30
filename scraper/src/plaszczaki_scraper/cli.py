@@ -448,7 +448,12 @@ def _parser() -> argparse.ArgumentParser:
     llm_sub = llm.add_subparsers(dest="llm_command", required=True)
     llm_sub.add_parser("models", help="list free models and their capabilities")
     check = llm_sub.add_parser("check", help="try free models with a tiny JSON request")
-    check.add_argument("--limit", type=int, default=10)
+    check.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="check at most N free models (default: every available free model)",
+    )
     check.add_argument("--timeout", type=float, default=60.0)
     enrich = llm_sub.add_parser("enrich", help="extract objective facts from listing descriptions")
     enrich.add_argument("--limit", type=int, default=50)

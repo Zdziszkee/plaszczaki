@@ -333,6 +333,8 @@ unknown facts rather than failing the scrape.
 
 `llm enrich` extracts objective facts from public descriptions with any approved
 OpenCode Go `-free` model and caches them in `llm_job` under `extra.extracted_facts`.
+It walks the free-model chain in order and moves to the next available `-free`
+model whenever one fails, stopping only when every free model has been tried.
 No model training is performed. Set `OPENCODE_API_KEY` to enable the command.
 
 The scraper does not send email and needs no SMTP configuration. Alerts and any
@@ -350,9 +352,11 @@ python -m plaszczaki_scraper llm check
 
 Put `OPENCODE_API_KEY` in `~/.config/plaszczaki/scraper.env` (never in the repo).
 Free-tier models may be rejected from external clients; `llm check` reports which
-ones work. The default safe chain is `hy4-flash-free`,
-`deepseek-v4.1-flash-free`, then `beam-free`. Set
-`LLM_ALLOW_RETENTION_FREE_MODELS=true` to try the other free models.
+ones work and, by default, tests every available `-free` model. Enrichment tries
+each available free model in turn: a failing model is skipped for the rest of the
+run and the next one is used until the chain is exhausted. `LLM_MODEL_CHAIN`
+overrides the preferred order (comma-separated model ids); any remaining free
+models are appended after it. Retention terms of each provider still apply.
 
 ## Container
 

@@ -20,6 +20,7 @@ from plaszczaki_scraper.facts import extract_facts_database
 from plaszczaki_scraper.llm import (
     LLMConfigError,
     LLMResponse,
+    LLMStatusError,
     api_key,
     chat,
     fetch_models,
@@ -68,7 +69,7 @@ def _parse_object(text: str) -> dict[str, Any]:
 
 def _response_content(response: LLMResponse) -> str:
     if response.status != 200 or not response.body:
-        raise RuntimeError(f"LLM HTTP {response.status}: {response.text[:200]}")
+        raise LLMStatusError(response.status, response.text)
     choices = response.body.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         raise RuntimeError("LLM response has no choices")
@@ -95,7 +96,8 @@ def _cached_job(db: Any, input_hash: str) -> dict[str, Any] | None:
 
 
 def _job_models() -> list[str]:
-    return [model.id for model in free_models(fetch_models())[:4]]
+    """Every available ``-free`` chat model in preferred order."""
+    return [model.id for model in free_models(fetch_models())]
 
 
 def _save_job(
@@ -151,6 +153,53 @@ def _validate_features(payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _extract_with_chain(
+    db: Any,
+    *,
+    source_id: str,
+    url: str,
+    input_hash: str,
+    text: str,
+    models: list[str],
+    cursor: int,
+) -> tuple[dict[str, Any] | None, str, int, list[str]]:
+    """Try free models from ``cursor`` onwards until one answers.
+
+    A failed model is dropped for the rest of the run, so the next listing
+    starts from the next available free model instead of retrying a dead one.
+    """
+    errors: list[str] = []
+    index = cursor
+    while index < len(models):
+        candidate = models[index]
+        try:
+            response = chat(
+                model=candidate,
+                messages=[
+                    {"role": "system", "content": FEATURE_SYSTEM_PROMPT},
+                    {"role": "user", "content": text},
+                ],
+                max_tokens=700,
+                timeout=90.0,
+            )
+            payload = _validate_features(_parse_object(_response_content(response)))
+        except (RuntimeError, ValueError, httpx.HTTPError) as exc:
+            errors.append(f"{candidate}: {exc}")
+            index += 1
+            continue
+        _save_job(
+            db,
+            source_id=source_id,
+            url=url,
+            input_hash=input_hash,
+            model=candidate,
+            status="done",
+            response_json=payload,
+        )
+        return payload, candidate, index, errors
+    return None, "", index, errors
+
+
 def enrich_listings(
     db: Any,
     *,
@@ -179,10 +228,14 @@ def enrich_listings(
         "processed": 0,
         "enriched": 0,
         "failed": 0,
+        "skipped": 0,
         "models": models,
+        "model": None,
+        "exhausted": False,
         "dry_run": dry_run,
     }
     changed_ids: list[int] = []
+    cursor = 0
     for row in rows:
         report["processed"] += 1
         source_id, url = str(row["source_id"]), str(row["url"])
@@ -197,45 +250,34 @@ def enrich_listings(
         else:
             if dry_run:
                 continue
-            errors: list[str] = []
-            for candidate in models:
-                try:
-                    response = chat(
-                        model=candidate,
-                        messages=[
-                            {"role": "system", "content": FEATURE_SYSTEM_PROMPT},
-                            {"role": "user", "content": text},
-                        ],
-                        max_tokens=700,
-                        timeout=90.0,
-                    )
-                    payload = _validate_features(_parse_object(_response_content(response)))
-                    model = candidate
-                    _save_job(
-                        db,
-                        source_id=source_id,
-                        url=url,
-                        input_hash=input_hash,
-                        model=model,
-                        status="done",
-                        response_json=payload,
-                    )
-                    break
-                except (RuntimeError, ValueError, httpx.HTTPError) as exc:
-                    errors.append(f"{candidate}: {exc}")
+            if cursor >= len(models):
+                report["skipped"] += 1
+                report["exhausted"] = True
+                continue
+            payload, model, cursor, errors = _extract_with_chain(
+                db,
+                source_id=source_id,
+                url=url,
+                input_hash=input_hash,
+                text=text,
+                models=models,
+                cursor=cursor,
+            )
             if payload is None:
                 report["failed"] += 1
-                if models:
-                    _save_job(
-                        db,
-                        source_id=source_id,
-                        url=url,
-                        input_hash=input_hash,
-                        model=models[0],
-                        status="failed",
-                        error=" | ".join(errors)[:1000],
-                    )
+                _save_job(
+                    db,
+                    source_id=source_id,
+                    url=url,
+                    input_hash=input_hash,
+                    model=models[max(cursor - 1, 0)],
+                    status="failed",
+                    error=" | ".join(errors)[:1000],
+                )
+                if cursor >= len(models):
+                    report["exhausted"] = True
                 continue
+            report["model"] = model
         if dry_run:
             continue
         extra = json.loads(row["extra"]) if row["extra"] else {}
