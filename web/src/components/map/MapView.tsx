@@ -980,7 +980,7 @@ export default function MapView({
 				onRefresh={listings.refresh}
 			/>
 			{toggles.elevation && (
-				<Card className="pointer-events-none absolute top-[calc(4.5rem+env(safe-area-inset-top))] right-3 z-20 min-w-36 gap-0 bg-card/90 py-2 shadow-lg backdrop-blur md:top-auto md:right-4 md:bottom-16">
+				<Card className="pointer-events-none absolute right-4 bottom-16 z-20 hidden min-w-36 gap-0 bg-card/90 py-2 shadow-lg backdrop-blur md:flex">
 					<CardContent className="px-3">
 						<div className="text-xs text-muted-foreground">
 							Wysokość (n.p.m.)

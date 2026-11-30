@@ -290,6 +290,7 @@ function AlertsPage() {
 					type="button"
 					variant={mobilePane === "rules" ? "secondary" : "ghost"}
 					size="sm"
+					className="h-10 gap-1 px-1 text-xs"
 					onClick={() => setMobilePane("rules")}
 					aria-pressed={mobilePane === "rules"}
 				>
@@ -303,6 +304,7 @@ function AlertsPage() {
 					type="button"
 					variant={mobilePane === "editor" ? "secondary" : "ghost"}
 					size="sm"
+					className="h-10 gap-1 px-1 text-xs"
 					onClick={() => {
 						setTab("editor");
 						setMobilePane("editor");
@@ -316,6 +318,7 @@ function AlertsPage() {
 					type="button"
 					variant={mobilePane === "inbox" ? "secondary" : "ghost"}
 					size="sm"
+					className="h-10 gap-1 px-1 text-xs"
 					onClick={() => {
 						setTab("inbox");
 						setMobilePane("inbox");

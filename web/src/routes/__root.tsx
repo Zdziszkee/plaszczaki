@@ -74,8 +74,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 	const pathname = useRouterState({
 		select: (state) => state.location.pathname,
 	});
-	// Public auth screens are standalone: no site chrome, just the form.
-	const standalone = pathname === "/login" || pathname === "/register";
+	// Auth screens and the full-screen map render without site chrome.
+	const standalone =
+		pathname === "/login" || pathname === "/register" || pathname === "/map";
 
 	return (
 		<html lang="pl" className="dark" suppressHydrationWarning>
@@ -88,18 +89,20 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 				{!standalone && <Header />}
 				{children}
 				{!standalone && <Footer />}
-				<TanStackDevtools
-					config={{
-						position: "bottom-right",
-					}}
-					plugins={[
-						{
-							name: "Tanstack Router",
-							render: <TanStackRouterDevtoolsPanel />,
-						},
-						TanStackQueryDevtools,
-					]}
-				/>
+				{import.meta.env.DEV && (
+					<TanStackDevtools
+						config={{
+							position: "bottom-right",
+						}}
+						plugins={[
+							{
+								name: "Tanstack Router",
+								render: <TanStackRouterDevtoolsPanel />,
+							},
+							TanStackQueryDevtools,
+						]}
+					/>
+				)}
 				<Scripts />
 			</body>
 		</html>

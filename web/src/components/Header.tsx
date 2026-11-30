@@ -39,7 +39,7 @@ function NavLinks({ className }: { className?: string }) {
 						asChild
 						variant="ghost"
 						size="sm"
-						className="w-full justify-center md:w-auto"
+						className="w-full justify-center max-md:h-10 md:w-auto"
 					>
 						<Link
 							to={link.to}

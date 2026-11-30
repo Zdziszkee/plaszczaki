@@ -54,15 +54,19 @@ export default function ListingsStatus({
 				<>
 					{showTotalAll && (
 						<>
-							<span className="font-medium">
+							<span className="hidden font-medium sm:inline">
 								{totalAll.toLocaleString("pl-PL")} ofert łącznie
 							</span>
-							<span className="text-muted-foreground">·</span>
+							<span className="hidden text-muted-foreground sm:inline">·</span>
 						</>
 					)}
-					<span>{total.toLocaleString("pl-PL")} w widoku</span>
+					<span className="whitespace-nowrap">
+						{total.toLocaleString("pl-PL")} w widoku
+					</span>
 					{mode === "clusters" && total > 0 ? (
-						<span className="text-muted-foreground">· zgrupowane</span>
+						<span className="hidden text-muted-foreground sm:inline">
+							· zgrupowane
+						</span>
 					) : null}
 				</>
 			)}

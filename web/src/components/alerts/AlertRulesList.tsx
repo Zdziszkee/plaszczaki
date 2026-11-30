@@ -72,7 +72,7 @@ export default function AlertRulesList({
 				<CardDescription>
 					Wybierz regułę do edycji albo utwórz nową.
 				</CardDescription>
-				<Button type="button" size="sm" onClick={onNew} className="w-full">
+				<Button type="button" size="sm" onClick={onNew} className="h-10 w-full">
 					<PlusIcon data-icon="inline-start" />
 					Nowy alert
 				</Button>

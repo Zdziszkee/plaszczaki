@@ -190,8 +190,8 @@ export default function MapControls({
 							</Button>
 						</CardAction>
 					</CardHeader>
-					<CollapsibleContent className="flex min-h-0 flex-col gap-4 overflow-y-auto">
-						<CardContent className="min-h-0">
+					<CollapsibleContent className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain">
+						<CardContent className="min-h-0 shrink-0">
 							<FieldSet>
 								<FieldLegend variant="label" className="sr-only">
 									Warstwy mapy
@@ -227,7 +227,7 @@ export default function MapControls({
 							</FieldSet>
 						</CardContent>
 						{toggles.listings && (
-							<CardContent className="flex flex-col gap-3 border-t pt-4">
+							<CardContent className="flex shrink-0 flex-col gap-3 border-t pt-4">
 								<div className="flex items-center justify-between">
 									<span className="text-xs font-medium text-muted-foreground">
 										Filtry ofert
@@ -260,7 +260,7 @@ export default function MapControls({
 													key={option.countKey}
 													variant={active ? "default" : "outline"}
 													size="xs"
-													className="w-full"
+													className="h-9 w-full"
 													aria-pressed={active}
 													onClick={() =>
 														onFiltersChange({
@@ -290,7 +290,7 @@ export default function MapControls({
 													key={option.label}
 													variant={active ? "default" : "outline"}
 													size="xs"
-													className="w-full"
+													className="h-9 w-full"
 													aria-pressed={active}
 													onClick={() =>
 														onFiltersChange({
@@ -409,7 +409,7 @@ export default function MapControls({
 							</CardContent>
 						)}
 						{toggles.rcn && (
-							<CardContent className="flex flex-col gap-3 border-t pt-4">
+							<CardContent className="flex shrink-0 flex-col gap-3 border-t pt-4">
 								<div className="flex items-center justify-between">
 									<span className="text-xs font-medium text-muted-foreground">
 										Filtry RCN
