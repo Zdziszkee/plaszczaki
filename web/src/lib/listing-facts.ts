@@ -14,6 +14,7 @@ import {
 import {
 	getListingPenaltyValue,
 	getListingSignalValue,
+	getRawListingGeoDistance,
 } from "#/lib/ranking-engine";
 import { CITY_CENTERS } from "#/lib/ranking-spec";
 import type {
@@ -123,17 +124,28 @@ export function listingDistanceFacts(
 	return [
 		{
 			label: "Stacja kolejowa",
-			value: formatDistanceKm(geo?.rail_station ?? null),
+			value: formatDistanceKm(
+				getRawListingGeoDistance(listing, "rail_station"),
+			),
 			detail: geo?.rail_station_name ?? undefined,
 		},
 		{
 			label: "Stacja tramwajowa",
-			value: formatDistanceKm(geo?.tram_stop ?? null),
+			value: formatDistanceKm(getRawListingGeoDistance(listing, "tram_stop")),
 			detail: geo?.tram_stop_name ?? undefined,
 		},
-		{ label: "Jezioro / zbiornik", value: formatDistanceKm(geo?.lake ?? null) },
-		{ label: "Rzeka / strumień", value: formatDistanceKm(geo?.river ?? null) },
-		{ label: "Las", value: formatDistanceKm(geo?.forest ?? null) },
+		{
+			label: "Jezioro / zbiornik",
+			value: formatDistanceKm(getRawListingGeoDistance(listing, "lake")),
+		},
+		{
+			label: "Rzeka / strumień",
+			value: formatDistanceKm(getRawListingGeoDistance(listing, "river")),
+		},
+		{
+			label: "Las",
+			value: formatDistanceKm(getRawListingGeoDistance(listing, "forest")),
+		},
 		{ label: "Centrum miasta", value: centerLabel },
 	];
 }

@@ -78,12 +78,25 @@ export type RankingProfileSignals = {
 };
 
 /** Distances are straight-line kilometres; null means the data is unavailable. */
+export type RankingGeoDistanceCode =
+	| "rail_station"
+	| "tram_stop"
+	| "lake"
+	| "river"
+	| "forest";
+
 export type RankingGeoSignals = {
-	rail_station: number | null;
-	tram_stop: number | null;
-	lake: number | null;
-	river: number | null;
-	forest: number | null;
+	rail_station_km?: number | null;
+	tram_stop_km?: number | null;
+	lake_km?: number | null;
+	river_km?: number | null;
+	forest_km?: number | null;
+	/** @deprecated Older signals-v2 payloads used keys without the `_km` suffix. */
+	rail_station?: number | null;
+	tram_stop?: number | null;
+	lake?: number | null;
+	river?: number | null;
+	forest?: number | null;
 	/** Optional for signals-v2 rows produced before station names were stored. */
 	rail_station_name?: string | null;
 	tram_stop_name?: string | null;

@@ -26,7 +26,7 @@ import {
 	type RankingContribution,
 	type RankingDate,
 	type RankingFilters,
-	type RankingGeoSignals,
+	type RankingGeoDistanceCode,
 	type RankingListing,
 	type RankingOptions,
 	type RankingProfileSignals,
@@ -555,11 +555,6 @@ export function getListingPenaltyValue(
 	return signalValue(penalties, code);
 }
 
-type RankingGeoDistanceCode = Exclude<
-	keyof RankingGeoSignals,
-	"rail_station_name" | "tram_stop_name"
->;
-
 const LEGACY_DISTANCE_FALLBACKS: Readonly<
 	Record<RankingGeoDistanceCode, readonly [string, number, number]>
 > = {
@@ -570,12 +565,21 @@ const LEGACY_DISTANCE_FALLBACKS: Readonly<
 	forest: ["forest", 0.2, 2.8],
 };
 
-function listingGeoDistance(
+/** Read only exact distances stored in the scraper payload, never legacy estimates. */
+export function getRawListingGeoDistance(
 	listing: RankingListing,
 	code: RankingGeoDistanceCode,
 ): number | null {
 	const geo = listing.scoreSignals?.geo;
-	const direct = finiteNumber(geo?.[code]);
+	const stored = finiteNumber(geo?.[`${code}_km`]);
+	return stored ?? finiteNumber(geo?.[code]);
+}
+
+function listingGeoDistance(
+	listing: RankingListing,
+	code: RankingGeoDistanceCode,
+): number | null {
+	const direct = getRawListingGeoDistance(listing, code);
 	if (direct !== null) return direct;
 
 	// v1 did not store raw distances. Recover the full-score endpoint of its

@@ -48,13 +48,13 @@ describe("listing facts", () => {
 					version: "signals-v2",
 					profiles: {},
 					geo: {
-						rail_station: 0.42,
+						rail_station_km: 0.42,
 						rail_station_name: "Kraków Główny",
-						tram_stop: 0.18,
+						tram_stop_km: 0.18,
 						tram_stop_name: "Dworzec Główny",
-						lake: 1.2,
-						river: null,
-						forest: 0.3,
+						lake_km: 1.2,
+						river_km: null,
+						forest_km: 0.3,
 					},
 					metrics: { ceiling_height_m: null, large_windows: null },
 					priceEvidence: null,
@@ -90,6 +90,24 @@ describe("listing facts", () => {
 			null,
 		);
 		expect(legacy[0].value).toBe("brak danych");
+	});
+
+	it("keeps compatibility with older no-suffix geo keys", () => {
+		const facts = listingDistanceFacts(
+			listing({
+				scoreSignals: {
+					version: "signals-v2",
+					profiles: {},
+					geo: { rail_station: 0.42, forest: 0.3 },
+					metrics: { ceiling_height_m: null, large_windows: null },
+					priceEvidence: null,
+				},
+			}),
+			null,
+			null,
+		);
+		expect(facts[0].value).toBe("420 m");
+		expect(facts[4].value).toBe("300 m");
 	});
 
 	it("labels text-derived insulation and window evidence", () => {
