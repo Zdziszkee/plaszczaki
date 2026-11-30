@@ -9,6 +9,7 @@ import traceback
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
+from threading import Event
 from typing import Any, Literal
 
 from plaszczaki_scraper.adapters.base import Adapter, ParseError, Query
@@ -27,6 +28,9 @@ DetailOutcome = Literal["ok", "failed", "blocked", "robots", "deferred", "remove
 MAX_ERROR_SAMPLES = 20
 MAX_ERROR_TEXT = 1_000
 MAX_TRACE_CHARS = 20_000
+# One transient detail fetch must not degrade a whole lane; a pattern of them
+# still deserves the "partial" status and an explanatory error.
+PARTIAL_DETAIL_FAILURE_FLOOR = 2
 
 
 def _bounded_text(value: object, limit: int = MAX_ERROR_TEXT) -> str:
@@ -52,6 +56,10 @@ class RunOptions:
     dry_run: bool = False
     newest_only: bool = False
     incremental_pages: int = 2
+    # Set by the cycle entry point on SIGTERM so in-flight lanes finish their
+    # current request and record an ``interrupted`` run instead of being killed
+    # mid-write with a claim that never closes.
+    stop_event: Event | None = None
 
     def __post_init__(self) -> None:
         if self.query_offset < 0:
@@ -201,6 +209,8 @@ class Runner:
         try:
             self._discover()
             status = self._status()
+            if error is None and status in {"partial", "blocked"}:
+                error = self._failure_summary()
         except _RunInterrupted as exc:
             self._interrupted = True
             status = "interrupted"
@@ -289,13 +299,36 @@ class Runner:
             and self.stats.details_denied == self.stats.details_attempted
         ):
             return "blocked"
-        if self.stats.failures or self.stats.skipped_robots or self.stats.blocked_requests:
+        search_failures = self.stats.search_http_errors + self.stats.search_parse_errors
+        if self.stats.skipped_robots or self.stats.blocked_requests or search_failures:
+            return "partial"
+        if self.stats.details_failed >= PARTIAL_DETAIL_FAILURE_FLOOR:
             return "partial"
         if self.stats.discovered == 0:
             return "empty"
         return "ok"
 
+    def _failure_summary(self) -> str:
+        """Human-readable reason stored alongside a partial/blocked run."""
+        parts: list[str] = []
+        if self.stats.details_failed:
+            attempted = self.stats.details_attempted or self.stats.details_failed
+            parts.append(f"{self.stats.details_failed}/{attempted} detail pages failed")
+        if self.stats.search_http_errors:
+            parts.append(f"{self.stats.search_http_errors} search HTTP errors")
+        if self.stats.search_parse_errors:
+            parts.append(f"{self.stats.search_parse_errors} search parse errors")
+        if self.stats.skipped_robots:
+            parts.append(f"{self.stats.skipped_robots} URLs disallowed by robots.txt")
+        if self.stats.blocked_requests:
+            parts.append(f"{self.stats.blocked_requests} blocked requests")
+        return "; ".join(parts) or "run finished partially"
+
     def _ensure_active(self) -> None:
+        stop_event = self.options.stop_event
+        if stop_event is not None and stop_event.is_set():
+            self._interrupted = True
+            raise _RunInterrupted("termination requested")
         if self._deadline_monotonic is not None and time.monotonic() >= self._deadline_monotonic:
             self._interrupted = True
             raise _RunInterrupted("deadline reached")

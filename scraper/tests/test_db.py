@@ -289,6 +289,66 @@ def test_run_claims_are_scoped_and_finish_is_worker_owned(tmp_path: Path) -> Non
         assert _run_status(db, rent) == "running"
 
 
+def test_recover_orphaned_runs_releases_the_claim_immediately(tmp_path: Path) -> None:
+    now = 1_700_000_000_000
+    source = _source()
+    with _database(tmp_path) as db:
+        db.sync_source_catalog(
+            SourcesConfig(defaults_rps=1.0, sources={source.id: source}), now_ms=now
+        )
+        db.ensure_scraper_source_state("otodom", now_ms=now)
+        assert db.claim_scraper_source("otodom", now_ms=now) is not None
+        claimed = db.get_scraper_source_state("otodom")
+        assert claimed is not None and claimed["next_run_at"] > now
+
+        orphan = db.start_run(
+            source_id="otodom",
+            mode="incremental:sale:malopolskie",
+            lane="malopolskie:sale",
+            region_ids=("malopolskie",),
+            offer_types=("sale",),
+            worker_id="dead-worker",
+            now_ms=now,
+        )
+        assert orphan is not None
+
+        assert db.recover_orphaned_runs(now_ms=now + 60_000) == [orphan]
+        assert _run_status(db, orphan) == "interrupted"
+        recovered = db.get_scraper_source_state("otodom")
+        assert recovered is not None
+        # The killed cycle never finished, so the source is due again at once.
+        assert recovered["next_run_at"] == now + 60_000
+
+        # A concurrent full pass uses a different lock, so its runs survive.
+        full = db.start_run(
+            source_id="otodom",
+            mode="run",
+            worker_id="full-worker",
+            now_ms=now + 2 * MINUTE_MS,
+        )
+        assert full is not None
+        assert db.recover_orphaned_runs(now_ms=now + 3 * MINUTE_MS) == []
+        assert _run_status(db, full) == "running"
+
+
+def test_touch_scraper_worker_only_refreshes_the_heartbeat(tmp_path: Path) -> None:
+    now = 1_700_000_000_000
+    with _database(tmp_path) as db:
+        db.upsert_scraper_worker(
+            kind="cycle",
+            status="running",
+            started_at=now,
+            worker_id="cycle-1",
+            now_ms=now,
+        )
+        assert db.touch_scraper_worker(kind="cycle", worker_id="cycle-1", now_ms=now + 1_000)
+        row = db.conn.execute("SELECT * FROM scraper_worker WHERE kind = 'cycle'").fetchone()
+        assert row["heartbeat_at"] == now + 1_000
+        assert row["started_at"] == now
+        assert row["finished_at"] is None
+        assert not db.touch_scraper_worker(kind="cycle", worker_id="other", now_ms=now + 2_000)
+
+
 def test_recovery_uses_deadlines_without_interrupting_fresh_workers(tmp_path: Path) -> None:
     now = 1_700_000_000_000
     with _database(tmp_path) as db:

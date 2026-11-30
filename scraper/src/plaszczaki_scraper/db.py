@@ -1692,6 +1692,75 @@ class Database:
                     recovered.append(int(row["id"]))
         return recovered
 
+    def recover_orphaned_runs(
+        self,
+        *,
+        mode_prefix: str = "incremental:",
+        now_ms: int | None = None,
+    ) -> list[int]:
+        """Interrupt runs left behind by a dead worker and make their sources due.
+
+        The incremental ``watch``/``cycle`` entry points call this while holding
+        the process-wide scraper lock, so every matching ``running`` row at that
+        moment belongs to a process that no longer exists. Unlike
+        ``recover_stale_runs`` it does not wait for the heartbeat to age out:
+        after a redeploy the previous cycle's claims are released immediately
+        instead of hiding the source behind a stuck ``running`` lane until the
+        next cycle (or the whole recrawl period) elapses.
+        """
+        now = _now_ms() if now_ms is None else now_ms
+        recovered: list[int] = []
+        source_ids: set[str] = set()
+        with self.transaction():
+            rows = self.conn.execute(
+                """
+                SELECT * FROM scraper_run
+                WHERE status = 'running' AND mode LIKE ?
+                ORDER BY id
+                """,
+                (f"{mode_prefix}%",),
+            ).fetchall()
+            for row in rows:
+                self._interrupt_stale_run(
+                    self.conn,
+                    row,
+                    now_ms=now,
+                    reason="orphaned by previous worker",
+                )
+                recovered.append(int(row["id"]))
+                source_ids.add(str(row["source_id"]))
+            if source_ids:
+                ids = sorted(source_ids)
+                self.conn.execute(
+                    f"""
+                    UPDATE scraper_source_state
+                    SET next_run_at = ?, updated_at = ?
+                    WHERE source_id IN ({",".join("?" for _ in ids)})
+                      AND next_run_at > ?
+                    """,
+                    (now, now, *ids, now),
+                )
+        return recovered
+
+    def touch_scraper_worker(
+        self,
+        *,
+        kind: str,
+        worker_id: str,
+        now_ms: int | None = None,
+    ) -> bool:
+        """Refresh a running worker's heartbeat without touching its timestamps."""
+        now = _now_ms() if now_ms is None else now_ms
+        with self.conn:
+            cursor = self.conn.execute(
+                """
+                UPDATE scraper_worker SET heartbeat_at = ?
+                WHERE kind = ? AND worker_id = ? AND finished_at IS NULL
+                """,
+                (now, kind, worker_id),
+            )
+        return cursor.rowcount > 0
+
     def start_run(
         self,
         *,

@@ -14,10 +14,11 @@ import sqlite3
 import threading
 import time
 import traceback
+import uuid
 from collections import deque
 from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -528,6 +529,21 @@ def _remaining_seconds(deadline_at: float) -> float:
     return max(0.0, deadline_at - time.monotonic())
 
 
+def _cycle_over(deadline_at: float, stop_event: threading.Event | None) -> bool:
+    """Whether the current invocation must stop claiming new lanes."""
+    if stop_event is not None and stop_event.is_set():
+        return True
+    return _remaining_seconds(deadline_at) <= 0
+
+
+def _stop_reason(deadline_at: float, stop_event: threading.Event | None) -> str:
+    if stop_event is not None and stop_event.is_set():
+        return "termination"
+    if _remaining_seconds(deadline_at) <= 0:
+        return "deadline"
+    return ""
+
+
 _STATUS_RANK = {
     "ok": 0,
     "empty": 1,
@@ -680,6 +696,32 @@ def _is_source_due(state: Mapping[str, Any], now_ms: int, *, force: bool) -> boo
     return int(state.get("next_run_at") or 0) <= now_ms
 
 
+def _due_source_groups(
+    groups: Mapping[str, Sequence[WatchJob]],
+    states: Mapping[str, Mapping[str, Any]],
+    db: Database,
+    now_ms: int,
+    *,
+    force: bool,
+) -> tuple[list[tuple[str, Sequence[WatchJob]]], list[tuple[WatchJob, dict[str, Any]]]]:
+    """Split scheduled sources into due work and skip results."""
+    due: list[tuple[str, Sequence[WatchJob]]] = []
+    skipped: list[tuple[WatchJob, dict[str, Any]]] = []
+    for source_id, jobs in groups.items():
+        state = states.get(source_id) or db.ensure_scraper_source_state(source_id, now_ms=now_ms)
+        if _is_source_due(state, now_ms, force=force):
+            due.append((source_id, jobs))
+        else:
+            reason = (
+                "paused"
+                if state.get("paused_until") is not None and int(state["paused_until"]) > now_ms
+                else "not due"
+            )
+            skipped.extend((job, _skip(job, reason)) for job in jobs)
+    due.sort(key=lambda item: min(job.next_due_at for job in item[1]))
+    return due, skipped
+
+
 class _WorkerDatabases:
     """One SQLite connection per worker thread.
 
@@ -713,6 +755,63 @@ class _WorkerDatabases:
                 logger.exception("watch worker database close failed")
 
 
+class _WorkerHeartbeat:
+    """Refresh the cycle worker row while a long invocation is still running.
+
+    ``upsert_scraper_worker`` only writes at the start and end of a cycle, so
+    the monitor used to show a stale heartbeat for any pass longer than its
+    15-minute threshold even though the process was healthy. The thread keeps a
+    dedicated connection (sqlite3 handles are thread-affine) and only touches
+    ``heartbeat_at`` so it can never clobber the final status row.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        *,
+        kind: str = "cycle",
+        worker_id: str,
+        interval: float = 30.0,
+    ) -> None:
+        self._path = path
+        self._kind = kind
+        self._worker_id = worker_id
+        self._interval = interval
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._alive = str(path) != ":memory:"
+
+    def __enter__(self) -> _WorkerHeartbeat:
+        if self._alive:
+            self._thread = threading.Thread(
+                target=self._beat,
+                name="scraper-heartbeat",
+                daemon=True,
+            )
+            self._thread.start()
+        return self
+
+    def _beat(self) -> None:
+        try:
+            db = Database(self._path)
+        except Exception:  # a missing heartbeat must never break the cycle
+            logger.exception("worker heartbeat connection failed")
+            return
+        try:
+            while not self._stop.wait(self._interval):
+                try:
+                    db.touch_scraper_worker(kind=self._kind, worker_id=self._worker_id)
+                except Exception:
+                    logger.exception("worker heartbeat update failed")
+        finally:
+            db.close()
+
+    def __exit__(self, *args: object) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+
 def _skip(job: WatchJob, reason: str, **extra: Any) -> dict[str, Any]:
     return {
         "source_id": job.source.id,
@@ -737,6 +836,7 @@ def _perform_job(
     limiter: HostRateLimiter,
     delay_store: HostDelayStore,
     claimed: bool = False,
+    stop_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Run one source/lane job against its own database connection.
 
@@ -750,8 +850,8 @@ def _perform_job(
     """
     source = job.source
     mode = job.mode
-    if _remaining_seconds(deadline_at) <= 0:
-        return _skip(job, "deadline")
+    if _cycle_over(deadline_at, stop_event):
+        return _skip(job, _stop_reason(deadline_at, stop_event) or "deadline")
 
     claim: Any = None
     if not dry_run:
@@ -797,6 +897,7 @@ def _perform_job(
                 lane=job.lane,
                 query_offset=query_offset,
                 deadline_at=int(time.time() * 1000 + _remaining_seconds(deadline_at) * 1000),
+                stop_event=stop_event,
             ),
             adapter=adapter,
             db=db,
@@ -995,6 +1096,7 @@ def _perform_source_cycle(
     deadline_at: float,
     limiter: HostRateLimiter,
     delay_store: HostDelayStore,
+    stop_event: threading.Event | None = None,
 ) -> tuple[list[tuple[WatchJob, dict[str, Any]]], bool]:
     """Run every lane of one due source under a single source-level claim."""
     source = jobs[0].source
@@ -1013,9 +1115,9 @@ def _perform_source_cycle(
 
     results: list[tuple[WatchJob, dict[str, Any]]] = []
     for job in jobs:
-        if _remaining_seconds(deadline_at) <= 0:
+        if _cycle_over(deadline_at, stop_event):
             timed_out = True
-            results.append((job, _skip(job, "deadline")))
+            results.append((job, _skip(job, _stop_reason(deadline_at, stop_event))))
             continue
         result = _perform_job(
             job,
@@ -1030,8 +1132,9 @@ def _perform_source_cycle(
             limiter=limiter,
             delay_store=delay_store,
             claimed=True,
+            stop_event=stop_event,
         )
-        if result.get("reason") == "deadline":
+        if result.get("reason") in {"deadline", "termination"}:
             timed_out = True
         results.append((job, result))
 
@@ -1068,14 +1171,17 @@ def _run_sources_parallel(
     force: bool,
     dry_run: bool,
     now_ms: int,
-    lock_path: Path,
     on_saved: Callable[[Sequence[Listing]], None] | None,
     limit: int | None,
     deadline_at: float,
     workers: int,
     browser_workers: int,
+    stop_event: threading.Event | None = None,
 ) -> tuple[list[tuple[WatchJob, dict[str, Any]]], bool]:
-    """Run whole sources concurrently, one lane at a time per source."""
+    """Run whole sources concurrently, one lane at a time per source.
+
+    The caller already holds the process-wide scraper lock.
+    """
     results: list[tuple[WatchJob, dict[str, Any]]] = []
     pending = list(groups)
     timed_out = False
@@ -1091,75 +1197,76 @@ def _run_sources_parallel(
     ] = {}
 
     def mark_pending_for_deadline() -> None:
+        reason = _stop_reason(deadline_at, stop_event) or "deadline"
         for _, jobs in pending:
-            results.extend((job, _skip(job, "deadline")) for job in jobs)
+            results.extend((job, _skip(job, reason)) for job in jobs)
         pending.clear()
 
-    with file_lock(lock_path) as acquired:
-        if not acquired:
-            logger.warning("watch cycle skipped: scraper lock is held")
-            for _, jobs in pending:
-                results.extend((job, _skip(job, "locked")) for job in jobs)
-            return results, timed_out
-
-        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="scraper-source") as pool:
-            while pending or inflight:
-                while pending and len(inflight) < workers:
-                    if _remaining_seconds(deadline_at) <= 0:
-                        break
-                    source_id, jobs = pending[0]
-                    stealth = any(job.source.fetch_mode == "stealth" for job in jobs)
-                    if stealth and not browser_slots.acquire(blocking=False):
-                        break
-                    pending.pop(0)
-                    future = pool.submit(
-                        _run_source_in_worker,
-                        jobs,
-                        databases=databases,
-                        regions=regions,
-                        force=force,
-                        dry_run=dry_run,
-                        now_ms=now_ms,
-                        on_saved=on_saved,
-                        limit=limit,
-                        deadline_at=deadline_at,
-                        limiter=limiter,
-                        delay_store=delay_store,
-                    )
-                    inflight[future] = (source_id, stealth, jobs)
-
-                if not inflight:
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="scraper-source") as pool:
+        while pending or inflight:
+            while pending and len(inflight) < workers:
+                if _cycle_over(deadline_at, stop_event):
                     break
-
-                remaining = _remaining_seconds(deadline_at)
-                done, _ = wait(
-                    list(inflight),
-                    return_when=FIRST_COMPLETED,
-                    timeout=remaining if remaining > 0 else None,
+                source_id, jobs = pending[0]
+                stealth = any(job.source.fetch_mode == "stealth" for job in jobs)
+                if stealth and not browser_slots.acquire(blocking=False):
+                    break
+                pending.pop(0)
+                future = pool.submit(
+                    _run_source_in_worker,
+                    jobs,
+                    databases=databases,
+                    regions=regions,
+                    force=force,
+                    dry_run=dry_run,
+                    now_ms=now_ms,
+                    on_saved=on_saved,
+                    limit=limit,
+                    deadline_at=deadline_at,
+                    limiter=limiter,
+                    delay_store=delay_store,
+                    stop_event=stop_event,
                 )
-                if not done:
-                    done, _ = wait(list(inflight), return_when=FIRST_COMPLETED)
-                for future in done:
-                    _, stealth, source_jobs = inflight.pop(future)
-                    if stealth:
-                        browser_slots.release()
-                    try:
-                        source_results, source_timed_out = future.result()
-                    except Exception as exc:
-                        logger.exception("watch source worker crashed")
-                        source_results = [
-                            (
-                                job,
-                                {
-                                    "status": "failed",
-                                    "error": f"{type(exc).__name__}: {exc}",
-                                },
-                            )
-                            for job in source_jobs
-                        ]
-                        source_timed_out = False
-                    results.extend(source_results)
-                    timed_out = timed_out or source_timed_out
+                inflight[future] = (source_id, stealth, jobs)
+
+            if not inflight:
+                break
+
+            remaining = _remaining_seconds(deadline_at)
+            # Poll so a SIGTERM is noticed while a long source is still running.
+            timeout = min(remaining, 5.0) if stop_event is not None and remaining > 0 else remaining
+            done, _ = wait(
+                list(inflight),
+                return_when=FIRST_COMPLETED,
+                timeout=timeout if timeout > 0 else None,
+            )
+            if not done:
+                if _cycle_over(deadline_at, stop_event):
+                    # Do not block again on an in-flight lane; it interrupts
+                    # itself at its next request, then the loop drains.
+                    continue
+                done, _ = wait(list(inflight), return_when=FIRST_COMPLETED)
+            for future in done:
+                _, stealth, source_jobs = inflight.pop(future)
+                if stealth:
+                    browser_slots.release()
+                try:
+                    source_results, source_timed_out = future.result()
+                except Exception as exc:
+                    logger.exception("watch source worker crashed")
+                    source_results = [
+                        (
+                            job,
+                            {
+                                "status": "failed",
+                                "error": f"{type(exc).__name__}: {exc}",
+                            },
+                        )
+                        for job in source_jobs
+                    ]
+                    source_timed_out = False
+                results.extend(source_results)
+                timed_out = timed_out or source_timed_out
 
         if pending:
             timed_out = True
@@ -1548,6 +1655,7 @@ def run_watch_lanes(
     deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
     workers: int = 1,
     browser_workers: int = 1,
+    stop_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Run every due source, then all of its lanes, under one deadline.
 
@@ -1569,97 +1677,135 @@ def run_watch_lanes(
         # Direct library callers may not have run the CLI catalog sync yet.
         db.sync_source_catalog(catalog, now_ms=current_ms)
     lanes = plan_watch_lanes(catalog, regions, region_ids or ())
-    groups, states = _source_lane_jobs(catalog, db, lanes, current_ms, force=force)
-
-    due: list[tuple[str, Sequence[WatchJob]]] = []
-    skipped: list[tuple[WatchJob, dict[str, Any]]] = []
-    for source_id, jobs in groups.items():
-        state = states.get(source_id) or db.ensure_scraper_source_state(
-            source_id, now_ms=current_ms
-        )
-        if _is_source_due(state, current_ms, force=force):
-            due.append((source_id, jobs))
-        else:
-            reason = (
-                "paused"
-                if state.get("paused_until") is not None and int(state["paused_until"]) > current_ms
-                else "not due"
-            )
-            skipped.extend((job, _skip(job, reason)) for job in jobs)
-    due.sort(key=lambda item: min(job.next_due_at for job in item[1]))
-
-    if not dry_run:
-        db.recover_stale_runs(now_ms=current_ms)
 
     executed: list[tuple[WatchJob, dict[str, Any]]] = []
     timed_out = False
     worker_started = current_ms
-    if not dry_run:
-        db.upsert_scraper_worker(
-            kind="cycle",
-            status="running",
-            started_at=worker_started,
-            report={"sources": len(due), "lanes": len(lanes)},
-            now_ms=current_ms,
-        )
-
-    workers = min(workers, max(1, len(due)))
-    browser_workers = min(browser_workers, workers)
-    if workers > 1 and str(db.path) == ":memory:":
-        logger.warning("in-memory database forces serial source execution")
-        workers = 1
-
+    worker_id = f"cycle-{uuid.uuid4().hex}"
+    due: list[tuple[str, Sequence[WatchJob]]] = []
     lock = lock_path if lock_path is not None else default_lock_path()
-    if workers > 1:
-        databases = _WorkerDatabases(db.path)
-        try:
-            executed, timed_out = _run_sources_parallel(
-                due,
-                databases=databases,
-                regions=regions,
-                force=force,
-                dry_run=dry_run,
-                now_ms=current_ms,
-                lock_path=lock,
-                on_saved=on_saved,
-                limit=limit,
-                deadline_at=deadline_at,
-                workers=workers,
-                browser_workers=browser_workers,
-            )
-        finally:
-            databases.close()
-    else:
-        limiter = HostRateLimiter()
-        delay_store = HostDelayStore()
-        with file_lock(lock) as acquired:
-            if not acquired:
-                logger.warning("watch cycle skipped: scraper lock is held")
-                for _, jobs in due:
-                    executed.extend((job, _skip(job, "locked")) for job in jobs)
-            else:
-                for _, jobs in due:
-                    if _remaining_seconds(deadline_at) <= 0:
-                        timed_out = True
-                        executed.extend((job, _skip(job, "deadline")) for job in jobs)
-                        continue
-                    source_results, source_timed_out = _perform_source_cycle(
-                        jobs,
-                        db=db,
-                        regions=regions,
-                        force=force,
-                        dry_run=dry_run,
-                        now_ms=current_ms,
-                        on_saved=on_saved,
-                        limit=limit,
-                        deadline_at=deadline_at,
-                        limiter=limiter,
-                        delay_store=delay_store,
-                    )
-                    executed.extend(source_results)
-                    timed_out = timed_out or source_timed_out
 
-    executed.extend(skipped)
+    # Hold the scraper lock for the whole pass: it is what makes orphan
+    # recovery trustworthy, keeps host pacing honest, and prevents a second
+    # timer tick from starting an overlapping cycle.
+    with file_lock(lock) as acquired:
+        if not acquired:
+            logger.warning("watch cycle skipped: scraper lock is held")
+            groups, _ = _source_lane_jobs(catalog, db, lanes, current_ms, force=force)
+            executed = [(job, _skip(job, "locked")) for _, jobs in groups.items() for job in jobs]
+        else:
+            if not dry_run:
+                db.recover_stale_runs(now_ms=current_ms)
+                # A redeploy kills in-flight lanes with SIGKILL. Interrupt their
+                # rows immediately and make the sources due again instead of
+                # waiting for the 15-minute heartbeat threshold.
+                orphaned = db.recover_orphaned_runs(now_ms=current_ms)
+                if orphaned:
+                    logger.warning(
+                        "recovered %s run(s) orphaned by a previous worker",
+                        len(orphaned),
+                    )
+            groups, states = _source_lane_jobs(catalog, db, lanes, current_ms, force=force)
+            due, skipped = _due_source_groups(
+                groups,
+                states,
+                db,
+                current_ms,
+                force=force,
+            )
+            executed.extend(skipped)
+
+            workers = min(workers, max(1, len(due)))
+            browser_workers = min(browser_workers, workers)
+            if workers > 1 and str(db.path) == ":memory:":
+                logger.warning("in-memory database forces serial source execution")
+                workers = 1
+
+            if not dry_run:
+                db.upsert_scraper_worker(
+                    kind="cycle",
+                    status="running",
+                    started_at=worker_started,
+                    report={"sources": len(due), "lanes": len(lanes)},
+                    worker_id=worker_id,
+                    now_ms=current_ms,
+                )
+
+            heartbeat = (
+                _WorkerHeartbeat(db.path, worker_id=worker_id) if not dry_run else nullcontext()
+            )
+            with heartbeat:
+                if workers > 1:
+                    databases = _WorkerDatabases(db.path)
+                    try:
+                        results, timed_out = _run_sources_parallel(
+                            due,
+                            databases=databases,
+                            regions=regions,
+                            force=force,
+                            dry_run=dry_run,
+                            now_ms=current_ms,
+                            on_saved=on_saved,
+                            limit=limit,
+                            deadline_at=deadline_at,
+                            workers=workers,
+                            browser_workers=browser_workers,
+                            stop_event=stop_event,
+                        )
+                    finally:
+                        databases.close()
+                    executed.extend(results)
+                else:
+                    limiter = HostRateLimiter()
+                    delay_store = HostDelayStore()
+                    for _, jobs in due:
+                        if _cycle_over(deadline_at, stop_event):
+                            timed_out = True
+                            reason = _stop_reason(deadline_at, stop_event) or "deadline"
+                            executed.extend((job, _skip(job, reason)) for job in jobs)
+                            continue
+                        source_results, source_timed_out = _perform_source_cycle(
+                            jobs,
+                            db=db,
+                            regions=regions,
+                            force=force,
+                            dry_run=dry_run,
+                            now_ms=current_ms,
+                            on_saved=on_saved,
+                            limit=limit,
+                            deadline_at=deadline_at,
+                            limiter=limiter,
+                            delay_store=delay_store,
+                            stop_event=stop_event,
+                        )
+                        executed.extend(source_results)
+                        timed_out = timed_out or source_timed_out
+
+            failed = any(result.get("status") == "failed" for _, result in executed)
+            partial = any(result.get("status") in {"partial", "blocked"} for _, result in executed)
+            if not dry_run:
+                db.upsert_scraper_worker(
+                    kind="cycle",
+                    status=(
+                        "interrupted"
+                        if timed_out
+                        else "failed"
+                        if failed
+                        else "partial"
+                        if partial
+                        else "ok"
+                    ),
+                    started_at=worker_started,
+                    finished_at=_now_ms(),
+                    report={
+                        "sources": len(due),
+                        "lanes": len(lanes),
+                        "executed": len(executed),
+                        "timed_out": timed_out,
+                    },
+                    worker_id=worker_id,
+                )
+
     by_lane: dict[str, list[dict[str, Any]]] = {lane["key"]: [] for lane in lanes}
     for job, result in executed:
         by_lane[job.lane].append(result)
@@ -1667,22 +1813,6 @@ def run_watch_lanes(
         {"lane": lane["key"], "sources": len(by_lane[lane["key"]]), "results": by_lane[lane["key"]]}
         for lane in lanes
     ]
-
-    failed = any(result.get("status") == "failed" for _, result in executed)
-    partial = any(result.get("status") in {"partial", "blocked"} for _, result in executed)
-    if not dry_run:
-        db.upsert_scraper_worker(
-            kind="cycle",
-            status="failed" if failed else "partial" if partial else "ok",
-            started_at=worker_started,
-            finished_at=_now_ms(),
-            report={
-                "sources": len(due),
-                "lanes": len(lanes),
-                "executed": len(executed),
-                "timed_out": timed_out,
-            },
-        )
 
     facts = None
     if not dry_run:

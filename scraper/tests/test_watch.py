@@ -612,6 +612,102 @@ def test_run_watch_once_parallel_writes_from_worker_connections(
     assert report["timed_out"] is False
 
 
+def test_cycle_recovers_orphaned_runs_and_reruns_their_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_build(monkeypatch)
+    with _database(tmp_path) as db:
+        catalog = _catalog(_source("one"))
+        db.sync_source_catalog(catalog, now_ms=NOW)
+        db.ensure_scraper_source_state("one", now_ms=NOW)
+        assert db.claim_scraper_source("one", now_ms=NOW) is not None
+        orphan = db.start_run(
+            source_id="one",
+            mode="incremental:sale:malopolskie",
+            lane="malopolskie:sale",
+            region_ids=("malopolskie",),
+            offer_types=("sale",),
+            worker_id="dead-worker",
+            now_ms=NOW,
+        )
+        assert orphan is not None
+        claimed_state = db.get_scraper_source_state("one")
+        assert claimed_state is not None and claimed_state["next_run_at"] > NOW
+
+        report = watch.run_watch_lanes(
+            db=db,
+            catalog=catalog,
+            regions=_regions(),
+            now_ms=NOW + MINUTE_MS,
+            lock_path=tmp_path / "watch.lock",
+            workers=2,
+        )
+
+        stored = db.get_run(orphan)
+        state = db.get_scraper_source_state("one")
+
+    assert stored is not None and stored["status"] == "interrupted"
+    assert stored["error"] == "orphaned by previous worker"
+    # The killed source was due again in this very cycle, not a recrawl later.
+    assert state is not None and state["next_run_at"] > NOW + MINUTE_MS
+    assert report["timed_out"] is False
+    statuses = [result["status"] for lane in report["passes"] for result in lane["results"]]
+    assert "ok" in statuses
+    assert "skipped" not in statuses
+
+
+def test_stop_event_skips_lanes_and_marks_the_cycle_interrupted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_lane_build(monkeypatch)
+    stop_event = threading.Event()
+    stop_event.set()
+    with _database(tmp_path) as db:
+        catalog = _catalog(_source("one"))
+        report = watch.run_watch_lanes(
+            db=db,
+            catalog=catalog,
+            regions=_regions(),
+            now_ms=NOW,
+            lock_path=tmp_path / "watch.lock",
+            workers=2,
+            stop_event=stop_event,
+        )
+        worker = db.conn.execute("SELECT * FROM scraper_worker WHERE kind = 'cycle'").fetchone()
+
+    assert report["timed_out"] is True
+    results = [result for lane in report["passes"] for result in lane["results"]]
+    assert results and all(result["reason"] == "termination" for result in results)
+    assert worker is not None
+    assert worker["status"] == "interrupted"
+    assert worker["finished_at"] is not None
+
+
+def test_worker_heartbeat_refreshes_a_long_running_cycle(tmp_path: Path) -> None:
+    with _database(tmp_path) as db:
+        db.upsert_scraper_worker(
+            kind="cycle",
+            status="running",
+            started_at=NOW,
+            worker_id="cycle-heartbeat",
+        )
+        row = db.conn.execute("SELECT * FROM scraper_worker WHERE kind = 'cycle'").fetchone()
+        before = row["heartbeat_at"]
+        with watch._WorkerHeartbeat(
+            db.path,
+            worker_id="cycle-heartbeat",
+            interval=0.01,
+        ):
+            time.sleep(0.08)
+        row = db.conn.execute("SELECT * FROM scraper_worker WHERE kind = 'cycle'").fetchone()
+
+    assert row["heartbeat_at"] > before
+    assert row["status"] == "running"
+    assert row["finished_at"] is None
+
+
 def test_run_watch_lanes_parallel_writes_source_state_and_worker(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

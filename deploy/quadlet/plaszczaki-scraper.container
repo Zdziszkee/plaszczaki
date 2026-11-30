@@ -20,9 +20,14 @@ NoNewPrivileges=true
 PidsLimit=512
 Memory=4g
 Network=default
+# The cycle handles SIGTERM cooperatively: it stops claiming lanes, finishes
+# the current request and marks active runs interrupted. Give it room to do
+# that instead of SIGKILLing mid-write on every deploy.
+StopTimeout=90
 
 [Service]
 TimeoutStartSec=7200
+TimeoutStopSec=120
 Restart=no
 
 [Install]

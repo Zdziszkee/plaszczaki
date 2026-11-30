@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import queue
+import signal
 import sys
 import threading
 import traceback
@@ -1021,6 +1022,32 @@ def _cmd_watch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _install_stop_handler() -> threading.Event:
+    """Turn SIGTERM into a cooperative stop so in-flight runs are closed.
+
+    A redeploy stops the container with SIGTERM (and SIGKILL after the stop
+    timeout). Without a handler the process dies mid-write and leaves
+    ``running`` claims behind; with it the cycle stops claiming lanes, marks
+    active runs ``interrupted`` and releases their schedules for the next
+    start.
+    """
+    stop_event = threading.Event()
+
+    def request_stop(signum: int, _frame: object) -> None:
+        if stop_event.is_set():
+            logger.warning("second termination signal: exiting immediately")
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            raise SystemExit(128 + signum)
+        logger.warning("termination requested; interrupting active runs before exit")
+        stop_event.set()
+
+    try:
+        signal.signal(signal.SIGTERM, request_stop)
+    except ValueError:  # handlers can only be installed from the main thread
+        logger.warning("cannot install the SIGTERM handler outside the main thread")
+    return stop_event
+
+
 def _cmd_cycle(args: argparse.Namespace) -> int:
     """One pass over every independent polling lane."""
     catalog = load_sources_config()
@@ -1031,6 +1058,7 @@ def _cmd_cycle(args: argparse.Namespace) -> int:
     db = Database(default_database_path())
     store = GeocodeStore()
     hook = _GeocodeEnqueuer()
+    stop_event = _install_stop_handler()
 
     try:
         db.verify_schema()
@@ -1049,8 +1077,9 @@ def _cmd_cycle(args: argparse.Namespace) -> int:
             deadline_seconds=args.deadline_seconds,
             workers=args.workers,
             browser_workers=args.browser_workers,
+            stop_event=stop_event,
         )
-        if args.geocode_limit > 0 and not args.dry_run:
+        if args.geocode_limit > 0 and not args.dry_run and not stop_event.is_set():
             report["geocode"] = GeocodeWorker(
                 db=db,
                 store=store,

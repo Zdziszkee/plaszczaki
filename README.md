@@ -317,6 +317,13 @@ serving traffic. The script also strips shell quoting from values in
 `~/.config/plaszczaki/*.env`, because Quadlet hands those files to
 `podman --env-file`, which does not remove quotes.
 
+`cycle` handles SIGTERM cooperatively: it stops claiming lanes, finishes the
+current request, marks active runs `interrupted` and releases their source
+schedules, so the next start re-runs them instead of waiting out the recrawl
+interval. The container sets `StopTimeout=90`/`TimeoutStopSec=120` to give that
+shutdown room. On start the cycle also interrupts any incremental run left
+`running` by a killed worker and makes its source due immediately.
+
 ```bash
 bun run deploy            # or: ./deploy/plaszczaki.sh
 ```

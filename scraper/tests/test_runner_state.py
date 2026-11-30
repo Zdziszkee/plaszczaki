@@ -174,14 +174,15 @@ def test_empty_and_successful_runs_have_distinct_persisted_statuses(tmp_path: Pa
         assert stored["heartbeat_at"] is not None
 
 
-def test_real_detail_failure_is_partial_and_counted_once(tmp_path: Path) -> None:
+def test_single_detail_failure_does_not_degrade_the_lane(tmp_path: Path) -> None:
     items = [_listing("bad"), _listing("good")]
     adapter = FakeAdapter(search_items={"query-0": items})
     client = FakeClient({"https://example.test/detail/bad": FakeResponse(status=500)})
     with _database(tmp_path) as db:
         result = _runner(db, adapter, client).run()
 
-        assert result["status"] == "partial"
+        # One transient detail fetch is recorded, but a healthy crawl stays ok.
+        assert result["status"] == "ok"
         assert result["details_attempted"] == 2
         assert result["details_ok"] == 1
         assert result["details_failed"] == 1
@@ -190,6 +191,25 @@ def test_real_detail_failure_is_partial_and_counted_once(tmp_path: Path) -> None
         assert len(result["error_samples"]) == 1
         assert result["error_samples"][0]["stage"] == "detail"
         assert _stored_run(db, result)["stats"]["details_failed"] == 1
+
+
+def test_repeated_detail_failures_are_partial_with_a_reason(tmp_path: Path) -> None:
+    items = [_listing("bad-1"), _listing("bad-2"), _listing("good")]
+    adapter = FakeAdapter(search_items={"query-0": items})
+    client = FakeClient(
+        {
+            "https://example.test/detail/bad-1": FakeResponse(status=500),
+            "https://example.test/detail/bad-2": FakeResponse(status=500),
+        }
+    )
+    with _database(tmp_path) as db:
+        result = _runner(db, adapter, client).run()
+
+        assert result["status"] == "partial"
+        assert result["details_failed"] == 2
+        assert result["error"] == "2/3 detail pages failed"
+        assert _stored_run(db, result)["status"] == "partial"
+        assert _stored_run(db, result)["error"] == "2/3 detail pages failed"
 
 
 def test_top_level_adapter_failure_is_failed(tmp_path: Path) -> None:
