@@ -253,7 +253,7 @@ function App() {
 					))}
 				</section>
 
-				<section aria-labelledby="context-heading" className="mt-20">
+				<section aria-labelledby="context-heading" className="mt-12 sm:mt-20">
 					<div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
 						<div className="flex flex-col gap-2">
 							<p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
@@ -328,7 +328,7 @@ function App() {
 
 				<Card
 					id="jak-szukac"
-					className="mt-20 scroll-mt-24 gap-0 overflow-hidden border-border/70 bg-card/70 py-0 backdrop-blur-sm"
+					className="mt-12 scroll-mt-24 gap-0 overflow-hidden border-border/70 bg-card/70 py-0 backdrop-blur-sm sm:mt-20"
 				>
 					<div className="grid lg:grid-cols-[0.9fr_1.1fr]">
 						<div className="flex flex-col">
@@ -392,7 +392,7 @@ function App() {
 					</div>
 				</Card>
 
-				<section aria-labelledby="regions-heading" className="mt-20">
+				<section aria-labelledby="regions-heading" className="mt-12 sm:mt-20">
 					<div className="flex flex-col gap-2">
 						<p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
 							03 / zasięg
@@ -431,7 +431,7 @@ function App() {
 					</div>
 				</section>
 
-				<Card className="mt-20 gap-6 border-border/70 bg-card/80 p-6 backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between sm:gap-10 sm:p-8">
+				<Card className="mt-12 gap-6 border-border/70 bg-card/80 p-6 backdrop-blur-sm sm:mt-20 sm:flex-row sm:items-center sm:justify-between sm:gap-10 sm:p-8">
 					<CardHeader className="min-w-0 flex-1 gap-3 p-0">
 						<Badge
 							variant="secondary"

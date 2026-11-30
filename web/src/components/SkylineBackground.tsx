@@ -13,7 +13,7 @@ export default function SkylineBackground() {
 	return (
 		<div
 			aria-hidden
-			className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+			className="pointer-events-none fixed inset-0 -z-10 hidden overflow-hidden md:block"
 		>
 			<AsciiArt
 				piece="nyc-skyline-night"

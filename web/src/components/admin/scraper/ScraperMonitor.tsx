@@ -389,7 +389,7 @@ export default function ScraperMonitor({
 						</h3>
 					</div>
 					<div className="flex flex-wrap items-center gap-2">
-						<div className="relative w-64">
+						<div className="relative w-full sm:w-64">
 							<SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
 							<Input
 								value={query}
@@ -403,7 +403,7 @@ export default function ScraperMonitor({
 							aria-label="Filtr kondycji źródeł"
 							value={filter}
 							onChange={(event) => setFilter(event.target.value as Filter)}
-							className="w-44"
+							className="w-full sm:w-44"
 						>
 							<option value="all">Wszystkie</option>
 							<option value="attention">Wymagają uwagi</option>

@@ -103,9 +103,9 @@ function LoginPage() {
 	};
 
 	return (
-		<main className="mx-auto flex min-h-dvh w-full max-w-md items-center px-4 py-12">
+		<main className="mx-auto flex min-h-dvh w-full max-w-md items-center px-4 py-8 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:py-12">
 			<Card className="w-full gap-0 border-border/70 bg-card/80 py-0 backdrop-blur-sm">
-				<CardHeader className="gap-3 border-b px-6 py-6">
+				<CardHeader className="gap-3 border-b px-4 py-5 sm:px-6 sm:py-6">
 					<Badge
 						variant="outline"
 						className="w-fit font-mono uppercase tracking-[0.16em]"
@@ -121,7 +121,7 @@ function LoginPage() {
 						oraz zarządzać alertami.
 					</CardDescription>
 				</CardHeader>
-				<CardContent className="px-6 py-6">
+				<CardContent className="px-4 py-5 sm:px-6 sm:py-6">
 					<form className="flex flex-col gap-5" onSubmit={submit}>
 						{error && (
 							<Alert variant="destructive">
@@ -140,7 +140,6 @@ function LoginPage() {
 								value={email}
 								onChange={(event) => setEmail(event.target.value)}
 								required
-								autoFocus
 								disabled={submitting}
 							/>
 						</Field>
@@ -163,7 +162,7 @@ function LoginPage() {
 									type="button"
 									variant="ghost"
 									size="icon-sm"
-									className="absolute top-1/2 right-1 -translate-y-1/2"
+									className="absolute top-1/2 right-1 size-9 -translate-y-1/2"
 									aria-label={showPassword ? "Ukryj hasło" : "Pokaż hasło"}
 									aria-pressed={showPassword}
 									onClick={() => setShowPassword((current) => !current)}
