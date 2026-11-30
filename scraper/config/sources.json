@@ -728,7 +728,7 @@
 			"urls": [
 				"https://www.luxuryestate.com/pl/poland"
 			],
-			"notes": "tracking-hydration JSON on /pl/poland carries lat/lng, price, area and type; ?page=N pagination; details are hydrated for descriptions.",
+			"notes": "tracking-hydration JSON on /pl/poland carries lat/lng, price, area and type; ?page=N pagination; details are hydrated for descriptions. Detail pages sit behind an AWS WAF JS challenge, so the source goes through the stealth browser session.",
 			"adapter": "luxuryestate",
 			"refresh_minutes": 180,
 			"rps": 0.5,
@@ -737,7 +737,8 @@
 			"newest_param": null,
 			"newest_value": null,
 			"hydrate_details": true,
-			"fetch_mode": "http",
+			"fetch_mode": "stealth",
+			"browser_wait_ms": 10000,
 			"crawl_delay_mode": "sleep"
 		},
 		{
