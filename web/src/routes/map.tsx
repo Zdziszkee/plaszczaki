@@ -1,4 +1,9 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import {
+	createFileRoute,
+	useCanGoBack,
+	useNavigate,
+	useRouter,
+} from "@tanstack/react-router";
 import { ArrowLeftIcon, SlidersHorizontalIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
@@ -59,6 +64,9 @@ function MapFallback() {
 
 function MapPage() {
 	const { listing: selectedListingId } = Route.useSearch();
+	const router = useRouter();
+	const navigate = useNavigate();
+	const canGoBack = useCanGoBack();
 	const [mounted, setMounted] = useState(false);
 	const [controlsOpen, setControlsOpen] = useState(false);
 	const [toggles, setToggles] = useState<LayerToggles>(DEFAULT_TOGGLES);
@@ -73,9 +81,11 @@ function MapPage() {
 		setMounted(true);
 		document.body.style.overflow = "hidden";
 		// The side panel is the desktop default; phones start with just the map.
-		if (!window.matchMedia("(max-width: 767px)").matches) {
-			setControlsOpen(true);
-		}
+		const previousOverflow = document.body.style.overflow;
+		const mobileQuery = window.matchMedia("(max-width: 767px)");
+		const syncControls = () => setControlsOpen(!mobileQuery.matches);
+		syncControls();
+		mobileQuery.addEventListener("change", syncControls);
 		try {
 			const raw = window.localStorage.getItem(TOGGLES_STORAGE_KEY);
 			if (raw) {
@@ -102,7 +112,8 @@ function MapPage() {
 			// Storage disabled or malformed: keep the defaults.
 		}
 		return () => {
-			document.body.style.overflow = "";
+			mobileQuery.removeEventListener("change", syncControls);
+			document.body.style.overflow = previousOverflow;
 		};
 	}, []);
 
@@ -149,11 +160,13 @@ function MapPage() {
 		}
 	};
 
-	const rcnFilterCount = [
-		rcnFilters.kind !== DEFAULT_RCN_FILTERS.kind,
-		rcnFilters.market !== DEFAULT_RCN_FILTERS.market,
-		rcnFilters.months !== DEFAULT_RCN_FILTERS.months,
-	].filter(Boolean).length;
+	const rcnFilterCount = toggles.rcn
+		? [
+				rcnFilters.kind !== DEFAULT_RCN_FILTERS.kind,
+				rcnFilters.market !== DEFAULT_RCN_FILTERS.market,
+				rcnFilters.months !== DEFAULT_RCN_FILTERS.months,
+			].filter(Boolean).length
+		: 0;
 	const activeFilterCount =
 		Object.values(filters).filter(
 			(value) => value !== undefined && value !== "",
@@ -175,13 +188,22 @@ function MapPage() {
 				<MapFallback />
 			)}
 
-			<div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-2 p-3 pt-[calc(0.75rem+env(safe-area-inset-top))] md:inset-x-auto md:top-4 md:left-4 md:gap-3 md:p-0">
+			<div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-2 p-3 pt-[calc(0.75rem+env(safe-area-inset-top))] md:inset-x-auto md:top-[calc(1rem+env(safe-area-inset-top))] md:left-[calc(1rem+env(safe-area-inset-left))] md:gap-3 md:p-0">
 				<div className="pointer-events-auto flex items-center gap-2">
-					<Button asChild variant="secondary" size="sm">
-						<Link to="/">
-							<ArrowLeftIcon data-icon="inline-start" />
-							Wróć
-						</Link>
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
+						onClick={() => {
+							if (canGoBack) {
+								router.history.back();
+							} else {
+								void navigate({ to: "/" });
+							}
+						}}
+					>
+						<ArrowLeftIcon data-icon="inline-start" />
+						Wróć
 					</Button>
 					<Badge variant="secondary" className="hidden h-8 px-3 sm:inline-flex">
 						Mapa Polski
@@ -192,6 +214,7 @@ function MapPage() {
 						size="sm"
 						className="ml-auto md:hidden"
 						aria-expanded={controlsOpen}
+						aria-controls="map-controls-panel"
 						onClick={() => setControlsOpen(true)}
 					>
 						<SlidersHorizontalIcon data-icon="inline-start" />
@@ -206,18 +229,20 @@ function MapPage() {
 						)}
 					</Button>
 				</div>
-				<MapControls
-					open={controlsOpen}
-					onOpenChange={setControlsOpen}
-					toggles={toggles}
-					onChange={onChange}
-					filters={filters}
-					onFiltersChange={onFiltersChange}
-					rcnFilters={rcnFilters}
-					onRcnFiltersChange={onRcnFiltersChange}
-					stats={stats}
-					statsLoading={statsLoading}
-				/>
+				{mounted && (
+					<MapControls
+						open={controlsOpen}
+						onOpenChange={setControlsOpen}
+						toggles={toggles}
+						onChange={onChange}
+						filters={filters}
+						onFiltersChange={onFiltersChange}
+						rcnFilters={rcnFilters}
+						onRcnFiltersChange={onRcnFiltersChange}
+						stats={stats}
+						statsLoading={statsLoading}
+					/>
+				)}
 			</div>
 		</div>
 	);

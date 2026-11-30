@@ -66,7 +66,7 @@ function AdminLayout() {
 	};
 
 	return (
-		<main className="mx-auto w-full max-w-[1600px] px-4 py-8 sm:px-6 sm:py-10">
+		<main className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 sm:py-10">
 			<header className="flex flex-col gap-5 border-b border-border pb-6 lg:flex-row lg:items-center lg:justify-between">
 				<div className="flex flex-col gap-3">
 					<Badge
@@ -77,7 +77,7 @@ function AdminLayout() {
 						Panel administracyjny
 					</Badge>
 					<div>
-						<h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+						<h1 className="text-2xl font-semibold tracking-tight sm:text-4xl">
 							Zarządzanie scraperem
 						</h1>
 						<p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
@@ -95,13 +95,14 @@ function AdminLayout() {
 							Przebieg
 						</Link>
 					</Button>
-					<span className="max-w-56 truncate text-xs text-muted-foreground">
+					<span className="hidden max-w-56 truncate text-xs text-muted-foreground sm:inline">
 						{adminSession.user.email}
 					</span>
 					<Button
 						type="button"
 						variant="ghost"
 						size="sm"
+						className="hidden md:inline-flex"
 						onClick={signOut}
 						disabled={signingOut}
 					>

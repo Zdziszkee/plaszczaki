@@ -43,7 +43,8 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
 			},
 			{
 				name: "viewport",
-				content: "width=device-width, initial-scale=1, viewport-fit=cover",
+				content:
+					"width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content",
 			},
 			{
 				title: "Plaszczaki",
@@ -77,6 +78,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 	// Auth screens and the full-screen map render without site chrome.
 	const standalone =
 		pathname === "/login" || pathname === "/register" || pathname === "/map";
+	const adminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
 
 	return (
 		<html lang="pl" className="dark" suppressHydrationWarning>
@@ -88,7 +90,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 			<body className="min-h-dvh font-sans text-foreground antialiased [overflow-wrap:anywhere]">
 				{!standalone && <Header />}
 				{children}
-				{!standalone && <Footer />}
+				{!standalone && !adminRoute && <Footer />}
 				{import.meta.env.DEV && (
 					<TanStackDevtools
 						config={{

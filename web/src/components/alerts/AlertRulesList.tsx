@@ -104,7 +104,7 @@ export default function AlertRulesList({
 							<button
 								type="button"
 								onClick={() => onSelect(rule.id)}
-								className="flex flex-col gap-1.5 text-left focus-visible:outline-none"
+								className="flex flex-col gap-1.5 rounded-md text-left focus-visible:ring-[3px] focus-visible:ring-ring/50"
 							>
 								<div className="flex flex-wrap items-center gap-1.5">
 									<Badge variant={rule.enabled ? "secondary" : "outline"}>

@@ -1,4 +1,5 @@
 import { ChevronDownIcon, XIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import {
@@ -116,8 +117,33 @@ export default function MapControls({
 	stats: ListingsStats | null;
 	statsLoading: boolean;
 }) {
+	const [isMobile, setIsMobile] = useState(false);
 	const selectClass =
-		"h-9 w-full rounded-md border border-input bg-transparent px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm dark:bg-input/30";
+		"h-10 w-full rounded-md border border-input bg-transparent px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-9 md:text-sm dark:bg-input/30";
+
+	useEffect(() => {
+		const query = window.matchMedia("(max-width: 767px)");
+		const sync = () => setIsMobile(query.matches);
+		sync();
+		query.addEventListener("change", sync);
+		return () => query.removeEventListener("change", sync);
+	}, []);
+
+	useEffect(() => {
+		if (!isMobile || !open) return;
+		const previouslyFocused = document.activeElement as HTMLElement | null;
+		document
+			.getElementById("map-controls-panel")
+			?.focus({ preventScroll: true });
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") onOpenChange(false);
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => {
+			document.removeEventListener("keydown", onKeyDown);
+			previouslyFocused?.focus({ preventScroll: true });
+		};
+	}, [isMobile, open, onOpenChange]);
 
 	const priceValue = (value: string): number | undefined => {
 		if (!value) return undefined;
@@ -136,12 +162,17 @@ export default function MapControls({
 				<button
 					type="button"
 					aria-label="Zamknij panel warstw"
-					className="pointer-events-auto fixed inset-0 z-30 cursor-default bg-background/50 backdrop-blur-[2px] md:hidden"
+					className="pointer-events-auto fixed inset-0 z-30 cursor-default bg-background/60 md:hidden"
 					onClick={() => onOpenChange(false)}
 				/>
 			)}
 			<Collapsible open={open} onOpenChange={onOpenChange}>
 				<Card
+					id="map-controls-panel"
+					role={isMobile ? "dialog" : undefined}
+					aria-modal={isMobile && open ? true : undefined}
+					aria-labelledby="map-controls-title"
+					tabIndex={-1}
 					className={cn(
 						"pointer-events-auto max-h-[calc(100dvh-7rem)] overflow-hidden bg-card/95 backdrop-blur",
 						open
@@ -149,9 +180,8 @@ export default function MapControls({
 							: "w-52 gap-0 py-2 max-md:hidden",
 					)}
 				>
-					<div className="mx-auto h-1.5 w-10 shrink-0 rounded-full bg-muted-foreground/30 md:hidden" />
 					<CardHeader className={cn("shrink-0", !open && "px-3")}>
-						<CardTitle>Warstwy</CardTitle>
+						<CardTitle id="map-controls-title">Warstwy</CardTitle>
 						{open && (
 							<CardDescription className="col-span-2">
 								Wybierz warstwy mapy
@@ -196,12 +226,12 @@ export default function MapControls({
 								<FieldLegend variant="label" className="sr-only">
 									Warstwy mapy
 								</FieldLegend>
-								<FieldGroup className="gap-1.5">
+								<FieldGroup className="grid grid-cols-2 gap-1.5 md:flex md:flex-col">
 									{OPTIONS.map((option) => (
 										<Field
 											key={option.key}
 											orientation="horizontal"
-											className="items-start gap-3"
+											className="items-start gap-2 md:gap-3"
 										>
 											<Checkbox
 												id={`layer-${option.key}`}
@@ -213,11 +243,11 @@ export default function MapControls({
 											<FieldContent>
 												<FieldLabel
 													htmlFor={`layer-${option.key}`}
-													className="text-sm font-normal"
+													className="min-w-0 flex-1 py-1 text-sm font-normal"
 												>
 													{option.label}
 												</FieldLabel>
-												<FieldDescription className="text-xs">
+												<FieldDescription className="text-[10px] leading-tight md:text-xs">
 													{option.hint}
 												</FieldDescription>
 											</FieldContent>

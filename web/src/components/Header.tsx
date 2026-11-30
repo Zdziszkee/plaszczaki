@@ -57,7 +57,7 @@ function NavLinks({ className }: { className?: string }) {
 }
 
 export default function Header() {
-	const { data: session } = authClient.useSession();
+	const { data: session, isPending } = authClient.useSession();
 	const router = useRouter();
 	const navigate = useNavigate();
 	const [signingOut, setSigningOut] = useState(false);
@@ -82,7 +82,11 @@ export default function Header() {
 		<header className="sticky top-0 z-50 border-b bg-background/80 backdrop-blur-lg">
 			<div className="mx-auto w-full max-w-5xl px-4 pt-[env(safe-area-inset-top)]">
 				<nav className="flex items-center gap-2 py-2.5 md:py-3">
-					<Button asChild variant="ghost" className="gap-2 px-2 font-semibold">
+					<Button
+						asChild
+						variant="ghost"
+						className="gap-2 px-2 font-semibold max-md:h-10"
+					>
 						<Link to="/">
 							<span className="size-2 rounded-full bg-primary" />
 							Plaszczaki
@@ -90,6 +94,7 @@ export default function Header() {
 					</Button>
 					<NavLinks className="hidden items-center gap-1 md:flex" />
 					<div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+						{isPending && <span aria-hidden className="size-10 md:hidden" />}
 						{session?.user && (
 							<div className="hidden md:block">
 								<ScraperStatusPill isAdmin={isAdmin} />

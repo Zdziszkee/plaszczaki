@@ -203,7 +203,7 @@ export default function ScraperMonitor({
 					</p>
 					<h2
 						id="scraper-heading"
-						className="text-3xl font-semibold tracking-tight"
+						className="text-2xl font-semibold tracking-tight sm:text-3xl"
 					>
 						Monitor scrapera
 					</h2>
@@ -258,7 +258,7 @@ export default function ScraperMonitor({
 				</Alert>
 			)}
 
-			<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+			<div className="grid grid-cols-2 gap-3 sm:grid-cols-2 xl:grid-cols-6">
 				<SummaryCard
 					label="Źródła"
 					value={formatNumber(monitor.summary.sources)}
@@ -423,47 +423,73 @@ export default function ScraperMonitor({
 						</AlertDescription>
 					</Alert>
 				) : (
-					<div className="overflow-x-auto rounded-xl border border-border bg-card/60">
-						<table className="w-full min-w-[1180px] border-collapse text-left text-sm">
-							<caption className="sr-only">
-								Interwał, następne uruchomienie, status i sterowanie źródłami
-							</caption>
-							<thead className="bg-muted/50 text-xs text-muted-foreground">
-								<tr>
-									<th scope="col" className="border-b border-border px-3 py-2">
-										Źródło
-									</th>
-									<th scope="col" className="border-b border-border px-3 py-2">
-										Status
-									</th>
-									<th scope="col" className="border-b border-border px-3 py-2">
-										Następne
-									</th>
-									<th scope="col" className="border-b border-border px-3 py-2">
-										Ostatnia próba
-									</th>
-									<th scope="col" className="border-b border-border px-3 py-2">
-										24 h
-									</th>
-									<th scope="col" className="border-b border-border px-3 py-2">
-										Interwał / cooldown
-									</th>
-									<th scope="col" className="border-b border-border px-3 py-2">
-										Problemy
-									</th>
-								</tr>
-							</thead>
-							<tbody>
-								{visibleSources.map((source) => (
-									<SourceRow
-										key={`${source.id}:${source.version}`}
-										source={source}
-										onChanged={changed}
-									/>
-								))}
-							</tbody>
-						</table>
-					</div>
+					<>
+						<p className="text-[11px] text-muted-foreground md:hidden">
+							Przesuń tabelę w poziomie, aby zobaczyć akcje.
+						</p>
+						<div className="relative overflow-x-auto rounded-xl border border-border bg-card/60">
+							<table className="w-full min-w-[1180px] border-collapse text-left text-sm max-md:min-w-[760px]">
+								<caption className="sr-only">
+									Interwał, następne uruchomienie, status i sterowanie źródłami
+								</caption>
+								<thead className="bg-muted/50 text-xs text-muted-foreground">
+									<tr>
+										<th
+											scope="col"
+											className="border-b border-border px-3 py-2 max-md:sticky max-md:left-0 max-md:z-20 max-md:bg-card"
+										>
+											Źródło
+										</th>
+										<th
+											scope="col"
+											className="border-b border-border px-3 py-2"
+										>
+											Status
+										</th>
+										<th
+											scope="col"
+											className="border-b border-border px-3 py-2"
+										>
+											Następne
+										</th>
+										<th
+											scope="col"
+											className="hidden border-b border-border px-3 py-2 md:table-cell"
+										>
+											Ostatnia próba
+										</th>
+										<th
+											scope="col"
+											className="hidden border-b border-border px-3 py-2 md:table-cell"
+										>
+											24 h
+										</th>
+										<th
+											scope="col"
+											className="border-b border-border px-3 py-2"
+										>
+											Interwał / cooldown
+										</th>
+										<th
+											scope="col"
+											className="border-b border-border px-3 py-2"
+										>
+											Problemy
+										</th>
+									</tr>
+								</thead>
+								<tbody>
+									{visibleSources.map((source) => (
+										<SourceRow
+											key={`${source.id}:${source.version}`}
+											source={source}
+											onChanged={changed}
+										/>
+									))}
+								</tbody>
+							</table>
+						</div>
+					</>
 				)}
 			</section>
 
@@ -584,7 +610,7 @@ function SourceRow({
 	return (
 		<>
 			<tr className="align-top">
-				<td className="border-b border-border px-3 py-3">
+				<td className="border-b border-border px-3 py-3 max-md:sticky max-md:left-0 max-md:z-10 max-md:bg-card">
 					<div className="flex flex-col gap-1">
 						<a
 							href={source.homepageUrl}
@@ -622,13 +648,13 @@ function SourceRow({
 						{formatRelative(source.effectiveNextRunAt)}
 					</span>
 				</td>
-				<td className="border-b border-border px-3 py-3 text-xs">
+				<td className="hidden border-b border-border px-3 py-3 text-xs md:table-cell">
 					<span>{formatDate(source.lastRunAt)}</span>
 					<span className="block text-muted-foreground">
 						{source.lastStatus ?? "brak"} · {source.consecutiveFailures} bł.
 					</span>
 				</td>
-				<td className="border-b border-border px-3 py-3 text-xs">
+				<td className="hidden border-b border-border px-3 py-3 text-xs md:table-cell">
 					<span>
 						próby: <span className="font-mono">{source.aggregate.runs}</span>
 					</span>
@@ -650,7 +676,7 @@ function SourceRow({
 									value={recrawl}
 									onChange={(event) => setRecrawl(event.target.value)}
 									aria-label={`Interwał odświeżania ${source.label}`}
-									className="h-8 w-20"
+									className="h-9 w-20"
 								/>
 								<span className="text-xs text-muted-foreground">min</span>
 								<Button
@@ -670,7 +696,7 @@ function SourceRow({
 									onChange={(event) =>
 										setPauseMinutes(Number(event.target.value))
 									}
-									className="h-8 w-24 text-xs"
+									className="h-9 w-24"
 								>
 									<option value={15}>15 min</option>
 									<option value={60}>1 h</option>

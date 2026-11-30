@@ -83,7 +83,8 @@ export default function ThemeToggle() {
 				<Button
 					variant="outline"
 					size="sm"
-					className="size-10 gap-2 px-0 sm:w-auto sm:px-3"
+					aria-label={`Motyw: ${MODE_LABELS[mode]}`}
+					className="size-10 gap-2 px-0 md:h-8 md:w-auto md:px-3"
 				>
 					{mode === "dark" ? (
 						<MoonIcon data-icon="inline-start" />

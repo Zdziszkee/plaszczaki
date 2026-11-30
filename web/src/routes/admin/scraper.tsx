@@ -59,7 +59,7 @@ function ScraperPending() {
 				<Skeleton className="h-9 w-80 max-w-full" />
 				<Skeleton className="h-5 w-full max-w-xl" />
 			</div>
-			<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+			<div className="grid grid-cols-2 gap-3 sm:grid-cols-2 xl:grid-cols-6">
 				{SUMMARY_SLOTS.map((slot) => (
 					<Skeleton key={slot} className="h-28 w-full" />
 				))}

@@ -89,6 +89,7 @@ export default function AlertInbox({
 						type="button"
 						variant={filter === "all" ? "secondary" : "ghost"}
 						size="xs"
+						aria-pressed={filter === "all"}
 						onClick={() => setFilter("all")}
 					>
 						Wszystkie ({notifications.length})
@@ -97,6 +98,7 @@ export default function AlertInbox({
 						type="button"
 						variant={filter === "unread" ? "secondary" : "ghost"}
 						size="xs"
+						aria-pressed={filter === "unread"}
 						onClick={() => setFilter("unread")}
 					>
 						Nieprzeczytane ({unreadCount})

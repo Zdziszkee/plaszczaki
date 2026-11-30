@@ -208,7 +208,7 @@ export default function RunLog({
 						aria-label="Filtr źródła"
 						value={sourceId}
 						onChange={(event) => setSourceId(event.target.value)}
-						className="w-48"
+						className="w-full sm:w-48"
 					>
 						<option value="">Wszystkie źródła</option>
 						{sources.map((source) => (
@@ -221,7 +221,7 @@ export default function RunLog({
 						aria-label="Filtr statusu"
 						value={status}
 						onChange={(event) => setStatus(event.target.value)}
-						className="w-40"
+						className="w-full sm:w-40"
 					>
 						<option value="">Wszystkie statusy</option>
 						{STATUS_FILTERS.filter(Boolean).map((value) => (
@@ -234,7 +234,7 @@ export default function RunLog({
 						aria-label="Zakres czasu"
 						value={windowMinutes}
 						onChange={(event) => setWindowMinutes(Number(event.target.value))}
-						className="w-44"
+						className="w-full sm:w-44"
 					>
 						{WINDOWS.map((window) => (
 							<option key={window.value} value={window.value}>
@@ -273,137 +273,153 @@ export default function RunLog({
 					Brak uruchomień w wybranym zakresie.
 				</p>
 			) : (
-				<div className="overflow-x-auto rounded-xl border border-border bg-card/60">
-					<table className="w-full min-w-[980px] border-collapse text-left text-sm">
-						<caption className="sr-only">
-							Historia uruchomień scrapera z błędami i statystykami
-						</caption>
-						<thead className="bg-muted/50 text-xs text-muted-foreground">
-							<tr>
-								<th scope="col" className="border-b border-border px-3 py-2">
-									Start
-								</th>
-								<th scope="col" className="border-b border-border px-3 py-2">
-									Źródło / tryb
-								</th>
-								<th scope="col" className="border-b border-border px-3 py-2">
-									Status
-								</th>
-								<th scope="col" className="border-b border-border px-3 py-2">
-									Czas
-								</th>
-								<th scope="col" className="border-b border-border px-3 py-2">
-									Oferty
-								</th>
-								<th scope="col" className="border-b border-border px-3 py-2">
-									Błędy
-								</th>
-								<th scope="col" className="border-b border-border px-3 py-2">
-									Szczegóły
-								</th>
-							</tr>
-						</thead>
-						<tbody>
-							{runs.map((run) => {
-								const detail = details[run.id];
-								return (
-									<Collapsible asChild key={run.id}>
-										<tr className="align-top">
-											<td className="border-b border-border px-3 py-3 text-xs">
-												<time dateTime={run.startedAt}>
-													{formatDate(run.startedAt)}
-												</time>
-											</td>
-											<td className="border-b border-border px-3 py-3 text-xs">
-												<div className="flex flex-col gap-1">
-													<span className="font-medium">{run.sourceLabel}</span>
-													<span className="font-mono text-[10px] text-muted-foreground">
-														{run.mode}
-													</span>
-													{run.lane && (
-														<span className="text-[10px] text-muted-foreground">
-															lane: {run.lane}
+				<>
+					<p className="text-[11px] text-muted-foreground md:hidden">
+						Przesuń tabelę w poziomie, aby zobaczyć szczegóły.
+					</p>
+					<div className="relative overflow-x-auto rounded-xl border border-border bg-card/60">
+						<table className="w-full min-w-[980px] border-collapse text-left text-sm max-md:min-w-[620px]">
+							<caption className="sr-only">
+								Historia uruchomień scrapera z błędami i statystykami
+							</caption>
+							<thead className="bg-muted/50 text-xs text-muted-foreground">
+								<tr>
+									<th
+										scope="col"
+										className="border-b border-border px-3 py-2 max-md:sticky max-md:left-0 max-md:z-20 max-md:bg-card"
+									>
+										Start
+									</th>
+									<th scope="col" className="border-b border-border px-3 py-2">
+										Źródło / tryb
+									</th>
+									<th scope="col" className="border-b border-border px-3 py-2">
+										Status
+									</th>
+									<th
+										scope="col"
+										className="hidden border-b border-border px-3 py-2 md:table-cell"
+									>
+										Czas
+									</th>
+									<th
+										scope="col"
+										className="hidden border-b border-border px-3 py-2 md:table-cell"
+									>
+										Oferty
+									</th>
+									<th scope="col" className="border-b border-border px-3 py-2">
+										Błędy
+									</th>
+									<th scope="col" className="border-b border-border px-3 py-2">
+										Szczegóły
+									</th>
+								</tr>
+							</thead>
+							<tbody>
+								{runs.map((run) => {
+									const detail = details[run.id];
+									return (
+										<Collapsible asChild key={run.id}>
+											<tr className="align-top">
+												<td className="border-b border-border px-3 py-3 text-xs max-md:sticky max-md:left-0 max-md:z-10 max-md:bg-card">
+													<time dateTime={run.startedAt}>
+														{formatDate(run.startedAt)}
+													</time>
+												</td>
+												<td className="border-b border-border px-3 py-3 text-xs">
+													<div className="flex flex-col gap-1">
+														<span className="font-medium">
+															{run.sourceLabel}
 														</span>
-													)}
-												</div>
-											</td>
-											<td className="border-b border-border px-3 py-3">
-												<Badge variant={STATUS_VARIANTS[run.status]}>
-													{STATUS_LABELS[run.status]}
-												</Badge>
-											</td>
-											<td className="border-b border-border px-3 py-3 font-mono text-xs">
-												{formatDuration(run.durationSeconds)}
-											</td>
-											<td className="border-b border-border px-3 py-3 text-xs text-muted-foreground">
-												<div className="flex flex-col gap-0.5">
-													<span>
-														nowe:{" "}
-														<span className="font-mono text-foreground">
-															{numberText(run.stats.inserted)}
+														<span className="font-mono text-[10px] text-muted-foreground">
+															{run.mode}
 														</span>
-													</span>
-													<span>
-														zmienione:{" "}
-														<span className="font-mono text-foreground">
-															{numberText(run.stats.updated)}
-														</span>
-													</span>
-													<span>
-														znane:{" "}
-														<span className="font-mono text-foreground">
-															{numberText(run.stats.known)}
-														</span>
-													</span>
-												</div>
-											</td>
-											<td className="border-b border-border px-3 py-3 text-xs">
-												{run.error ? (
-													<p className="line-clamp-2 max-w-64 whitespace-pre-wrap break-words text-destructive">
-														{run.error}
-													</p>
-												) : (
-													<span className="text-muted-foreground">—</span>
-												)}
-											</td>
-											<td className="border-b border-border px-3 py-3">
-												<CollapsibleTrigger asChild>
-													<Button
-														type="button"
-														variant="outline"
-														size="xs"
-														onClick={() => void toggleDetail(run)}
-														disabled={detailLoading === run.id}
-													>
-														{detailLoading === run.id ? (
-															<Spinner />
-														) : (
-															<>
-																<TerminalIcon data-icon="inline-start" />
-																{detail ? "Ukryj" : "Pokaż"}
-																<ChevronDownIcon data-icon="inline-end" />
-															</>
+														{run.lane && (
+															<span className="text-[10px] text-muted-foreground">
+																lane: {run.lane}
+															</span>
 														)}
-													</Button>
-												</CollapsibleTrigger>
-											</td>
-											{detail && (
-												<CollapsibleContent asChild>
-													<td
-														colSpan={7}
-														className="border-b border-border bg-muted/10 px-3 py-4"
-													>
-														<RunDetail detail={detail} />
-													</td>
-												</CollapsibleContent>
-											)}
-										</tr>
-									</Collapsible>
-								);
-							})}
-						</tbody>
-					</table>
-				</div>
+													</div>
+												</td>
+												<td className="border-b border-border px-3 py-3">
+													<Badge variant={STATUS_VARIANTS[run.status]}>
+														{STATUS_LABELS[run.status]}
+													</Badge>
+												</td>
+												<td className="hidden border-b border-border px-3 py-3 font-mono text-xs md:table-cell">
+													{formatDuration(run.durationSeconds)}
+												</td>
+												<td className="hidden border-b border-border px-3 py-3 text-xs text-muted-foreground md:table-cell">
+													<div className="flex flex-col gap-0.5">
+														<span>
+															nowe:{" "}
+															<span className="font-mono text-foreground">
+																{numberText(run.stats.inserted)}
+															</span>
+														</span>
+														<span>
+															zmienione:{" "}
+															<span className="font-mono text-foreground">
+																{numberText(run.stats.updated)}
+															</span>
+														</span>
+														<span>
+															znane:{" "}
+															<span className="font-mono text-foreground">
+																{numberText(run.stats.known)}
+															</span>
+														</span>
+													</div>
+												</td>
+												<td className="border-b border-border px-3 py-3 text-xs">
+													{run.error ? (
+														<p className="line-clamp-2 max-w-64 whitespace-pre-wrap break-words text-destructive">
+															{run.error}
+														</p>
+													) : (
+														<span className="text-muted-foreground">—</span>
+													)}
+												</td>
+												<td className="border-b border-border px-3 py-3">
+													<CollapsibleTrigger asChild>
+														<Button
+															type="button"
+															variant="outline"
+															size="xs"
+															onClick={() => void toggleDetail(run)}
+															disabled={detailLoading === run.id}
+														>
+															{detailLoading === run.id ? (
+																<Spinner />
+															) : (
+																<>
+																	<TerminalIcon data-icon="inline-start" />
+																	{detail ? "Ukryj" : "Pokaż"}
+																	<ChevronDownIcon data-icon="inline-end" />
+																</>
+															)}
+														</Button>
+													</CollapsibleTrigger>
+												</td>
+												{detail && (
+													<CollapsibleContent asChild>
+														<td
+															colSpan={7}
+															className="border-b border-border bg-muted/10 px-3 py-4"
+														>
+															<RunDetail detail={detail} />
+														</td>
+													</CollapsibleContent>
+												)}
+											</tr>
+										</Collapsible>
+									);
+								})}
+							</tbody>
+						</table>
+					</div>
+				</>
 			)}
 			{hasMore && (
 				<Button
@@ -425,7 +441,7 @@ export default function RunLog({
 function RunDetail({ detail }: { detail: ScraperRunDetail }) {
 	const stats = detail.stats;
 	return (
-		<div className="flex flex-col gap-4 text-xs">
+		<div className="flex flex-col gap-4 text-xs max-md:w-[calc(100vw-2rem)]">
 			<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
 				<Metric label="Odkryte" value={numberText(stats.discovered)} />
 				<Metric label="Nowe" value={numberText(stats.inserted)} />

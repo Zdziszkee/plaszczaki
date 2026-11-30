@@ -328,7 +328,7 @@ function App() {
 
 				<Card
 					id="jak-szukac"
-					className="mt-12 scroll-mt-24 gap-0 overflow-hidden border-border/70 bg-card/70 py-0 backdrop-blur-sm sm:mt-20"
+					className="mt-12 scroll-mt-40 gap-0 overflow-hidden border-border/70 bg-card/70 py-0 backdrop-blur-sm sm:mt-20 sm:scroll-mt-24"
 				>
 					<div className="grid lg:grid-cols-[0.9fr_1.1fr]">
 						<div className="flex flex-col">

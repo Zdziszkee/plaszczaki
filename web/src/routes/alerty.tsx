@@ -15,7 +15,7 @@ import {
 	PencilRulerIcon,
 	SparklesIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AlertEditor from "#/components/alerts/AlertEditor";
 import AlertInbox from "#/components/alerts/AlertInbox";
 import AlertRulesList from "#/components/alerts/AlertRulesList";
@@ -94,6 +94,8 @@ function AlertsPage() {
 	const [signingOut, setSigningOut] = useState(false);
 	const [message, setMessage] = useState<string | null>(null);
 	const [editorVersion, setEditorVersion] = useState(0);
+	const paneNavRef = useRef<HTMLDivElement>(null);
+	const paneInitialized = useRef(false);
 
 	const selectedRule: AlertRuleDto | null =
 		typeof selected === "number"
@@ -105,6 +107,16 @@ function AlertsPage() {
 		const timer = setTimeout(() => setMessage(null), 5000);
 		return () => clearTimeout(timer);
 	}, [message]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a pane change is the trigger
+	useEffect(() => {
+		if (!paneInitialized.current) {
+			paneInitialized.current = true;
+			return;
+		}
+		if (!window.matchMedia("(max-width: 1023px)").matches) return;
+		paneNavRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+	}, [mobilePane]);
 
 	const editorKey =
 		selected === "new"
@@ -177,6 +189,7 @@ function AlertsPage() {
 				setSelected(
 					data.rules.find((item) => item.id !== rule.id)?.id ?? "new",
 				);
+				setDraft(null);
 			}
 			setMessage("Alert został usunięty.");
 		} catch {
@@ -285,7 +298,10 @@ function AlertsPage() {
 				</Alert>
 			)}
 
-			<div className="mt-5 grid grid-cols-3 gap-1 rounded-lg border border-border/70 bg-card/60 p-1 lg:hidden">
+			<div
+				ref={paneNavRef}
+				className="mt-5 grid scroll-mt-32 grid-cols-3 gap-1 rounded-lg border border-border/70 bg-card/60 p-1 lg:hidden"
+			>
 				<Button
 					type="button"
 					variant={mobilePane === "rules" ? "secondary" : "ghost"}
@@ -345,6 +361,7 @@ function AlertsPage() {
 						selectedId={selected}
 						busyId={busyRuleId}
 						onSelect={(id) => {
+							setDraft(null);
 							setSelected(id);
 							setTab("editor");
 							setMobilePane("editor");

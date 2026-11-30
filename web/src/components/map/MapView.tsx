@@ -353,22 +353,41 @@ export default function MapView({
 		// Debug hook for browser-console inspection.
 		(window as unknown as { __map?: mapboxgl.Map }).__map = map;
 
-		const isMobile = window.matchMedia("(max-width: 767px)").matches;
-		map.addControl(
-			new mapboxgl.NavigationControl({ visualizePitch: true }),
-			isMobile ? "bottom-right" : "top-right",
-		);
-		if (!isMobile) {
-			map.addControl(new mapboxgl.FullscreenControl(), "top-right");
-		}
 		map.addControl(
 			new mapboxgl.ScaleControl({ unit: "metric", maxWidth: 140 }),
 			"bottom-left",
 		);
-		if (isMobile) {
-			// Two-finger rotation is too easy to trigger accidentally while panning.
-			map.touchZoomRotate.disableRotation();
-		}
+
+		const mobileQuery = window.matchMedia("(max-width: 767px)");
+		let navigationControl: mapboxgl.NavigationControl | null = null;
+		let fullscreenControl: mapboxgl.FullscreenControl | null = null;
+		const applyChrome = () => {
+			const mobile = mobileQuery.matches;
+			if (navigationControl) {
+				map.removeControl(navigationControl);
+				navigationControl = null;
+			}
+			if (fullscreenControl) {
+				map.removeControl(fullscreenControl);
+				fullscreenControl = null;
+			}
+			navigationControl = new mapboxgl.NavigationControl({
+				visualizePitch: true,
+			});
+			map.addControl(navigationControl, mobile ? "bottom-right" : "top-right");
+			if (!mobile) {
+				fullscreenControl = new mapboxgl.FullscreenControl();
+				map.addControl(fullscreenControl, "top-right");
+			}
+			if (mobile) {
+				// Two-finger rotation is too easy to trigger accidentally while panning.
+				map.touchZoomRotate.disableRotation();
+			} else {
+				map.touchZoomRotate.enableRotation();
+			}
+		};
+		applyChrome();
+		mobileQuery.addEventListener("change", applyChrome);
 
 		const updateAggregateHover = (feature: unknown, source: string) => {
 			const id =
@@ -855,6 +874,7 @@ export default function MapView({
 		});
 
 		return () => {
+			mobileQuery.removeEventListener("change", applyChrome);
 			if (frame) cancelAnimationFrame(frame);
 			clearAggregateHover(map, aggregateHoverRef);
 			map.off("sourcedata", onSourceData);

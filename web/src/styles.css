@@ -504,34 +504,47 @@ body {
     min-height: 2rem;
   }
 
+  [data-slot="button"][data-size="sm"] {
+    min-height: 2.5rem;
+  }
+
   [data-slot="dropdown-menu-item"] {
     min-height: 2.25rem;
+  }
+
+  [data-slot="checkbox"] {
+    min-width: 1.25rem;
+    min-height: 1.25rem;
+  }
+
+  .listing-popup-container .mapboxgl-popup-content {
+    padding-right: 2.5rem !important;
   }
 }
 
 /* Keep Mapbox chrome and popups inside the viewport / away from notches. */
+.mapboxgl-ctrl-top-left {
+  top: env(safe-area-inset-top) !important;
+  left: env(safe-area-inset-left) !important;
+}
+
+.mapboxgl-ctrl-top-right {
+  top: env(safe-area-inset-top) !important;
+  right: env(safe-area-inset-right) !important;
+}
+
+.mapboxgl-ctrl-bottom-left {
+  bottom: env(safe-area-inset-bottom) !important;
+  left: env(safe-area-inset-left) !important;
+}
+
+.mapboxgl-ctrl-bottom-right {
+  bottom: env(safe-area-inset-bottom) !important;
+  right: env(safe-area-inset-right) !important;
+}
+
 @media (max-width: 767px) {
   .mapboxgl-popup {
     max-width: calc(100vw - 1.5rem) !important;
-  }
-
-  .mapboxgl-ctrl-top-left {
-    top: env(safe-area-inset-top);
-    left: env(safe-area-inset-left);
-  }
-
-  .mapboxgl-ctrl-top-right {
-    top: env(safe-area-inset-top);
-    right: env(safe-area-inset-right);
-  }
-
-  .mapboxgl-ctrl-bottom-left {
-    bottom: env(safe-area-inset-bottom);
-    left: env(safe-area-inset-left);
-  }
-
-  .mapboxgl-ctrl-bottom-right {
-    bottom: env(safe-area-inset-bottom);
-    right: env(safe-area-inset-right);
   }
 }

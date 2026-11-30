@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import AsciiArt from "#/components/AsciiArt";
 
 /**
@@ -10,10 +11,24 @@ import AsciiArt from "#/components/AsciiArt";
  * interface in front; the gradient leaves the copy areas quiet.
  */
 export default function SkylineBackground() {
+	const [enabled, setEnabled] = useState(false);
+
+	useEffect(() => {
+		const query = window.matchMedia(
+			"(min-width: 768px) and (prefers-reduced-motion: no-preference)",
+		);
+		const sync = () => setEnabled(query.matches);
+		sync();
+		query.addEventListener("change", sync);
+		return () => query.removeEventListener("change", sync);
+	}, []);
+
+	if (!enabled) return null;
+
 	return (
 		<div
 			aria-hidden
-			className="pointer-events-none fixed inset-0 -z-10 hidden overflow-hidden md:block"
+			className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
 		>
 			<AsciiArt
 				piece="nyc-skyline-night"
