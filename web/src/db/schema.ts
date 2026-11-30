@@ -226,6 +226,83 @@ export const sourceScheduleAudit = sqliteTable(
 	],
 );
 
+/**
+ * Authoritative, source-level recrawl state.
+ *
+ * Lanes (region/offer shards) are execution details recorded in `scraper_run`;
+ * operators configure one interval per source here.
+ */
+export const scraperSourceState = sqliteTable(
+	"scraper_source_state",
+	{
+		sourceId: text("source_id")
+			.primaryKey()
+			.references(() => sourceCatalog.id, { onDelete: "cascade" }),
+		recrawlMinutes: integer("recrawl_minutes").default(60).notNull(),
+		nextRunAt: integer("next_run_at", { mode: "timestamp_ms" }).notNull(),
+		pausedUntil: integer("paused_until", { mode: "timestamp_ms" }),
+		lastRunAt: integer("last_run_at", { mode: "timestamp_ms" }),
+		lastFinishedAt: integer("last_finished_at", { mode: "timestamp_ms" }),
+		lastStatus: text("last_status"),
+		consecutiveFailures: integer("consecutive_failures").default(0).notNull(),
+		version: integer("version").default(1).notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedByUserId: text("updated_by_user_id").references(() => user.id, {
+			onDelete: "set null",
+		}),
+	},
+	(table) => [
+		index("scraper_source_state_next_run_idx").on(table.nextRunAt),
+		index("scraper_source_state_paused_idx").on(table.pausedUntil),
+	],
+);
+
+/** Last heartbeat and report for each scraper job kind. */
+export const scraperWorker = sqliteTable("scraper_worker", {
+	kind: text("kind").primaryKey(),
+	workerId: text("worker_id"),
+	hostname: text("hostname"),
+	status: text("status").default("running").notNull(),
+	startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+	finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+	heartbeatAt: integer("heartbeat_at", { mode: "timestamp_ms" }).notNull(),
+	report: text("report", { mode: "json" })
+		.$type<Record<string, unknown>>()
+		.default(sql`'{}'`)
+		.notNull(),
+});
+
+/** Immutable audit trail for source-level schedule and cooldown changes. */
+export const scraperAudit = sqliteTable(
+	"scraper_audit",
+	{
+		id: integer("id").primaryKey({ autoIncrement: true }),
+		sourceId: text("source_id")
+			.notNull()
+			.references(() => sourceCatalog.id, { onDelete: "cascade" }),
+		actorUserId: text("actor_user_id").notNull(),
+		actorEmailSnapshot: text("actor_email_snapshot").notNull(),
+		action: text("action").notNull(),
+		beforeJson: text("before_json", { mode: "json" })
+			.$type<SourceScheduleJsonObject>()
+			.notNull(),
+		afterJson: text("after_json", { mode: "json" })
+			.$type<SourceScheduleJsonObject>()
+			.notNull(),
+		reason: text("reason").notNull(),
+		requestId: text("request_id").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		index("scraper_audit_source_idx").on(table.sourceId, table.createdAt),
+		index("scraper_audit_created_idx").on(table.createdAt),
+	],
+);
+
 export const listing = sqliteTable(
 	"listing",
 	{
@@ -450,6 +527,7 @@ export const scraperRun = sqliteTable(
 			.$type<Record<string, unknown>>()
 			.notNull(),
 		error: text("error"),
+		trace: text("trace"),
 		heartbeatAt: integer("heartbeat_at", { mode: "timestamp_ms" }),
 	},
 	(table) => [
@@ -458,6 +536,8 @@ export const scraperRun = sqliteTable(
 			table.status,
 			table.heartbeatAt,
 		),
+		index("scraper_run_started_idx").on(table.startedAt),
+		index("scraper_run_status_started_idx").on(table.status, table.startedAt),
 	],
 );
 

@@ -186,6 +186,66 @@ def test_persisted_disablement_overrides_enabled_config(tmp_path: Path) -> None:
         assert watch.due_sources(catalog, db, NOW) == []
 
 
+def test_source_state_pause_blocks_claims_until_expiry(tmp_path: Path) -> None:
+    with _database(tmp_path) as db:
+        catalog = _catalog(_source("paused", refresh_minutes=10))
+        db.sync_source_catalog(catalog, now_ms=NOW)
+        db.conn.execute(
+            "UPDATE scraper_source_state SET paused_until = ? WHERE source_id = 'paused'",
+            (NOW + 5 * MINUTE_MS,),
+        )
+        db.conn.commit()
+
+        assert db.claim_scraper_source("paused", now_ms=NOW) is None
+        assert db.claim_scraper_source("paused", now_ms=NOW + 4 * MINUTE_MS) is None
+        claim = db.claim_scraper_source("paused", now_ms=NOW + 5 * MINUTE_MS)
+        assert claim is not None
+        assert claim["source_id"] == "paused"
+
+
+def test_source_state_finish_schedules_from_finish_time(tmp_path: Path) -> None:
+    with _database(tmp_path) as db:
+        catalog = _catalog(_source("fresh", refresh_minutes=10))
+        db.sync_source_catalog(catalog, now_ms=NOW)
+        db.conn.execute(
+            "UPDATE scraper_source_state SET recrawl_minutes = 15 WHERE source_id = 'fresh'"
+        )
+        db.conn.commit()
+        assert db.claim_scraper_source("fresh", now_ms=NOW) is not None
+
+        finished_at = NOW + 2 * MINUTE_MS
+        db.finish_scraper_source(
+            "fresh",
+            status="ok",
+            finished_at=finished_at,
+            now_ms=finished_at,
+        )
+        state = db.get_scraper_source_state("fresh")
+
+    assert state is not None
+    assert state["next_run_at"] == finished_at + 15 * MINUTE_MS
+    assert state["last_status"] == "ok"
+    assert state["consecutive_failures"] == 0
+
+
+def test_finish_run_persists_traceback(tmp_path: Path) -> None:
+    with _database(tmp_path) as db:
+        run_id = db.start_run(source_id="trace", mode="incremental")
+        assert run_id is not None
+        assert db.finish_run(
+            run_id=run_id,
+            status="failed",
+            stats={},
+            error="ValueError: boom",
+            trace="Traceback (most recent call last):\nValueError: boom",
+        )
+        row = db.get_run(run_id)
+
+    assert row is not None
+    assert row["trace"].startswith("Traceback")
+    assert row["error"] == "ValueError: boom"
+
+
 def test_non_incremental_lanes_get_independent_persisted_schedules(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

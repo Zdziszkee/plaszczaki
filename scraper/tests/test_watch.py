@@ -566,7 +566,7 @@ def test_run_watch_lanes_extracts_facts_once_after_every_lane(
     _patch_lane_build(monkeypatch)
     events: list[str] = []
 
-    def fake_run_jobs(jobs: list[watch.WatchJob], **_: Any) -> tuple[list[Any], bool]:
+    def fake_source_cycle(jobs: list[watch.WatchJob], **_: Any) -> tuple[list[Any], bool]:
         events.extend(f"lane:{job.lane}" for job in jobs)
         return [(job, {"source_id": job.source.id, "status": "ok"}) for job in jobs], False
 
@@ -574,7 +574,7 @@ def test_run_watch_lanes_extracts_facts_once_after_every_lane(
         events.append("facts")
         return {"processed": 0, "updated": 0}
 
-    monkeypatch.setattr(watch, "_run_jobs", fake_run_jobs)
+    monkeypatch.setattr(watch, "_perform_source_cycle", fake_source_cycle)
     monkeypatch.setattr(watch, "extract_facts_database", fake_facts)
     with _database(tmp_path) as db:
         report = watch.run_watch_lanes(
@@ -610,6 +610,34 @@ def test_run_watch_once_parallel_writes_from_worker_connections(
 
     assert sorted(result["status"] for result in report["results"]) == ["ok", "ok", "ok"]
     assert report["timed_out"] is False
+
+
+def test_run_watch_lanes_parallel_writes_source_state_and_worker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_build(monkeypatch)
+    with _database(tmp_path) as db:
+        catalog = _catalog(_source("one"), _source("two"), _source("three"))
+        report = watch.run_watch_lanes(
+            db=db,
+            catalog=catalog,
+            regions=_regions(),
+            now_ms=NOW,
+            lock_path=tmp_path / "watch.lock",
+            workers=3,
+            browser_workers=1,
+        )
+        states = db.list_scraper_source_states(source_ids=["one", "two", "three"])
+        worker = db.conn.execute("SELECT * FROM scraper_worker WHERE kind = 'cycle'").fetchone()
+
+    statuses = [result["status"] for lane in report["passes"] for result in lane["results"]]
+    assert statuses.count("ok") == 3
+    assert report["timed_out"] is False
+    assert len(states) == 3
+    assert all(state["next_run_at"] > NOW for state in states)
+    assert worker is not None
+    assert worker["status"] == "ok"
 
 
 def _job(source: SourceConfig, lane: int) -> watch.WatchJob:

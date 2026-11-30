@@ -4,34 +4,6 @@
 	},
 	"sources": [
 		{
-			"id": "120portali",
-			"label": "120portali",
-			"kind": "portal",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.120portali.pl"
-			],
-			"notes": "Joomla directory; detail exposes cityid only, no street address.",
-			"blocker": "no-location",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "abyhom",
-			"label": "Abyhom",
-			"kind": "portal",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://nieruchomosci.abyhom.pl"
-			],
-			"notes": "robots.txt disallows /*.html detail pages and ?page= pagination.",
-			"blocker": "robots",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "adresowo",
 			"label": "Adresowo",
 			"kind": "portal",
@@ -58,14 +30,13 @@
 			"label": "Allegro Nieruchomości",
 			"kind": "portal",
 			"tier": 1,
-			"status": "blocked",
+			"status": "planned",
 			"enabled": false,
 			"urls": [
 				"https://allegro.pl/dzial/nieruchomosci"
 			],
-			"notes": "DataDome. Patchright Chromium stealth passes it (HTTP 200, 221 links, no challenge on 2026-11-26); no adapter has been written yet, so it stays parked.",
-			"blocker": "waf",
-			"last_verified": "2026-11-25"
+			"notes": "DataDome challenge clears in Patchright Chromium stealth (HTTP 200, 221 links, no challenge on 2026-11-26); adapter not written yet.",
+			"last_verified": "2026-11-30"
 		},
 		{
 			"id": "allegrolokalnie",
@@ -89,47 +60,6 @@
 			"hydrate_details": true,
 			"fetch_mode": "stealth",
 			"crawl_delay_mode": "sleep"
-		},
-		{
-			"id": "allget",
-			"label": "Allget",
-			"kind": "portal",
-			"tier": 1,
-			"status": "planned",
-			"enabled": false,
-			"urls": [
-				"https://allget.pl"
-			],
-			"notes": "Voivodeship facet exists but detail pages expose city/district only, no street line.",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "bezposrednio",
-			"label": "Bezpośrednio.net.pl",
-			"kind": "portal",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://bezposrednio.net.pl"
-			],
-			"notes": "Cloudflare managed challenge. Patchright Chromium stealth with solve_cloudflare still failed after 3 attempts (403) on 2026-11-26; needs a different access path.",
-			"blocker": "waf",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "dimdom",
-			"label": "Dimdom",
-			"kind": "portal",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://dimdom.pl"
-			],
-			"notes": "robots.txt is Disallow: / and the domain 301-redirects to domoleo.pl.",
-			"blocker": "robots",
-			"last_verified": "2026-11-25"
 		},
 		{
 			"id": "domiporta",
@@ -175,20 +105,6 @@
 			"hydrate_details": true,
 			"fetch_mode": "http",
 			"crawl_delay_mode": "sleep"
-		},
-		{
-			"id": "edilo",
-			"label": "Edilo",
-			"kind": "portal",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://edilo.pl"
-			],
-			"notes": "Lublin-centric and no verified street address or małopolskie/śląskie coverage.",
-			"blocker": "geo-scope",
-			"last_verified": "2026-11-25"
 		},
 		{
 			"id": "flats",
@@ -304,19 +220,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "kavalerka",
-			"label": "Kawalerka.pl",
-			"kind": "rental",
-			"tier": 1,
-			"status": "planned",
-			"enabled": false,
-			"urls": [
-				"https://www.kavalerka.pl"
-			],
-			"notes": "JSON-LD streetAddress is a district, not a street; no geo.",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "kazo",
 			"label": "Kazo",
 			"kind": "portal",
@@ -352,34 +255,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "landomo",
-			"label": "Landomo",
-			"kind": "portal",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://landomo.pl"
-			],
-			"notes": "Listing pages are reachable, but detail pages 307 to /slow-down and the sanctioned /listings-feed.json only carries city/region geo; notices are syndicated from morizon (already implemented).",
-			"blocker": "duplicate",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "lifespot",
-			"label": "Lifespot",
-			"kind": "rental",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://lifespot.pl"
-			],
-			"notes": "Building-marketing pages with PostalAddress + GeoCoordinates, but no individual units or listings.",
-			"blocker": "no-inventory",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "morizon",
 			"label": "Morizon",
 			"kind": "portal",
@@ -402,20 +277,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "nieruchomosci",
-			"label": "Nieruchomosci.pl",
-			"kind": "portal",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.nieruchomosci.pl"
-			],
-			"notes": "robots.txt Crawl-delay 900 (15 min/request); 15 in-scope listings would take about 4 hours per run.",
-			"blocker": "robots",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "nieruchomosci-online",
 			"label": "Nieruchomości-online",
 			"kind": "portal",
@@ -436,19 +297,6 @@
 			"hydrate_details": true,
 			"fetch_mode": "http",
 			"crawl_delay_mode": "sleep"
-		},
-		{
-			"id": "nieruchomosci-pl",
-			"label": "Nieruchomosci-pl.pl",
-			"kind": "portal",
-			"tier": 1,
-			"status": "planned",
-			"enabled": false,
-			"urls": [
-				"https://nieruchomosci-pl.pl"
-			],
-			"notes": "Vite/React SPA; no SSR or JSON-LD; data only in an undocumented Supabase backend.",
-			"last_verified": "2026-11-25"
 		},
 		{
 			"id": "nieruchomosciowi",
@@ -561,20 +409,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "opolskie-nieruchomosci",
-			"label": "Opolskie Nieruchomości",
-			"kind": "portal",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://opolskie-nieruchomosci.pl"
-			],
-			"notes": "Only Opole/Namysłów listings; zero małopolskie/śląskie inventory.",
-			"blocker": "geo-scope",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "otodom",
 			"label": "Otodom",
 			"kind": "portal",
@@ -641,20 +475,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "sprawnynajem",
-			"label": "Sprawny Najem",
-			"kind": "rental",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://sprawnynajem.pl"
-			],
-			"notes": "City page is a JS shell; listings come from /api/listings, which robots.txt disallows.",
-			"blocker": "robots",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "sprzedajemy",
 			"label": "Sprzedajemy.pl",
 			"kind": "portal",
@@ -699,48 +519,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "trojmiasto",
-			"label": "Ogloszenia.trojmiasto.pl",
-			"kind": "portal",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://ogloszenia.trojmiasto.pl"
-			],
-			"notes": "Pomerania-only portal with no małopolskie/śląskie listings; detail pages have no coordinates.",
-			"blocker": "geo-scope",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "wynajem24",
-			"label": "Wynajem24",
-			"kind": "rental",
-			"tier": 1,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://wynajem24.pl"
-			],
-			"notes": "No regional search URL; nationwide list only, real search is a PHP-session POST form; robots.txt Crawl-delay 20.",
-			"blocker": "robots",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "infoinwest",
-			"label": "Infoinwest",
-			"kind": "primary",
-			"tier": 2,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.infoinwest.pl"
-			],
-			"notes": "B2B construction-project database; no listing coordinates or sale prices; full data behind baza.infoinwest.pl login.",
-			"blocker": "no-location",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "noweinwestycje",
 			"label": "Nowe Inwestycje",
 			"kind": "primary",
@@ -761,20 +539,6 @@
 			"hydrate_details": true,
 			"fetch_mode": "http",
 			"crawl_delay_mode": "sleep"
-		},
-		{
-			"id": "phn",
-			"label": "PHN Nieruchomości",
-			"kind": "primary",
-			"tier": 2,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://phnsa.gratka.pl"
-			],
-			"notes": "robots.txt allows only the homepage (Allow: /$ plus Disallow: /); single-agency Gratka microsite.",
-			"blocker": "robots",
-			"last_verified": "2026-11-25"
 		},
 		{
 			"id": "rynekpierwotny",
@@ -856,33 +620,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "agroprzetargi",
-			"label": "Agroprzetargi",
-			"kind": "commercial",
-			"tier": 3,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.agroprzetargi.pl"
-			],
-			"notes": "Descriptions and prices are paywalled; no coordinates.",
-			"blocker": "paywall",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "ahk",
-			"label": "AHK Polska",
-			"kind": "commercial",
-			"tier": 3,
-			"status": "planned",
-			"enabled": false,
-			"urls": [
-				"https://www.ahk.pl/pl/doradztwo-rynkowe/nieruchomosci-w-polsce-polsko-niemiecki-portal-ogloszen"
-			],
-			"notes": "Location is city-only; exact location is an external Google Maps shortlink.",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "axiimmo",
 			"label": "AXI Immo",
 			"kind": "commercial",
@@ -905,34 +642,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "biznesoferty",
-			"label": "Biznesoferty",
-			"kind": "commercial",
-			"tier": 3,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.biznesoferty.pl/nieruchomosci-komercyjne"
-			],
-			"notes": "Detail publishes only voivodeship and city; Ulica belongs to the advertiser.",
-			"blocker": "no-location",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "dzialki",
-			"label": "Działki.pl",
-			"kind": "commercial",
-			"tier": 3,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://dzialki.pl"
-			],
-			"notes": "TLS certificate hostname mismatch (CN=*.home.pl).",
-			"blocker": "tls",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "dzialkinasprzedaz",
 			"label": "Działki na Sprzedaż",
 			"kind": "commercial",
@@ -946,20 +655,6 @@
 			"last_verified": "2026-11-25"
 		},
 		{
-			"id": "lasy-panstwowe",
-			"label": "Lasy Państwowe",
-			"kind": "commercial",
-			"tier": 3,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.bdl.lasy.gov.pl/portal/sprzedaz-i-zakup-dzialek-lesnych"
-			],
-			"notes": "Configured BDL page is informational; real classifieds are a Blazor Server app with no API/sitemap.",
-			"blocker": "pdf",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "dglp",
 			"label": "DGLP Lasy Państwowe",
 			"kind": "government",
@@ -969,8 +664,7 @@
 			"urls": [
 				"https://www.gov.pl/web/dglp/nieruchomosci-przeznaczone-do-sprzedazy"
 			],
-			"notes": "DGLP publication index; year pages list PDF attachments (art. 40a wykazy) for RDLP/nadleśnictwa. Needs the PDF lane plus the RDLP Kraków/Katowice filter; there is no HTML listing feed.",
-			"blocker": "pdf",
+			"notes": "DGLP publication index; year pages list PDF attachments (art. 40a wykazy) for RDLP/nadleśnictwa. The PDF lane can parse them; the adapter still needs the RDLP Kraków/Katowice filter. There is no HTML listing feed.",
 			"last_verified": "2026-11-26"
 		},
 		{
@@ -1077,20 +771,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "sothebys",
-			"label": "Sotheby's Poland",
-			"kind": "luxury",
-			"tier": 3,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.sothebysrealty.com/polandsir"
-			],
-			"notes": "AWS WAF challenge (202, x-amzn-waf-action) and CloudFront deny page; Patchright Chromium stealth returned 405 'confirm you are human' on 2026-11-26. robots.txt itself is blocked, so the politeness layer cannot clear it.",
-			"blocker": "waf",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "sprzedambiznes",
 			"label": "Sprzedam Biznes",
 			"kind": "commercial",
@@ -1179,20 +859,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "adradar",
-			"label": "Adradar",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.adradar.pl"
-			],
-			"notes": "Paid/login portal; public summaries expose no coordinates and full details require an account.",
-			"blocker": "paywall",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "aktywa-panstwowe",
 			"label": "Aktywa Państwowe",
 			"kind": "government",
@@ -1229,48 +895,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "arp",
-			"label": "ARP BIP",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://arp.bip.gov.pl"
-			],
-			"notes": "Empty article lists; no usable listings.",
-			"blocker": "geo-scope",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "bankbps",
-			"label": "Bank BPS Nieruchomości",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.bankbps.pl/nieruchomosci-na-sprzedaz"
-			],
-			"notes": "Four offers total, none in scope; addresses are street-level without coordinates.",
-			"blocker": "no-inventory",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "egospodarka",
-			"label": "Przetargi eGospodarka",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.przetargi.egospodarka.pl"
-			],
-			"notes": "Public-procurement notices, not property auctions.",
-			"blocker": "non-property",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "elicytacje-mf",
 			"label": "eLicytacje MF",
 			"kind": "auction",
@@ -1295,102 +919,17 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "enea",
-			"label": "Enea",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.enea.pl"
-			],
-			"notes": "Announcements on operator.enea.pl; no coordinates.",
-			"blocker": "dead",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "gctrader",
-			"label": "GC Trader Przetargi",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://przetargi-gctrader.pl"
-			],
-			"notes": "Syndicated tender notices; coordinates are city centroids and inventory is outside malopolskie/slaskie.",
-			"blocker": "geo-scope",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "gddkia",
-			"label": "GDDKiA Sprzedaż i Dzierżawa",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.archiwum.gddkia.gov.pl/pl/64/sprzedaz-i-dzierzawa"
-			],
-			"notes": "Archive host times out.",
-			"blocker": "dead",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "i-przetargi",
-			"label": "i-Przetargi",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://i-przetargi.com.pl"
-			],
-			"notes": "Public-procurement notices, not property auctions.",
-			"blocker": "non-property",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "imsig",
-			"label": "IMSIG",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.imsig.pl"
-			],
-			"notes": "Subscription-only access.",
-			"blocker": "paywall",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "jsw",
-			"label": "JSW Przetargi",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.jsw.pl/dla-kontrahentow/przetargi/170"
-			],
-			"notes": "PDF tender documents only.",
-			"blocker": "pdf",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "kbsbank",
 			"label": "KBS Bank Nieruchomości",
 			"kind": "government",
 			"tier": 4,
-			"status": "blocked",
+			"status": "planned",
 			"enabled": false,
 			"urls": [
 				"https://www.kbsbank.com.pl/nasz-bank/nieruchomosci-i-wierzytelnosci-na-sprzedaz"
 			],
-			"notes": "Prose plus PDF attachments; no coordinates.",
-			"blocker": "pdf",
-			"last_verified": "2026-11-25"
+			"notes": "Sale/lease PDFs carry a text layer with street addresses; the PDF lane plus the geocoder can resolve coordinates.",
+			"last_verified": "2026-11-30"
 		},
 		{
 			"id": "komornik",
@@ -1454,20 +993,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "kzn",
-			"label": "KZN BIP",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://kzn.bip.gov.pl"
-			],
-			"notes": "PDF attachments only; no coordinates.",
-			"blocker": "pdf",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "licytacjesyndyka",
 			"label": "Licytacje Syndyka",
 			"kind": "auction",
@@ -1478,34 +1003,6 @@
 				"https://licytacjesyndyka.pl"
 			],
 			"notes": "Regional /ogloszenia/{region}/ paths exist; street address and auction fields not yet implemented.",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "licytor",
-			"label": "Licytor",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://licytor.pl"
-			],
-			"notes": "Prices, descriptions and case numbers are paywalled (isAccessibleForFree false); no coordinates.",
-			"blocker": "paywall",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "listaprzetargow",
-			"label": "Lista Przetargów",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://listaprzetargow.pl"
-			],
-			"notes": "Coordinates exist in a map iframe, but description and exact address are paywalled.",
-			"blocker": "paywall",
 			"last_verified": "2026-11-25"
 		},
 		{
@@ -1530,62 +1027,6 @@
 			"hydrate_details": true,
 			"fetch_mode": "http",
 			"crawl_delay_mode": "sleep"
-		},
-		{
-			"id": "mapaofert",
-			"label": "Mapa Ofert",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://mapaofert.pl"
-			],
-			"notes": "No coordinates on detail pages.",
-			"blocker": "dead",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "monitor-nieruchomosci",
-			"label": "Monitor Nieruchomości",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://monitor-nieruchomosci.pl"
-			],
-			"notes": "data-map-markers are per-city centroids with voivodeship-capital fallback, not property coordinates.",
-			"blocker": "no-location",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "msig",
-			"label": "MSiG Wyszukiwarka",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://wyszukiwarka-msig.ms.gov.pl"
-			],
-			"notes": "No coordinates on detail pages.",
-			"blocker": "dead",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "muir",
-			"label": "MUIR",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.muir.pl"
-			],
-			"notes": "Insolvency registry, not a property-auction listing source.",
-			"blocker": "non-property",
-			"last_verified": "2026-11-25"
 		},
 		{
 			"id": "ogloszeniasyndyka",
@@ -1614,14 +1055,13 @@
 			"label": "Orlen Nieruchomości",
 			"kind": "government",
 			"tier": 4,
-			"status": "blocked",
+			"status": "planned",
 			"enabled": false,
 			"urls": [
 				"https://www.orlen.pl/pl/dla-biznesu/przetargi-i-dostawy/przetargi/zbycie-nieruchomosci"
 			],
-			"notes": "PDF/ZIP rows; no coordinates.",
-			"blocker": "pdf",
-			"last_verified": "2026-11-25"
+			"notes": "PDF rows carry street addresses in a text layer; the PDF lane plus the geocoder can resolve coordinates, and region filtering happens on the parsed address.",
+			"last_verified": "2026-11-30"
 		},
 		{
 			"id": "otoprzetargi",
@@ -1644,20 +1084,6 @@
 			"hydrate_details": true,
 			"fetch_mode": "http",
 			"crawl_delay_mode": "sleep"
-		},
-		{
-			"id": "pgg",
-			"label": "PGG BIP",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://bip.pgg.pl/37-przetargi-na-nieruchomosci.html"
-			],
-			"notes": "Single PDF tender only.",
-			"blocker": "pdf",
-			"last_verified": "2026-11-25"
 		},
 		{
 			"id": "pkobp-nieruchomosci",
@@ -1753,48 +1179,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "polish-airports",
-			"label": "Polish Airports",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.polish-airports.com"
-			],
-			"notes": "F5 BIG-IP ASM (\"Request Rejected\" + support ID) on subpages; corporate site with no property inventory.",
-			"blocker": "no-inventory",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "port-gdynia",
-			"label": "Port Gdynia",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.port.gdynia.pl"
-			],
-			"notes": "TLS chain incomplete; out of scope (pomorskie).",
-			"blocker": "geo-scope",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "port-szczecin",
-			"label": "Port Szczecin Przetargi",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://bip.port.szczecin.pl/przetargi-nieruchomosci/47"
-			],
-			"notes": "Szczecin/Świnoujście/Międzywodzie; out of scope (zachodniopomorskie) and no coordinates.",
-			"blocker": "geo-scope",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "portalurzedowy",
 			"label": "Portal Urzędowy",
 			"kind": "auction",
@@ -1808,76 +1192,6 @@
 			"last_verified": "2026-11-25"
 		},
 		{
-			"id": "portgdansk",
-			"label": "Port Gdańsk Przetargi",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://przetargi.portgdansk.pl"
-			],
-			"notes": "ZMP Gdańsk lease auctions; out of scope (pomorskie) and no coordinates.",
-			"blocker": "geo-scope",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "ppl",
-			"label": "PPL BIP",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://ppl.bip.gov.pl"
-			],
-			"notes": "BIP has procurement only; airports are in mazowieckie.",
-			"blocker": "geo-scope",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "przetargi-adradar",
-			"label": "Adradar Przetargi",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://przetargi.adradar.pl"
-			],
-			"notes": "Paid/login notice monitor; detail pages expose no coordinates and full data requires an account.",
-			"blocker": "paywall",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "pzu",
-			"label": "PZU Nieruchomości",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://nieruchomosci.pzu.pl"
-			],
-			"notes": "Only 16 offers nationwide, none in malopolskie/slaskie; listing is a session-authenticated CMS XHR but the notices carry street addresses.",
-			"blocker": "no-inventory",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "radarnieruchomosci",
-			"label": "Radar Nieruchomości",
-			"kind": "auction",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://radarnieruchomosci.com"
-			],
-			"notes": "No coordinates; full access requires the paid Inwestor plan.",
-			"blocker": "paywall",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "smlokum",
 			"label": "SMLOKUM",
 			"kind": "government",
@@ -1888,20 +1202,6 @@
 				"https://www.smlokum.pl"
 			],
 			"notes": "Sosnowiec listings have descriptions but no coordinates.",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "srodmiescie-lodz",
-			"label": "Śródmieście Łódź",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.srodmiescie.lodz.pl"
-			],
-			"notes": "Łódź cooperative; out of scope (łódzkie).",
-			"blocker": "geo-scope",
 			"last_verified": "2026-11-25"
 		},
 		{
@@ -1929,20 +1229,6 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
-			"id": "stbs",
-			"label": "STBS",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.stbs.pl"
-			],
-			"notes": "Szczecińskie TBS; out of scope (zachodniopomorskie).",
-			"blocker": "geo-scope",
-			"last_verified": "2026-11-25"
-		},
-		{
 			"id": "syndyk-licytacje",
 			"label": "Syndyk Licytacje",
 			"kind": "auction",
@@ -1960,14 +1246,13 @@
 			"label": "Syndyk.org",
 			"kind": "auction",
 			"tier": 4,
-			"status": "blocked",
+			"status": "planned",
 			"enabled": false,
 			"urls": [
 				"https://syndyk.org/sprzedaz"
 			],
-			"notes": "No coordinates on detail pages.",
-			"blocker": "dead",
-			"last_verified": "2026-11-25"
+			"notes": "Server-rendered bankruptcy-sale notices with street addresses in the text; the geocoder can resolve coordinates.",
+			"last_verified": "2026-11-30"
 		},
 		{
 			"id": "syndykaukcje",
@@ -2038,20 +1323,6 @@
 			"hydrate_details": true,
 			"fetch_mode": "http",
 			"crawl_delay_mode": "sleep"
-		},
-		{
-			"id": "totalizator",
-			"label": "Totalizator Sportowy",
-			"kind": "government",
-			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://www.totalizator.pl/wspolpraca/postepowania-przetargowe"
-			],
-			"notes": "Invalid TLS chain.",
-			"blocker": "tls",
-			"last_verified": "2026-11-25"
 		},
 		{
 			"id": "tu-zamieszkam",
@@ -2137,62 +1408,6 @@
 				"https://amw.com.pl/pl/uzbrojenie-i-sprzet-wojskowy/sprzet-wojskowy-i-wyposazenie/sprzedaz-bezprzetargowa"
 			],
 			"notes": "Military equipment sales; outside the property scope.",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "atlasprzetargow",
-			"label": "Atlas Przetargów",
-			"kind": "aggregator",
-			"tier": 5,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://atlasprzetargow.pl"
-			],
-			"notes": "BZP/TED only; /nieruchomosci returns 404; no property records.",
-			"blocker": "non-property",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "monitorurzedowy",
-			"label": "Monitor Urzędowy",
-			"kind": "aggregator",
-			"tier": 5,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://monitorurzedowy.pl"
-			],
-			"notes": "Subscription portal; anonymous search POST returns HTTP 500.",
-			"blocker": "paywall",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "przetargpro",
-			"label": "Przetarg Pro",
-			"kind": "aggregator",
-			"tier": 5,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://przetargpro.pl"
-			],
-			"notes": "BZP/TED SaaS behind login/paid plans.",
-			"blocker": "paywall",
-			"last_verified": "2026-11-25"
-		},
-		{
-			"id": "tenderiq",
-			"label": "TenderIQ",
-			"kind": "aggregator",
-			"tier": 5,
-			"status": "blocked",
-			"enabled": false,
-			"urls": [
-				"https://tenderiq.pl"
-			],
-			"notes": "Paid plans; some notices lack descriptions and coordinates.",
-			"blocker": "paywall",
 			"last_verified": "2026-11-25"
 		},
 		{

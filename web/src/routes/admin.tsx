@@ -89,10 +89,10 @@ function AdminLayout() {
 				<div className="flex flex-wrap items-center gap-2">
 					<Button asChild variant="outline" size="sm">
 						<Link
-							to="/admin/sources"
+							to="/admin/scraper"
 							activeProps={{ className: "bg-accent text-accent-foreground" }}
 						>
-							Źródła
+							Przebieg
 						</Link>
 					</Button>
 					<span className="max-w-56 truncate text-xs text-muted-foreground">

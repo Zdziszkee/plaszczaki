@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import traceback
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
@@ -25,10 +26,15 @@ DetailOutcome = Literal["ok", "failed", "blocked", "robots", "deferred", "remove
 
 MAX_ERROR_SAMPLES = 20
 MAX_ERROR_TEXT = 1_000
+MAX_TRACE_CHARS = 20_000
 
 
 def _bounded_text(value: object, limit: int = MAX_ERROR_TEXT) -> str:
     return " ".join(str(value)[: limit * 2].split())[:limit]
+
+
+def _bounded_trace() -> str:
+    return traceback.format_exc()[:MAX_TRACE_CHARS]
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +172,7 @@ class Runner:
 
         status: RunStatus = "ok"
         error: str | None = None
+        trace: str | None = None
         reason: str | None = None
         if not self.options.dry_run:
             try:
@@ -182,6 +189,7 @@ class Runner:
             except Exception as exc:  # defensive top-level guard
                 status = "failed"
                 error = _bounded_text(f"{type(exc).__name__}: {exc}", 2_000)
+                trace = _bounded_trace()
                 self.stats.record_error(stage="run", kind="exception", error=exc)
                 logger.exception("could not claim scraper run")
                 return self._result(status, error=error, reason=reason)
@@ -207,6 +215,7 @@ class Runner:
         except Exception as exc:  # pragma: no cover - defensive top-level guard
             status = "failed"
             error = _bounded_text(f"{type(exc).__name__}: {exc}", 2_000)
+            trace = _bounded_trace()
             self.stats.record_error(stage="run", kind="exception", error=exc)
             logger.exception("run failed")
         finally:
@@ -217,6 +226,7 @@ class Runner:
                     status=status,
                     stats=stats,
                     error=error,
+                    trace=trace,
                     worker_id=self.worker_id,
                 )
                 if not finished:

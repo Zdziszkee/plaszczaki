@@ -10,15 +10,15 @@ from plaszczaki_scraper.config import (
 
 def test_source_inventory() -> None:
     urls = load_source_urls()
-    assert len(urls) == 162
+    assert len(urls) == 106
     assert "https://www.otodom.pl" in urls
 
 
 def test_sources_catalog() -> None:
     catalog = load_sources_config()
     assert catalog.defaults_rps == 1.0
-    assert len(catalog.sources) == 155
-    assert len(catalog.urls()) == 162
+    assert len(catalog.sources) == 99
+    assert len(catalog.urls()) == 106
     assert "txo" not in catalog.sources
 
     otodom = catalog.sources["otodom"]

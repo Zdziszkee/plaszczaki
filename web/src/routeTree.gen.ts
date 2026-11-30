@@ -16,6 +16,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as MapRouteImport } from './routes/map'
 import { Route as OfertyRouteImport } from './routes/oferty'
 import { Route as RegisterRouteImport } from './routes/register'
+import { Route as AdminScraperRouteImport } from './routes/admin/scraper'
 import { Route as AdminSourcesRouteImport } from './routes/admin/sources'
 import { Route as ApiListingsRouteImport } from './routes/api/listings'
 import { Route as ApiRcnRouteImport } from './routes/api/rcn'
@@ -61,6 +62,11 @@ const RegisterRoute = RegisterRouteImport.update({
   id: '/register',
   path: '/register',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AdminScraperRoute = AdminScraperRouteImport.update({
+  id: '/scraper',
+  path: '/scraper',
+  getParentRoute: () => AdminRoute,
 } as any)
 const AdminSourcesRoute = AdminSourcesRouteImport.update({
   id: '/sources',
@@ -121,6 +127,7 @@ export interface FileRoutesByFullPath {
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
   '/register': typeof RegisterRoute
+  '/admin/scraper': typeof AdminScraperRoute
   '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
   '/api/rcn': typeof ApiRcnRouteWithChildren
@@ -140,6 +147,7 @@ export interface FileRoutesByTo {
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
   '/register': typeof RegisterRoute
+  '/admin/scraper': typeof AdminScraperRoute
   '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
   '/api/rcn': typeof ApiRcnRouteWithChildren
@@ -160,6 +168,7 @@ export interface FileRoutesById {
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
   '/register': typeof RegisterRoute
+  '/admin/scraper': typeof AdminScraperRoute
   '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
   '/api/rcn': typeof ApiRcnRouteWithChildren
@@ -181,6 +190,7 @@ export interface FileRouteTypes {
     | '/map'
     | '/oferty'
     | '/register'
+    | '/admin/scraper'
     | '/admin/sources'
     | '/api/listings'
     | '/api/rcn'
@@ -200,6 +210,7 @@ export interface FileRouteTypes {
     | '/map'
     | '/oferty'
     | '/register'
+    | '/admin/scraper'
     | '/admin/sources'
     | '/api/listings'
     | '/api/rcn'
@@ -219,6 +230,7 @@ export interface FileRouteTypes {
     | '/map'
     | '/oferty'
     | '/register'
+    | '/admin/scraper'
     | '/admin/sources'
     | '/api/listings'
     | '/api/rcn'
@@ -296,6 +308,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RegisterRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/scraper': {
+      id: '/admin/scraper'
+      path: '/scraper'
+      fullPath: '/admin/scraper'
+      preLoaderRoute: typeof AdminScraperRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/sources': {
       id: '/admin/sources'
       path: '/sources'
@@ -370,10 +389,12 @@ declare module '@tanstack/react-router' {
 }
 
 interface AdminRouteChildren {
+  AdminScraperRoute: typeof AdminScraperRoute
   AdminSourcesRoute: typeof AdminSourcesRoute
 }
 
 const AdminRouteChildren: AdminRouteChildren = {
+  AdminScraperRoute: AdminScraperRoute,
   AdminSourcesRoute: AdminSourcesRoute,
 }
 

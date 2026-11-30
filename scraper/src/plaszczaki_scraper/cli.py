@@ -11,6 +11,7 @@ import os
 import queue
 import sys
 import threading
+import traceback
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -551,6 +552,7 @@ def _record_adapter_failure(
         status="failed",
         stats={"source_id": source_id, "mode": mode, "phase": "adapter_construction"},
         error=f"{type(exc).__name__}: {exc}",
+        trace=traceback.format_exc()[:20_000],
     )
 
 

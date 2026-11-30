@@ -13,7 +13,7 @@ data/       Runtime only: the single listings DB (plaszczaki.db), geocode cache,
 ```
 
 `scraper/config/sources.json` is the single source of truth for both the portal
-list and the scraper settings: a `defaults` block plus 154 sources (161 URLs).
+list and the scraper settings: a `defaults` block plus 99 sources (106 URLs).
 Every entry carries catalog fields — `id`, `label`, `kind`, `tier`, `status`,
 `enabled`, `urls`, `notes`, `last_verified`, `recheck_days`, `refresh_minutes` —
 and `implemented` entries add their adapter fields in the same object:
@@ -202,6 +202,12 @@ bun run db:migrate
 bun run db:studio
 ```
 
+Databases created with `db:push` may not have rows in `__drizzle_migrations`, so
+`db:migrate` can try to replay old migrations. For those databases apply new
+additive SQL files from `web/drizzle/` directly (for example
+`sqlite3 data/plaszczaki.db < web/drizzle/0014_legal_blonde_phantom.sql`) or keep
+using `bun run db:push`.
+
 ## Scraper
 
 ```bash
@@ -235,10 +241,18 @@ bun run py:check
 `scraper/config/sources.json` holds the whole catalog and each implemented
 source's adapter settings in one entry — RPS, incremental mode, newest-sort
 parameters, detail hydration, fetch mode and crawl-delay mode — with
-`defaults.rps` as the fallback. `refresh_minutes` in the same file is the `watch`
-cadence. The Małopolskie/Śląskie scope is in `scraper/config/regions.json`.
-`load_sources_config()` validates the inventory (https only, no unknown keys,
-adapter fields only on `implemented` sources, no normalized duplicates).
+`defaults.rps` as the fallback. `refresh_minutes` in the same file is the default
+source-level recrawl interval. The Małopolskie/Śląskie scope is in
+`scraper/config/regions.json`. `load_sources_config()` validates the inventory
+(https only, no unknown keys, adapter fields only on `implemented` sources, no
+normalized duplicates).
+
+The deployed `cycle` command uses one authoritative schedule per source, stored
+in `scraper_source_state` (interval, next run, pause window, last status). It is
+edited in the admin **Przebieg** page (`/admin/scraper`), which also shows the
+next-run queue, worker heartbeats, per-lane run history and tracebacks. Lanes
+(region/offer shards) remain execution details in `scraper_run`. The legacy
+per-lane `source_schedule` path is still used only by manual `watch` runs.
 
 PDF-only sources go through `scraper/src/plaszczaki_scraper/pdf.py`
 (`pdfplumber`, cached under `data/cache/pdf/`); the first adapter using it is

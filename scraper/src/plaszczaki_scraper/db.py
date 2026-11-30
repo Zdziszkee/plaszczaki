@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import socket
 import sqlite3
 import time
 import uuid
@@ -139,6 +140,41 @@ EXPECTED_SCHEMA: dict[str, set[str]] = {
         "request_id",
         "created_at",
     },
+    "scraper_source_state": {
+        "source_id",
+        "recrawl_minutes",
+        "next_run_at",
+        "paused_until",
+        "last_run_at",
+        "last_finished_at",
+        "last_status",
+        "consecutive_failures",
+        "version",
+        "updated_at",
+        "updated_by_user_id",
+    },
+    "scraper_worker": {
+        "kind",
+        "worker_id",
+        "hostname",
+        "status",
+        "started_at",
+        "finished_at",
+        "heartbeat_at",
+        "report",
+    },
+    "scraper_audit": {
+        "id",
+        "source_id",
+        "actor_user_id",
+        "actor_email_snapshot",
+        "action",
+        "before_json",
+        "after_json",
+        "reason",
+        "request_id",
+        "created_at",
+    },
     "listing": {
         "id",
         *LISTING_COLUMNS,
@@ -169,6 +205,7 @@ EXPECTED_SCHEMA: dict[str, set[str]] = {
         "status",
         "stats",
         "error",
+        "trace",
     },
     "scraper_checkpoint": {
         "source_id",
@@ -673,6 +710,8 @@ class Database:
                     )
                 if source.incremental and source.adapter is not None:
                     self._ensure_schedule_row(source.id, "incremental", now)
+                if source.adapter is not None:
+                    self._ensure_scraper_source_state_row(source.id, now)
 
         return {
             "present": len(sources),
@@ -893,6 +932,243 @@ class Database:
             "next_run_at": next_run,
             "period_minutes": period,
         }
+
+    # ------------------------------------------------------------------
+    # Source-level scraper state
+    # ------------------------------------------------------------------
+
+    def _ensure_scraper_source_state_row(
+        self,
+        source_id: str,
+        now_ms: int,
+        recrawl_minutes: int | None = None,
+    ) -> sqlite3.Row:
+        row = self.conn.execute(
+            "SELECT * FROM scraper_source_state WHERE source_id = ?",
+            (source_id,),
+        ).fetchone()
+        if row is not None:
+            return row
+
+        catalog = self.conn.execute(
+            "SELECT * FROM source_catalog WHERE id = ?",
+            (source_id,),
+        ).fetchone()
+        if catalog is None:
+            raise ValueError(f"unknown source '{source_id}'")
+
+        configured = recrawl_minutes or self._period_minutes(catalog)
+        last_run = self.conn.execute(
+            "SELECT max(started_at) AS started_at FROM scraper_run WHERE source_id = ?",
+            (source_id,),
+        ).fetchone()
+        legacy = self.conn.execute(
+            "SELECT min(next_run_at) AS next_run_at FROM source_schedule WHERE source_id = ?",
+            (source_id,),
+        ).fetchone()
+        next_run = now_ms
+        if legacy is not None and legacy["next_run_at"] is not None:
+            next_run = int(legacy["next_run_at"])
+        elif last_run is not None and last_run["started_at"] is not None:
+            next_run = int(last_run["started_at"]) + configured * MINUTE_MS
+
+        self.conn.execute(
+            """
+            INSERT INTO scraper_source_state (
+                source_id, recrawl_minutes, next_run_at, consecutive_failures,
+                version, updated_at
+            ) VALUES (?, ?, ?, 0, 1, ?)
+            """,
+            (source_id, configured, next_run, now_ms),
+        )
+        created = self.conn.execute(
+            "SELECT * FROM scraper_source_state WHERE source_id = ?",
+            (source_id,),
+        ).fetchone()
+        assert created is not None
+        return created
+
+    def ensure_scraper_source_state(
+        self,
+        source_id: str,
+        *,
+        recrawl_minutes: int | None = None,
+        now_ms: int | None = None,
+    ) -> dict[str, Any]:
+        now = _now_ms() if now_ms is None else now_ms
+        with self._immediate():
+            row = self._ensure_scraper_source_state_row(
+                source_id,
+                now,
+                recrawl_minutes=recrawl_minutes,
+            )
+        return dict(row)
+
+    def get_scraper_source_state(self, source_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM scraper_source_state WHERE source_id = ?",
+            (source_id,),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_scraper_source_states(
+        self,
+        *,
+        source_ids: Iterable[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        conditions: list[str] = []
+        params: list[Any] = []
+        if source_ids is not None:
+            ids = sorted(set(source_ids))
+            if not ids:
+                return []
+            conditions.append(f"source_id IN ({','.join('?' for _ in ids)})")
+            params.extend(ids)
+        where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+        rows = self.conn.execute(
+            f"SELECT * FROM scraper_source_state{where} ORDER BY source_id",
+            params,
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def claim_scraper_source(
+        self,
+        source_id: str,
+        *,
+        force: bool = False,
+        now_ms: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Atomically claim a due source for one full recrawl cycle.
+
+        Pausing always wins unless ``force`` is explicitly requested by an
+        operator. The claimed row stays due only until the cycle finishes; the
+        runner rewrites ``next_run_at`` from the finish time.
+        """
+        now = _now_ms() if now_ms is None else now_ms
+        with self._immediate():
+            catalog = self.conn.execute(
+                "SELECT * FROM source_catalog WHERE id = ?",
+                (source_id,),
+            ).fetchone()
+            if (
+                catalog is None
+                or not catalog["catalog_present"]
+                or not catalog["config_enabled"]
+                or catalog["adapter"] is None
+                or catalog["catalog_status"] != "implemented"
+            ):
+                return None
+            state = self._ensure_scraper_source_state_row(source_id, now)
+            paused_until = state["paused_until"]
+            if not force and paused_until is not None and int(paused_until) > now:
+                return None
+            if not force and int(state["next_run_at"]) > now:
+                return None
+
+            recrawl = int(state["recrawl_minutes"] or self._period_minutes(catalog))
+            if recrawl < 1:
+                recrawl = self._period_minutes(catalog)
+            # Keep the source claimed while the (potentially long) cycle runs.
+            self.conn.execute(
+                """
+                UPDATE scraper_source_state
+                SET next_run_at = ?, last_run_at = ?, updated_at = ?
+                WHERE source_id = ?
+                """,
+                (now + recrawl * MINUTE_MS, now, now, source_id),
+            )
+        return {
+            "source_id": source_id,
+            "claimed_at": now,
+            "previous_next_run_at": int(state["next_run_at"]),
+            "recrawl_minutes": recrawl,
+            "paused_until": paused_until,
+        }
+
+    def finish_scraper_source(
+        self,
+        source_id: str,
+        *,
+        status: str,
+        finished_at: int | None = None,
+        retry_immediately: bool = False,
+        now_ms: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Record the cycle outcome and schedule the next source-level recrawl."""
+        now = _now_ms() if now_ms is None else now_ms
+        finished = now if finished_at is None else finished_at
+        with self._immediate():
+            state = self.conn.execute(
+                "SELECT * FROM scraper_source_state WHERE source_id = ?",
+                (source_id,),
+            ).fetchone()
+            if state is None:
+                return None
+            recrawl = int(state["recrawl_minutes"] or DEFAULT_REFRESH_MINUTES)
+            if recrawl < 1:
+                recrawl = DEFAULT_REFRESH_MINUTES
+            failures = int(state["consecutive_failures"] or 0)
+            if status in {"failed", "blocked", "interrupted"}:
+                failures += 1
+            elif status in {"ok", "empty", "partial", "deferred"}:
+                failures = 0
+            next_run = now if retry_immediately else finished + recrawl * MINUTE_MS
+            self.conn.execute(
+                """
+                UPDATE scraper_source_state
+                SET next_run_at = ?, last_finished_at = ?, last_status = ?,
+                    consecutive_failures = ?, updated_at = ?
+                WHERE source_id = ?
+                """,
+                (next_run, finished, status, failures, now, source_id),
+            )
+            updated = self.conn.execute(
+                "SELECT * FROM scraper_source_state WHERE source_id = ?",
+                (source_id,),
+            ).fetchone()
+        return dict(updated) if updated is not None else None
+
+    def upsert_scraper_worker(
+        self,
+        *,
+        kind: str,
+        status: str,
+        started_at: int,
+        finished_at: int | None = None,
+        report: dict[str, Any] | None = None,
+        worker_id: str | None = None,
+        hostname: str | None = None,
+        now_ms: int | None = None,
+    ) -> None:
+        """Keep one heartbeat row per job kind (cycle, full, postprocess, rcn)."""
+        now = _now_ms() if now_ms is None else now_ms
+        with self.conn:
+            self.conn.execute(
+                """
+                INSERT INTO scraper_worker (
+                    kind, worker_id, hostname, status, started_at, finished_at,
+                    heartbeat_at, report
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(kind) DO UPDATE SET
+                    worker_id = excluded.worker_id,
+                    hostname = excluded.hostname,
+                    status = excluded.status,
+                    started_at = excluded.started_at,
+                    finished_at = excluded.finished_at,
+                    heartbeat_at = excluded.heartbeat_at,
+                    report = excluded.report
+                """,
+                (
+                    kind,
+                    worker_id or f"{kind}-{uuid.uuid4().hex}",
+                    hostname or socket.gethostname(),
+                    status,
+                    started_at,
+                    finished_at,
+                    now,
+                    _json(report or {}),
+                ),
+            )
 
     def set_source_schedule(
         self,
@@ -1539,6 +1815,7 @@ class Database:
         status: str,
         stats: dict[str, Any],
         error: str | None = None,
+        trace: str | None = None,
         worker_id: str | None = None,
     ) -> bool:
         """Finish a claim without overwriting a recovered/replaced worker's row."""
@@ -1546,10 +1823,10 @@ class Database:
             raise ValueError(f"unsupported run status '{status}'")
         sql = """
             UPDATE scraper_run
-            SET finished_at = ?, status = ?, stats = ?, error = ?
+            SET finished_at = ?, status = ?, stats = ?, error = ?, trace = ?
             WHERE id = ? AND status = 'running'
         """
-        params: list[Any] = [_now_ms(), status, _json(stats), error, run_id]
+        params: list[Any] = [_now_ms(), status, _json(stats), error, trace, run_id]
         if worker_id is not None:
             sql += " AND worker_id = ?"
             params.append(worker_id)

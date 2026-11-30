@@ -6,7 +6,7 @@ the SQLite database also used by the web app. The schema is owned by Drizzle in
 `web/src/db/schema.ts`; the scraper only verifies and writes rows.
 
 The scope is **małopolskie + śląskie** by default. The catalog in
-`config/sources.json` lists every known portal (161 URLs across 154 sources) with
+`config/sources.json` lists every known portal (106 URLs across 99 sources) with
 its tier, kind and implementation status. Every source now has a decision:
 
 - `implemented` — adapter exists (see `list-sources`; `gdom` runs as a slow lane

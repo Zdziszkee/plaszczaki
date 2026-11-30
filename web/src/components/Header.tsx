@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { authClient } from "#/lib/auth-client";
+import ScraperStatusPill from "./ScraperStatusPill";
 import ThemeToggle from "./ThemeToggle";
 
 const NAV_LINKS = [
@@ -17,6 +18,12 @@ export default function Header() {
 	const router = useRouter();
 	const navigate = useNavigate();
 	const [signingOut, setSigningOut] = useState(false);
+	const role = (session?.user as { role?: string | null } | undefined)?.role;
+	const isAdmin =
+		(role ?? "")
+			.split(",")
+			.map((value) => value.trim())
+			.includes("admin") ?? false;
 
 	const signOut = async () => {
 		setSigningOut(true);
@@ -56,6 +63,7 @@ export default function Header() {
 					))}
 				</div>
 				<div className="ml-auto flex items-center gap-2">
+					{session?.user && <ScraperStatusPill isAdmin={isAdmin} />}
 					{session?.user && (
 						<>
 							<span className="hidden max-w-44 truncate text-xs text-muted-foreground sm:inline">
