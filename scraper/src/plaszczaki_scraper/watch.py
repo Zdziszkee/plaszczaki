@@ -11,8 +11,11 @@ from __future__ import annotations
 import fcntl
 import logging
 import sqlite3
+import threading
 import time
+from collections import deque
 from collections.abc import Callable, Generator, Mapping, Sequence
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,8 +26,9 @@ from plaszczaki_scraper.adapters.registry import build_adapter
 from plaszczaki_scraper.config import ConfigError, SourceConfig, SourcesConfig
 from plaszczaki_scraper.db import Database
 from plaszczaki_scraper.facts import extract_facts_database
-from plaszczaki_scraper.http import HttpClient
+from plaszczaki_scraper.http import HostDelayStore, HttpClient
 from plaszczaki_scraper.models import Listing
+from plaszczaki_scraper.ratelimit import HostRateLimiter
 from plaszczaki_scraper.regions import RegionRegistry
 from plaszczaki_scraper.robots import default_cache_dir
 from plaszczaki_scraper.runner import RunMode, Runner, RunOptions
@@ -511,6 +515,639 @@ def _remaining_seconds(deadline_at: float) -> float:
     return max(0.0, deadline_at - time.monotonic())
 
 
+_STATUS_RANK = {
+    "ok": 0,
+    "empty": 1,
+    "deferred": 2,
+    "partial": 3,
+    "interrupted": 4,
+    "blocked": 5,
+    "failed": 6,
+}
+
+
+def _worst_status(statuses: Sequence[str]) -> str:
+    ranked = [_STATUS_RANK.get(status, 3) for status in statuses]
+    if not ranked:
+        return "empty"
+    return max(ranked)
+
+
+def _status_name(rank: int) -> str:
+    for name, value in _STATUS_RANK.items():
+        if value == rank:
+            return name
+    return "partial"
+
+
+def _execute_lane(
+    job: WatchJob,
+    *,
+    db: Database,
+    regions: RegionRegistry,
+    dry_run: bool,
+    on_saved: Callable[[Sequence[Listing]], None] | None,
+    limit: int | None,
+    deadline_at: float,
+    claim: Any = None,
+) -> dict[str, Any]:
+    """Execute one lane of an already-claimed source cycle."""
+    source = job.source
+    mode = job.mode
+    client: HttpClient | None = None
+    try:
+        adapter = build_adapter(source, regions=regions)
+        queries = _filtered_queries(adapter, job.region_ids, job.offer_types)
+        query_count = len(queries)
+        query_offset = _query_offset(db, source.id, mode, query_count)
+        client = HttpClient(
+            rps=source.rps,
+            fetch_mode=source.fetch_mode,
+            browser_headless=source.browser_headless,
+            browser_solve_cloudflare=source.browser_solve_cloudflare,
+            browser_wait_ms=source.browser_wait_ms,
+            crawl_delay_mode=source.crawl_delay_mode,
+        )
+        result = Runner(
+            options=RunOptions(
+                source_id=source.id,
+                mode=mode,
+                regions=job.region_ids,
+                offer_types=job.offer_types,
+                newest_only=True,
+                incremental_pages=source.incremental_pages,
+                dry_run=dry_run,
+                limit=limit,
+                lane=job.lane,
+                query_offset=query_offset,
+                deadline_at=int(time.time() * 1000 + _remaining_seconds(deadline_at) * 1000),
+            ),
+            adapter=adapter,
+            db=db,
+            client=client,
+            regions=regions,
+            source_config=source,
+            on_saved=on_saved,
+        ).run()
+        result["query_offset"] = query_offset
+        result["query_count"] = query_count
+        if query_count == 0:
+            if result.get("status") == "empty":
+                result["status"] = "ok"
+            result["warning"] = "adapter emitted no queries for the scheduled scope"
+            logger.warning("watch source=%s emitted no queries", source.id)
+        if not dry_run:
+            _persist_query_rotation(db, job, query_count, query_offset, result, limit)
+        return {"source_id": source.id, "mode": mode, **result}
+    except Exception as exc:  # keep one broken adapter from stopping the pass
+        logger.exception("watch source failed: %s", source.id)
+        if not dry_run:
+            _record_failed_run(db, job, exc, claim)
+        return {
+            "source_id": source.id,
+            "mode": mode,
+            "status": "failed",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                logger.exception("watch client close failed: %s", source.id)
+
+
+def _source_lane_jobs(
+    catalog: SourcesConfig,
+    db: Database,
+    lanes: Sequence[dict[str, Any]],
+    now_ms: int,
+    *,
+    force: bool,
+) -> tuple[dict[str, list[WatchJob]], dict[str, dict[str, Any]]]:
+    """Group lane jobs under their source-level schedule."""
+    watchable_ids = {source.id for source in _watchable(catalog, db)}
+    states = {
+        str(row["source_id"]): row
+        for row in db.list_scraper_source_states(source_ids=watchable_ids)
+    }
+    jobs_by_source: dict[str, list[WatchJob]] = {}
+    for order, lane in enumerate(lanes):
+        mode = watch_mode(lane["offer_types"], lane["region_ids"], lane.get("mode_lane", ""))
+        for source_id in lane["sources"]:
+            if source_id not in watchable_ids:
+                continue
+            source = catalog.sources[source_id]
+            state = states.get(source_id)
+            if state is None:
+                state = db.ensure_scraper_source_state(source_id, now_ms=now_ms)
+                states[source_id] = state
+            recrawl = int(state["recrawl_minutes"] or _refresh_minutes(source))
+            jobs_by_source.setdefault(source_id, []).append(
+                WatchJob(
+                    source=source,
+                    mode=mode,
+                    lane=lane["key"],
+                    lane_order=order,
+                    region_ids=tuple(lane["region_ids"]),
+                    offer_types=tuple(lane["offer_types"]),
+                    next_due_at=int(state["next_run_at"]),
+                    period_minutes=recrawl,
+                )
+            )
+    return jobs_by_source, states
+
+
+def _is_source_due(state: Mapping[str, Any], now_ms: int, *, force: bool) -> bool:
+    if force:
+        return True
+    paused_until = state.get("paused_until")
+    if paused_until is not None and int(paused_until) > now_ms:
+        return False
+    return int(state.get("next_run_at") or 0) <= now_ms
+
+
+class _WorkerDatabases:
+    """One SQLite connection per worker thread.
+
+    ``sqlite3`` connections are thread-affine, so a pool of watch workers needs
+    a connection per thread. The main connection stays with the caller and keeps
+    owning recovery/scheduling reads that happen before the pool starts.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._local = threading.local()
+        self._all: list[Database] = []
+        self._lock = threading.Lock()
+
+    def get(self) -> Database:
+        db: Database | None = getattr(self._local, "db", None)
+        if db is None:
+            db = Database(self._path)
+            self._local.db = db
+            with self._lock:
+                self._all.append(db)
+        return db
+
+    def close(self) -> None:
+        with self._lock:
+            databases, self._all = self._all, []
+        for db in databases:
+            try:
+                db.close()
+            except Exception:  # one leaked connection must not mask results
+                logger.exception("watch worker database close failed")
+
+
+def _skip(job: WatchJob, reason: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "source_id": job.source.id,
+        "mode": job.mode,
+        "status": "skipped",
+        "reason": reason,
+        **extra,
+    }
+
+
+def _perform_job(
+    job: WatchJob,
+    *,
+    db: Database,
+    regions: RegionRegistry,
+    force: bool,
+    dry_run: bool,
+    now_ms: int,
+    on_saved: Callable[[Sequence[Listing]], None] | None,
+    limit: int | None,
+    deadline_at: float,
+    limiter: HostRateLimiter,
+    delay_store: HostDelayStore,
+    claimed: bool = False,
+) -> dict[str, Any]:
+    """Run one source/lane job against its own database connection.
+
+    The caller owns the process-wide scraper lock and guarantees that no two
+    jobs for the same source run at once, so per-host pacing stays honest.
+    ``on_saved`` is invoked from worker threads and must be thread-safe.
+
+    ``claimed=True`` is used by the source-level scheduler: the caller has
+    already atomically claimed the whole source, so lanes do not touch the
+    legacy per-lane schedule rows.
+    """
+    source = job.source
+    mode = job.mode
+    if _remaining_seconds(deadline_at) <= 0:
+        return _skip(job, "deadline")
+
+    claim: Any = None
+    if not dry_run:
+        db.upsert_source(
+            source_id=source.id,
+            label=source.label,
+            homepage_url=source.urls[0],
+            adapter=cast(str, source.adapter),
+            enabled=source.enabled,
+        )
+        if not claimed:
+            claim = _claim_schedule(db, job, now_ms, force=force)
+            if not claim:
+                return _skip(job, "claimed")
+
+    logger.info("watch run source=%s mode=%s", source.id, mode)
+    client: HttpClient | None = None
+    try:
+        adapter = build_adapter(source, regions=regions)
+        queries = _filtered_queries(adapter, job.region_ids, job.offer_types)
+        query_count = len(queries)
+        query_offset = _query_offset(db, source.id, mode, query_count)
+        client = HttpClient(
+            rps=source.rps,
+            fetch_mode=source.fetch_mode,
+            browser_headless=source.browser_headless,
+            browser_solve_cloudflare=source.browser_solve_cloudflare,
+            browser_wait_ms=source.browser_wait_ms,
+            crawl_delay_mode=source.crawl_delay_mode,
+            limiter=limiter,
+            delay_store=delay_store,
+        )
+        result = Runner(
+            options=RunOptions(
+                source_id=source.id,
+                mode=mode,
+                regions=job.region_ids,
+                offer_types=job.offer_types,
+                newest_only=True,
+                incremental_pages=source.incremental_pages,
+                dry_run=dry_run,
+                limit=limit,
+                lane=job.lane,
+                query_offset=query_offset,
+                deadline_at=int(time.time() * 1000 + _remaining_seconds(deadline_at) * 1000),
+            ),
+            adapter=adapter,
+            db=db,
+            client=client,
+            regions=regions,
+            source_config=source,
+            on_saved=on_saved,
+        ).run()
+        result["query_offset"] = query_offset
+        result["query_count"] = query_count
+        if query_count == 0:
+            # Keep watch's historical status contract: the adapter was
+            # successfully invoked, but surface the empty scope loudly.
+            if result.get("status") == "empty":
+                result["status"] = "ok"
+            result["warning"] = "adapter emitted no queries for the scheduled scope"
+            logger.warning("watch source=%s emitted no queries", source.id)
+        if not dry_run:
+            _persist_query_rotation(db, job, query_count, query_offset, result, limit)
+    except Exception as exc:  # keep one broken adapter from stopping the pass
+        logger.exception("watch source failed: %s", source.id)
+        if not dry_run:
+            _record_failed_run(db, job, exc, claim)
+        result = {
+            "status": "failed",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                logger.exception("watch client close failed: %s", source.id)
+
+    return {"source_id": source.id, "mode": mode, **result}
+
+
+def _run_job_in_worker(
+    job: WatchJob,
+    *,
+    databases: _WorkerDatabases,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    return _perform_job(job, db=databases.get(), **kwargs)
+
+
+def _run_jobs_parallel(
+    ordered: Sequence[WatchJob],
+    *,
+    databases: _WorkerDatabases,
+    regions: RegionRegistry,
+    force: bool,
+    dry_run: bool,
+    now_ms: int,
+    lock_path: Path,
+    on_saved: Callable[[Sequence[Listing]], None] | None,
+    limit: int | None,
+    deadline_at: float,
+    workers: int,
+    browser_workers: int,
+) -> tuple[list[tuple[WatchJob, dict[str, Any]]], bool]:
+    """Run independent source lanes concurrently under one deadline.
+
+    One job per source is in flight at a time (polite per host), browser
+    sources are capped separately, and the shared limiter/delay store keeps the
+    aggregate request pace identical to a serial pass.
+    """
+    results: list[tuple[WatchJob, dict[str, Any]]] = []
+    queues: dict[str, deque[WatchJob]] = {}
+    for job in ordered:
+        if not force and job.next_due_at > now_ms:
+            results.append(
+                (
+                    job,
+                    _skip(
+                        job,
+                        "not due",
+                        last_next_due_at=job.next_due_at,
+                        period_minutes=job.period_minutes,
+                    ),
+                )
+            )
+            continue
+        queues.setdefault(job.source.id, deque()).append(job)
+
+    timed_out = False
+    if not queues:
+        return results, timed_out
+
+    limiter = HostRateLimiter()
+    delay_store = HostDelayStore()
+    browser_slots = threading.BoundedSemaphore(browser_workers)
+    inflight: dict[Future[dict[str, Any]], tuple[WatchJob, bool]] = {}
+    inflight_sources: set[str] = set()
+
+    def mark_pending_for_deadline() -> None:
+        for queue in queues.values():
+            for job in queue:
+                results.append((job, _skip(job, "deadline")))
+        queues.clear()
+
+    with file_lock(lock_path) as acquired:
+        if not acquired:
+            logger.warning("watch cycle skipped: scraper lock is held")
+            for queue in queues.values():
+                for job in queue:
+                    results.append((job, _skip(job, "locked")))
+            return results, timed_out
+
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="scraper-watch") as pool:
+            while queues or inflight:
+                if _remaining_seconds(deadline_at) > 0:
+                    filled = True
+                    while filled and len(inflight) < workers:
+                        filled = False
+                        for source_id in list(queues):
+                            if len(inflight) >= workers:
+                                break
+                            if source_id in inflight_sources:
+                                continue
+                            queue = queues.get(source_id)
+                            if not queue:
+                                continue
+                            job = queue[0]
+                            stealth = job.source.fetch_mode == "stealth"
+                            if stealth and not browser_slots.acquire(blocking=False):
+                                continue
+                            queue.popleft()
+                            if not queue:
+                                del queues[source_id]
+                            inflight_sources.add(source_id)
+                            future = pool.submit(
+                                _run_job_in_worker,
+                                job,
+                                databases=databases,
+                                regions=regions,
+                                force=force,
+                                dry_run=dry_run,
+                                now_ms=now_ms,
+                                on_saved=on_saved,
+                                limit=limit,
+                                deadline_at=deadline_at,
+                                limiter=limiter,
+                                delay_store=delay_store,
+                            )
+                            inflight[future] = (job, stealth)
+                            filled = True
+
+                if not inflight:
+                    break
+
+                remaining = _remaining_seconds(deadline_at)
+                done, _ = wait(
+                    list(inflight),
+                    return_when=FIRST_COMPLETED,
+                    timeout=remaining if remaining > 0 else None,
+                )
+                if not done:
+                    # The deadline just passed; stop submitting and collect the
+                    # in-flight jobs as they honour their own deadline.
+                    done, _ = wait(list(inflight), return_when=FIRST_COMPLETED)
+                for future in done:
+                    job, stealth = inflight.pop(future)
+                    inflight_sources.discard(job.source.id)
+                    if stealth:
+                        browser_slots.release()
+                    try:
+                        result = future.result()
+                    except Exception as exc:  # defensive: the future must not sink the pass
+                        logger.exception("watch worker crashed for %s", job.source.id)
+                        result = {
+                            "source_id": job.source.id,
+                            "mode": job.mode,
+                            "status": "failed",
+                            "error": f"{type(exc).__name__}: {exc}",
+                        }
+                    results.append((job, result))
+
+        if queues:
+            timed_out = True
+            mark_pending_for_deadline()
+
+    return results, timed_out
+
+
+def _perform_source_cycle(
+    jobs: Sequence[WatchJob],
+    *,
+    db: Database,
+    regions: RegionRegistry,
+    force: bool,
+    dry_run: bool,
+    now_ms: int,
+    on_saved: Callable[[Sequence[Listing]], None] | None,
+    limit: int | None,
+    deadline_at: float,
+    limiter: HostRateLimiter,
+    delay_store: HostDelayStore,
+) -> tuple[list[tuple[WatchJob, dict[str, Any]]], bool]:
+    """Run every lane of one due source under a single source-level claim."""
+    source = jobs[0].source
+    timed_out = False
+    if not dry_run:
+        db.upsert_source(
+            source_id=source.id,
+            label=source.label,
+            homepage_url=source.urls[0],
+            adapter=cast(str, source.adapter),
+            enabled=source.enabled,
+        )
+        claim = db.claim_scraper_source(source.id, force=force, now_ms=now_ms)
+        if claim is None:
+            return [(job, _skip(job, "not due")) for job in jobs], False
+
+    results: list[tuple[WatchJob, dict[str, Any]]] = []
+    for job in jobs:
+        if _remaining_seconds(deadline_at) <= 0:
+            timed_out = True
+            results.append((job, _skip(job, "deadline")))
+            continue
+        result = _perform_job(
+            job,
+            db=db,
+            regions=regions,
+            force=force,
+            dry_run=dry_run,
+            now_ms=now_ms,
+            on_saved=on_saved,
+            limit=limit,
+            deadline_at=deadline_at,
+            limiter=limiter,
+            delay_store=delay_store,
+            claimed=True,
+        )
+        if result.get("reason") == "deadline":
+            timed_out = True
+        results.append((job, result))
+
+    if not dry_run:
+        status = (
+            "interrupted"
+            if timed_out
+            else _status_name(
+                _worst_status([result.get("status", "empty") for _, result in results])
+            )
+        )
+        db.finish_scraper_source(
+            source.id,
+            status=status,
+            finished_at=_now_ms(),
+            retry_immediately=timed_out,
+        )
+
+    return results, timed_out
+
+
+def _run_sources_parallel(
+    groups: Sequence[tuple[str, Sequence[WatchJob]]],
+    *,
+    databases: _WorkerDatabases,
+    regions: RegionRegistry,
+    force: bool,
+    dry_run: bool,
+    now_ms: int,
+    lock_path: Path,
+    on_saved: Callable[[Sequence[Listing]], None] | None,
+    limit: int | None,
+    deadline_at: float,
+    workers: int,
+    browser_workers: int,
+) -> tuple[list[tuple[WatchJob, dict[str, Any]]], bool]:
+    """Run whole sources concurrently, one lane at a time per source."""
+    results: list[tuple[WatchJob, dict[str, Any]]] = []
+    pending = list(groups)
+    timed_out = False
+    if not pending:
+        return results, timed_out
+
+    limiter = HostRateLimiter()
+    delay_store = HostDelayStore()
+    browser_slots = threading.BoundedSemaphore(browser_workers)
+    inflight: dict[
+        Future[tuple[list[tuple[WatchJob, dict[str, Any]]], bool]],
+        tuple[str, bool, Sequence[WatchJob]],
+    ] = {}
+
+    def mark_pending_for_deadline() -> None:
+        for _, jobs in pending:
+            results.extend((job, _skip(job, "deadline")) for job in jobs)
+        pending.clear()
+
+    with file_lock(lock_path) as acquired:
+        if not acquired:
+            logger.warning("watch cycle skipped: scraper lock is held")
+            for _, jobs in pending:
+                results.extend((job, _skip(job, "locked")) for job in jobs)
+            return results, timed_out
+
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="scraper-source") as pool:
+            while pending or inflight:
+                while pending and len(inflight) < workers:
+                    if _remaining_seconds(deadline_at) <= 0:
+                        break
+                    source_id, jobs = pending[0]
+                    stealth = any(job.source.fetch_mode == "stealth" for job in jobs)
+                    if stealth and not browser_slots.acquire(blocking=False):
+                        break
+                    pending.pop(0)
+                    future = pool.submit(
+                        _perform_source_cycle,
+                        jobs,
+                        db=databases.get(),
+                        regions=regions,
+                        force=force,
+                        dry_run=dry_run,
+                        now_ms=now_ms,
+                        on_saved=on_saved,
+                        limit=limit,
+                        deadline_at=deadline_at,
+                        limiter=limiter,
+                        delay_store=delay_store,
+                    )
+                    inflight[future] = (source_id, stealth, jobs)
+
+                if not inflight:
+                    break
+
+                remaining = _remaining_seconds(deadline_at)
+                done, _ = wait(
+                    list(inflight),
+                    return_when=FIRST_COMPLETED,
+                    timeout=remaining if remaining > 0 else None,
+                )
+                if not done:
+                    done, _ = wait(list(inflight), return_when=FIRST_COMPLETED)
+                for future in done:
+                    _, stealth, source_jobs = inflight.pop(future)
+                    if stealth:
+                        browser_slots.release()
+                    try:
+                        source_results, source_timed_out = future.result()
+                    except Exception as exc:
+                        logger.exception("watch source worker crashed")
+                        source_results = [
+                            (
+                                job,
+                                {
+                                    "status": "failed",
+                                    "error": f"{type(exc).__name__}: {exc}",
+                                },
+                            )
+                            for job in source_jobs
+                        ]
+                        source_timed_out = False
+                    results.extend(source_results)
+                    timed_out = timed_out or source_timed_out
+
+        if pending:
+            timed_out = True
+            mark_pending_for_deadline()
+
+    return results, timed_out
+
+
 def _run_jobs(
     jobs: list[WatchJob],
     *,
@@ -525,9 +1162,15 @@ def _run_jobs(
     limit: int | None,
     deadline_seconds: float,
     invocation_started: float | None = None,
+    workers: int = 1,
+    browser_workers: int = 1,
 ) -> tuple[list[tuple[WatchJob, dict[str, Any]]], bool]:
     if deadline_seconds <= 0:
         raise ValueError("deadline_seconds must be positive")
+    if workers < 1:
+        raise ValueError("workers must be positive")
+    if browser_workers < 1:
+        raise ValueError("browser_workers must be positive")
     budget = min(deadline_seconds, MAX_INVOCATION_SECONDS)
     started = invocation_started if invocation_started is not None else time.monotonic()
     deadline_at = started + budget
@@ -538,160 +1181,81 @@ def _run_jobs(
     if not dry_run:
         db.recover_stale_runs(now_ms=now_ms)
 
+    workers = min(workers, max(1, len({job.source.id for job in ordered})))
+    browser_workers = min(browser_workers, workers)
+    if workers > 1 and str(db.path) == ":memory:":
+        logger.warning("in-memory database forces serial watch execution")
+        workers = 1
+
+    if workers > 1:
+        databases = _WorkerDatabases(db.path)
+        try:
+            return _run_jobs_parallel(
+                ordered,
+                databases=databases,
+                regions=regions,
+                force=force,
+                dry_run=dry_run,
+                now_ms=now_ms,
+                lock_path=lock_path,
+                on_saved=on_saved,
+                limit=limit,
+                deadline_at=deadline_at,
+                workers=workers,
+                browser_workers=browser_workers,
+            )
+        finally:
+            databases.close()
+
+    limiter = HostRateLimiter()
+    delay_store = HostDelayStore()
     for job in ordered:
         source = job.source
-        mode = job.mode
         if not force and job.next_due_at > now_ms:
             results.append(
                 (
                     job,
-                    {
-                        "source_id": source.id,
-                        "mode": mode,
-                        "status": "skipped",
-                        "reason": "not due",
-                        "last_next_due_at": job.next_due_at,
-                        "period_minutes": job.period_minutes,
-                    },
+                    _skip(
+                        job,
+                        "not due",
+                        last_next_due_at=job.next_due_at,
+                        period_minutes=job.period_minutes,
+                    ),
                 )
             )
             continue
         if _remaining_seconds(deadline_at) <= 0:
             timed_out = True
-            results.append(
-                (
-                    job,
-                    {
-                        "source_id": source.id,
-                        "mode": mode,
-                        "status": "skipped",
-                        "reason": "deadline",
-                    },
-                )
-            )
+            results.append((job, _skip(job, "deadline")))
             continue
 
         with file_lock(lock_path) as acquired:
             if not acquired:
                 logger.warning("watch skip %s: scraper lock is held", source.id)
-                results.append(
-                    (
-                        job,
-                        {
-                            "source_id": source.id,
-                            "mode": mode,
-                            "status": "skipped",
-                            "reason": "locked",
-                        },
-                    )
-                )
+                results.append((job, _skip(job, "locked")))
                 continue
 
-            remaining = _remaining_seconds(deadline_at)
-            if remaining <= 0:
+            if _remaining_seconds(deadline_at) <= 0:
                 timed_out = True
-                results.append(
-                    (
-                        job,
-                        {
-                            "source_id": source.id,
-                            "mode": mode,
-                            "status": "skipped",
-                            "reason": "deadline",
-                        },
-                    )
-                )
+                results.append((job, _skip(job, "deadline")))
                 continue
 
-            claim: Any = None
-            if not dry_run:
-                db.upsert_source(
-                    source_id=source.id,
-                    label=source.label,
-                    homepage_url=source.urls[0],
-                    adapter=cast(str, source.adapter),
-                    enabled=source.enabled,
-                )
-                claim = _claim_schedule(db, job, now_ms, force=force)
-                if not claim:
-                    results.append(
-                        (
-                            job,
-                            {
-                                "source_id": source.id,
-                                "mode": mode,
-                                "status": "skipped",
-                                "reason": "claimed",
-                            },
-                        )
-                    )
-                    continue
-
-            logger.info("watch run source=%s mode=%s", source.id, mode)
-            client: HttpClient | None = None
-            try:
-                adapter = build_adapter(source, regions=regions)
-                queries = _filtered_queries(adapter, job.region_ids, job.offer_types)
-                query_count = len(queries)
-                query_offset = _query_offset(db, source.id, mode, query_count)
-                client = HttpClient(
-                    rps=source.rps,
-                    fetch_mode=source.fetch_mode,
-                    browser_headless=source.browser_headless,
-                    browser_solve_cloudflare=source.browser_solve_cloudflare,
-                    browser_wait_ms=source.browser_wait_ms,
-                    crawl_delay_mode=source.crawl_delay_mode,
-                )
-                result = Runner(
-                    options=RunOptions(
-                        source_id=source.id,
-                        mode=mode,
-                        regions=job.region_ids,
-                        offer_types=job.offer_types,
-                        newest_only=True,
-                        incremental_pages=source.incremental_pages,
-                        dry_run=dry_run,
-                        limit=limit,
-                        lane=job.lane,
-                        query_offset=query_offset,
-                        deadline_at=int(
-                            time.time() * 1000 + _remaining_seconds(deadline_at) * 1000
-                        ),
-                    ),
-                    adapter=adapter,
-                    db=db,
-                    client=client,
-                    regions=regions,
-                    source_config=source,
-                    on_saved=on_saved,
-                ).run()
-                result["query_offset"] = query_offset
-                result["query_count"] = query_count
-                if query_count == 0:
-                    # Keep watch's historical status contract: the adapter was
-                    # successfully invoked, but surface the empty scope loudly.
-                    if result.get("status") == "empty":
-                        result["status"] = "ok"
-                    result["warning"] = "adapter emitted no queries for the scheduled scope"
-                    logger.warning("watch source=%s emitted no queries", source.id)
-                if not dry_run:
-                    _persist_query_rotation(db, job, query_count, query_offset, result, limit)
-            except Exception as exc:  # keep one broken adapter from stopping the pass
-                logger.exception("watch source failed: %s", source.id)
-                if not dry_run:
-                    _record_failed_run(db, job, exc, claim)
-                result = {
-                    "status": "failed",
-                    "error": f"{type(exc).__name__}: {exc}",
-                }
-            finally:
-                if client is not None:
-                    try:
-                        client.close()
-                    except Exception:
-                        logger.exception("watch client close failed: %s", source.id)
-
-        results.append((job, {"source_id": source.id, "mode": mode, **result}))
+            result = _perform_job(
+                job,
+                db=db,
+                regions=regions,
+                force=force,
+                dry_run=dry_run,
+                now_ms=now_ms,
+                on_saved=on_saved,
+                limit=limit,
+                deadline_at=deadline_at,
+                limiter=limiter,
+                delay_store=delay_store,
+            )
+            if result.get("reason") == "deadline":
+                timed_out = True
+            results.append((job, result))
 
     return results, timed_out
 
@@ -713,6 +1277,8 @@ def run_watch_once(
     mode_lane: str = "",
     facts_pending: bool = True,
     deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
+    workers: int = 1,
+    browser_workers: int = 1,
 ) -> dict[str, Any]:
     """Run one bounded pass over due sources, isolating failures per source."""
     current_ms = now_ms if now_ms is not None else _now_ms()
@@ -747,6 +1313,8 @@ def run_watch_once(
         on_saved=on_saved,
         limit=limit,
         deadline_seconds=deadline_seconds,
+        workers=workers,
+        browser_workers=browser_workers,
     )
     results = [result for _, result in executed]
     facts = None
@@ -958,6 +1526,8 @@ def run_watch_lanes(
     on_saved: Callable[[Sequence[Listing]], None] | None = None,
     region_ids: Sequence[str] | None = None,
     deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
+    workers: int = 1,
+    browser_workers: int = 1,
 ) -> dict[str, Any]:
     """Run all lanes in global earliest-due order under one deadline."""
     current_ms = now_ms if now_ms is not None else _now_ms()
@@ -977,6 +1547,8 @@ def run_watch_lanes(
         limit=limit,
         deadline_seconds=deadline_seconds,
         invocation_started=invocation_started,
+        workers=workers,
+        browser_workers=browser_workers,
     )
     by_lane: dict[str, list[dict[str, Any]]] = {lane["key"]: [] for lane in lanes}
     for job, result in executed:
@@ -1012,6 +1584,8 @@ def watch_loop(
     offer_types: Sequence[str] = (),
     region_ids: Sequence[str] | None = None,
     deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
+    workers: int = 1,
+    browser_workers: int = 1,
 ) -> list[dict[str, Any]]:
     """Run bounded watch passes until interrupted or ``max_cycles`` is reached."""
     if interval <= 0:
@@ -1035,6 +1609,8 @@ def watch_loop(
                 offer_types=offer_types,
                 region_ids=region_ids,
                 deadline_seconds=deadline_seconds,
+                workers=workers,
+                browser_workers=browser_workers,
             )
             reports.append(report)
             logger.info(

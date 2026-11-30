@@ -117,6 +117,15 @@ independent lanes and runs one pass over each:
 `--region malopolskie` on `watch` remain available for one-off jobs; the mode key
 includes the filters.
 
+`--workers N` (env `PLASZCZAKI_SCRAPER_WORKERS`, default 4) scrapes up to N
+sources concurrently. Politeness is still per host: at most one job per source
+runs at a time, and all workers share one per-host rate limiter and crawl-delay
+store, so the aggregate request pace matches a serial pass. Headless-browser
+(`fetch_mode: "stealth"`) jobs are capped separately by `--browser-workers`
+(env `PLASZCZAKI_BROWSER_WORKERS`, default 1) because each Chromium session
+costs several hundred MB. `--workers 1` keeps the original strictly serial
+behaviour.
+
 Sources that only offer city pages (Flats, Okolica, Rentumo, Rentola) have
 no voivodeship-level URL. They crawl every configured city in each region, not
 just Kraków/Katowice, and rotate the city order hourly so a per-lane limit

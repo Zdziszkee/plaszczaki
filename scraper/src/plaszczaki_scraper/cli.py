@@ -8,7 +8,9 @@ import hashlib
 import json
 import logging
 import os
+import queue
 import sys
+import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -57,6 +59,75 @@ logger = logging.getLogger(__name__)
 
 # Transactions accepted by ``--offer-type``; the adapters emit these labels.
 OFFER_FILTERS = ("sale", "rent", "lease", "auction", "other")
+
+DEFAULT_WORKERS = 4
+DEFAULT_BROWSER_WORKERS = 1
+
+
+def _env_workers(name: str, fallback: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None:
+        return fallback
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be an integer, got {raw!r}") from None
+    if value < 1:
+        raise ConfigError(f"{name} must be positive, got {value}")
+    return value
+
+
+class _GeocodeEnqueuer:
+    """Thread-safe ``on_saved`` hook with a single owning queue connection.
+
+    Worker threads only enqueue batches; one background thread owns the
+    ``GeocodeStore`` connection (``sqlite3`` connections are thread-affine) and
+    writes them, so a parallel watch pool does not race on the geocode DB.
+    """
+
+    def __init__(self) -> None:
+        self._batches: queue.Queue[list[Any] | None] = queue.Queue()
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._closed = False
+
+    def __call__(self, batch: Any) -> None:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("geocode enqueuer is closed")
+            if self._thread is None:
+                self._thread = threading.Thread(
+                    target=self._drain,
+                    name="geocode-enqueue",
+                    daemon=True,
+                )
+                self._thread.start()
+        self._batches.put(list(batch))
+
+    def _drain(self) -> None:
+        store = GeocodeStore()
+        try:
+            while True:
+                batch = self._batches.get()
+                if batch is None:
+                    return
+                try:
+                    for item in batch:
+                        store.enqueue(item)
+                except Exception:  # one bad batch must not stop the hook
+                    logger.exception("geocode enqueue failed")
+        finally:
+            store.close()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            thread = self._thread
+        if thread is not None:
+            self._batches.put(None)
+            thread.join(timeout=60)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -165,6 +236,18 @@ def _parser() -> argparse.ArgumentParser:
     watch.add_argument("--dry-run", action="store_true", help="print records, do not write")
     watch.add_argument("--limit", type=int, help="maximum new listings per source per pass")
     watch.add_argument(
+        "--workers",
+        type=int,
+        default=_env_workers("PLASZCZAKI_SCRAPER_WORKERS", DEFAULT_WORKERS),
+        help="sources scraped concurrently (env: PLASZCZAKI_SCRAPER_WORKERS)",
+    )
+    watch.add_argument(
+        "--browser-workers",
+        type=int,
+        default=_env_workers("PLASZCZAKI_BROWSER_WORKERS", DEFAULT_BROWSER_WORKERS),
+        help="concurrent headless-browser sources (env: PLASZCZAKI_BROWSER_WORKERS)",
+    )
+    watch.add_argument(
         "--geocode-limit",
         type=int,
         default=50,
@@ -193,6 +276,18 @@ def _parser() -> argparse.ArgumentParser:
     )
     cycle.add_argument("--force", action="store_true", help="ignore the refresh schedule")
     cycle.add_argument("--dry-run", action="store_true", help="print records, do not write")
+    cycle.add_argument(
+        "--workers",
+        type=int,
+        default=_env_workers("PLASZCZAKI_SCRAPER_WORKERS", DEFAULT_WORKERS),
+        help="sources scraped concurrently (env: PLASZCZAKI_SCRAPER_WORKERS)",
+    )
+    cycle.add_argument(
+        "--browser-workers",
+        type=int,
+        default=_env_workers("PLASZCZAKI_BROWSER_WORKERS", DEFAULT_BROWSER_WORKERS),
+        help="concurrent headless-browser sources (env: PLASZCZAKI_BROWSER_WORKERS)",
+    )
     cycle.add_argument(
         "--lock-file",
         help="override the scraper lock path for every lane",
@@ -853,10 +948,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
 
     db = Database(default_database_path())
     store = GeocodeStore()
-
-    def hook(batch: Any) -> None:
-        for item in batch:
-            store.enqueue(item)
+    hook = _GeocodeEnqueuer()
 
     try:
         db.verify_schema()
@@ -876,6 +968,8 @@ def _cmd_watch(args: argparse.Namespace) -> int:
                 offer_types=args.offer_type,
                 region_ids=regions,
                 deadline_seconds=args.deadline_seconds,
+                workers=args.workers,
+                browser_workers=args.browser_workers,
             )
         else:
             report = {
@@ -893,6 +987,8 @@ def _cmd_watch(args: argparse.Namespace) -> int:
                     offer_types=args.offer_type,
                     region_ids=regions,
                     deadline_seconds=args.deadline_seconds,
+                    workers=args.workers,
+                    browser_workers=args.browser_workers,
                 ),
             }
         if args.geocode_limit > 0 and not args.dry_run:
@@ -903,6 +999,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
                 rps=1.0,
             ).run(limit=args.geocode_limit)
     finally:
+        hook.close()
         store.close()
         db.close()
 
@@ -926,10 +1023,7 @@ def _cmd_cycle(args: argparse.Namespace) -> int:
 
     db = Database(default_database_path())
     store = GeocodeStore()
-
-    def hook(batch: Any) -> None:
-        for item in batch:
-            store.enqueue(item)
+    hook = _GeocodeEnqueuer()
 
     try:
         db.verify_schema()
@@ -946,6 +1040,8 @@ def _cmd_cycle(args: argparse.Namespace) -> int:
             on_saved=hook,
             region_ids=region_ids,
             deadline_seconds=args.deadline_seconds,
+            workers=args.workers,
+            browser_workers=args.browser_workers,
         )
         if args.geocode_limit > 0 and not args.dry_run:
             report["geocode"] = GeocodeWorker(
@@ -955,6 +1051,7 @@ def _cmd_cycle(args: argparse.Namespace) -> int:
                 rps=1.0,
             ).run(limit=args.geocode_limit)
     finally:
+        hook.close()
         store.close()
         db.close()
 

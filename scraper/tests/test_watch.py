@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -586,3 +588,131 @@ def test_run_watch_lanes_extracts_facts_once_after_every_lane(
     assert events[-1] == "facts"
     assert events.count("facts") == 1
     assert all(event != "facts" for event in events[:-1])
+
+
+def test_run_watch_once_parallel_writes_from_worker_connections(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_build(monkeypatch)
+    with _database(tmp_path) as db:
+        catalog = _catalog(_source("one"), _source("two"), _source("three"))
+        db.sync_source_catalog(catalog, now_ms=NOW)
+        report = watch.run_watch_once(
+            db=db,
+            catalog=catalog,
+            regions=_regions(),
+            now_ms=NOW,
+            lock_path=tmp_path / "watch.lock",
+            workers=3,
+            browser_workers=1,
+        )
+
+    assert sorted(result["status"] for result in report["results"]) == ["ok", "ok", "ok"]
+    assert report["timed_out"] is False
+
+
+def _job(source: SourceConfig, lane: int) -> watch.WatchJob:
+    return watch.WatchJob(
+        source=source,
+        mode="incremental",
+        lane="test",
+        lane_order=lane,
+        region_ids=("malopolskie",),
+        offer_types=("sale",),
+        next_due_at=NOW,
+        period_minutes=10,
+    )
+
+
+def test_parallel_workers_overlap_sources_but_serialize_same_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lock = threading.Lock()
+    active: dict[str, int] = {}
+    observed: list[int] = []
+    max_total = 0
+
+    def fake_perform(job: watch.WatchJob, **_: Any) -> dict[str, Any]:
+        nonlocal max_total
+        with lock:
+            active[job.source.id] = active.get(job.source.id, 0) + 1
+            assert active[job.source.id] == 1, "one job per source must run at a time"
+            total = sum(active.values())
+            observed.append(total)
+            max_total = max(max_total, total)
+        time.sleep(0.05)
+        with lock:
+            active[job.source.id] -= 1
+        return {"source_id": job.source.id, "status": "ok"}
+
+    monkeypatch.setattr(watch, "_perform_job", fake_perform)
+    alpha = _source("alpha")
+    beta = _source("beta")
+    jobs = [_job(alpha, 0), _job(alpha, 1), _job(beta, 0), _job(beta, 1)]
+
+    with _database(tmp_path) as db:
+        results, timed_out = watch._run_jobs(
+            jobs,
+            db=db,
+            catalog=_catalog(alpha, beta),
+            regions=_regions(),
+            force=True,
+            dry_run=True,
+            now_ms=NOW,
+            lock_path=tmp_path / "watch.lock",
+            on_saved=None,
+            limit=None,
+            deadline_seconds=30,
+            workers=2,
+            browser_workers=1,
+        )
+
+    assert timed_out is False
+    assert len(results) == 4
+    assert max_total == 2
+    assert all(result["status"] == "ok" for _, result in results)
+
+
+def test_parallel_workers_cap_stealth_sources(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lock = threading.Lock()
+    active = 0
+    max_active = 0
+
+    def fake_perform(job: watch.WatchJob, **_: Any) -> dict[str, Any]:
+        nonlocal active, max_active
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+        time.sleep(0.05)
+        with lock:
+            active -= 1
+        return {"source_id": job.source.id, "status": "ok"}
+
+    monkeypatch.setattr(watch, "_perform_job", fake_perform)
+    stealth = [_source(name, fetch_mode="stealth") for name in ("one", "two")]
+    jobs = [_job(source, 0) for source in stealth]
+
+    with _database(tmp_path) as db:
+        results, _ = watch._run_jobs(
+            jobs,
+            db=db,
+            catalog=_catalog(*stealth),
+            regions=_regions(),
+            force=True,
+            dry_run=True,
+            now_ms=NOW,
+            lock_path=tmp_path / "watch.lock",
+            on_saved=None,
+            limit=None,
+            deadline_seconds=30,
+            workers=2,
+            browser_workers=1,
+        )
+
+    assert len(results) == 2
+    assert max_active == 1

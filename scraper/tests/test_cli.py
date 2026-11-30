@@ -8,6 +8,8 @@ import pytest
 from plaszczaki_scraper import cli
 from plaszczaki_scraper.cli import _full_pass_order, _parser
 from plaszczaki_scraper.config import SourceConfig, load_sources_config
+from plaszczaki_scraper.geocode import GeocodeStore
+from plaszczaki_scraper.models import Listing
 
 
 def _sources() -> tuple[SourceConfig, SourceConfig, SourceConfig]:
@@ -30,6 +32,29 @@ def test_facts_command_options_replace_signals_and_score() -> None:
     for legacy in ("signals", "score"):
         with pytest.raises(SystemExit):
             parser.parse_args([legacy])
+
+
+def test_geocode_enqueuer_drains_worker_batches(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PLASZCZAKI_CACHE_DIR", str(tmp_path))
+    enqueuer = cli._GeocodeEnqueuer()
+    listing = Listing(
+        source_id="fake",
+        external_id="one",
+        url="https://example.test/one",
+        voivodeship="malopolskie",
+        city="Kraków",
+        street="Floriańska 1",
+    )
+
+    enqueuer([listing])
+    enqueuer.close()
+
+    with GeocodeStore(tmp_path / "geocode.db") as store:
+        pending = store.pending(10)
+    assert [job["external_id"] for job in pending] == ["one"]
 
 
 def test_full_pass_order_runs_never_seen_sources_first() -> None:

@@ -7,6 +7,7 @@ import logging
 import os
 import random
 import shutil
+import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass
@@ -67,6 +68,9 @@ class HostDelayStore:
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or default_cache_dir() / "host-delays.json"
+        # Watch workers share one store; the lock protects the whole
+        # read/modify/write so a crawl-delay mark cannot be lost.
+        self._lock = threading.RLock()
 
     def _read(self) -> dict[str, float]:
         try:
@@ -84,18 +88,20 @@ class HostDelayStore:
     def remaining(self, host: str, delay: float) -> float:
         if delay <= 0:
             return 0.0
-        last = self._read().get(host)
+        with self._lock:
+            last = self._read().get(host)
         if last is None:
             return 0.0
         return max(0.0, delay - (time.time() - last))
 
     def mark(self, host: str) -> None:
-        payload = self._read()
-        payload[host] = time.time()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-        temporary.replace(self.path)
+        with self._lock:
+            payload = self._read()
+            payload[host] = time.time()
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_suffix(".json.tmp")
+            temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+            temporary.replace(self.path)
 
 
 def user_agent() -> str:
@@ -169,8 +175,12 @@ class HttpClient:
         browser_wait_ms: int = 0,
         crawl_delay_mode: Literal["sleep", "defer"] = "sleep",
         delay_store: HostDelayStore | None = None,
+        limiter: HostRateLimiter | None = None,
     ) -> None:
-        self.limiter = HostRateLimiter(rps)
+        self.rps = rps
+        # A shared limiter keeps per-host pacing correct when a watch worker
+        # pool runs several sources at once.
+        self.limiter = limiter or HostRateLimiter(rps)
         self.timeout = timeout
         self.max_retries = max_retries
         self.ua = ua or user_agent()
@@ -226,7 +236,7 @@ class HttpClient:
 
         last_error: Exception | None = None
         for attempt in range(self.max_retries + 1):
-            self.limiter.wait(url)
+            self.limiter.wait(url, rps=self.rps)
             try:
                 response = self._fetch(url, method=method, body=body)
             except Exception as exc:  # Scrapling wraps several transport errors.

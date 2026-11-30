@@ -330,7 +330,9 @@ def test_invocation_deadline_skips_jobs_that_cannot_start(
     monkeypatch.setattr(watch, "HttpClient", FakeClient)
     monkeypatch.setattr(watch, "Runner", RecordingRunner)
     monkeypatch.setattr(watch, "extract_facts_database", lambda *_, **__: {"processed": 0})
-    monkeypatch.setattr(watch.time, "monotonic", iter([0.0, 0.0, 0.0, 0.0, 2.0]).__next__)
+    # Five zero readings belong to the first job (job-level deadline probes and
+    # the runner deadline); the next job sees the invocation deadline pass.
+    monkeypatch.setattr(watch.time, "monotonic", iter([0.0, 0.0, 0.0, 0.0, 0.0, 2.0]).__next__)
 
     with _database(tmp_path) as db:
         catalog = _catalog(_source("first"), _source("second"))

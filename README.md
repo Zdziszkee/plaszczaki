@@ -210,7 +210,7 @@ uv run --directory scraper python -m plaszczaki_scraper run --source otodom --ne
 uv run --directory scraper python -m plaszczaki_scraper run --source otodom --mode discover
 uv run --directory scraper python -m plaszczaki_scraper run --source otodom --mode backfill
 uv run --directory scraper python -m plaszczaki_scraper watch --once
-uv run --directory scraper python -m plaszczaki_scraper cycle --limit 200
+uv run --directory scraper python -m plaszczaki_scraper cycle --limit 200 --workers 6
 uv run --directory scraper python -m plaszczaki_scraper run-all --mode run --newest --only-non-incremental
 uv run --directory scraper python -m plaszczaki_scraper geocode --limit 100 --enqueue-existing
 uv run --directory scraper python -m plaszczaki_scraper geocode --limit 100 --requeue-rejected
@@ -338,9 +338,9 @@ Images are fully qualified (`docker.io/...`); Quadlets are generated into
 `/run/user/$UID/systemd/generator` and autostart at login via their
 `WantedBy=default.target`. The scraper is a one-shot job — starting it runs once
 and exits. Deploy enables the scraper, full-pass, post-processing, alert,
-RCN and review timers: `plaszczaki-scraper.timer` runs `cycle --limit 200`
-(independent małopolskie/śląskie × rent/sale lanes, plus
-other/national/stealth) every five minutes, `plaszczaki-full.timer` runs
+RCN and review timers: `plaszczaki-scraper.timer` runs
+`cycle --limit 200 --workers 6` (independent małopolskie/śląskie × rent/sale
+lanes, plus other/national/stealth) every five minutes, `plaszczaki-full.timer` runs
 `run-all --newest --only-non-incremental` nightly for the sources the
 incremental lanes never poll, `plaszczaki-postprocess.timer` drains bounded
 geocode/fact batches, `plaszczaki-alerts.timer` evaluates new offers and sends
