@@ -19,12 +19,10 @@ import { getAdminSession } from "#/lib/source-admin.functions";
 export const Route = createFileRoute("/admin")({
 	beforeLoad: async ({ location }) => {
 		const session = await getAdminSession();
-		if (!session) {
+		if (!session.user) {
 			throw redirect({
 				to: "/login",
-				search: {
-					next: `${location.pathname}${location.search}${location.hash}`,
-				},
+				search: { next: location.pathname },
 			});
 		}
 		if (!session.isAdmin) throw notFound();

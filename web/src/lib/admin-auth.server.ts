@@ -115,13 +115,13 @@ export async function requireAdmin(): Promise<AdminSessionUser> {
 	};
 }
 
-export async function adminSessionData(): Promise<AdminSessionResult | null> {
+export async function adminSessionData(): Promise<AdminSessionResult> {
 	try {
 		const actor = await requireAdmin();
 		return { user: actor, isAdmin: true };
 	} catch (error) {
 		if (error instanceof SourceAdminError) {
-			if (error.code === "UNAUTHORIZED") return null;
+			if (error.code === "UNAUTHORIZED") return { user: null, isAdmin: false };
 			if (error.code === "FORBIDDEN") return { user: null, isAdmin: false };
 		}
 		throw error;

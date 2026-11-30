@@ -157,7 +157,7 @@ function historyLimitValue(value: unknown): number {
 }
 
 export const getAdminSession = createServerFn({ method: "GET" }).handler(
-	async (): Promise<AdminSessionResult | null> => {
+	async (): Promise<AdminSessionResult> => {
 		prepareAdminResponse("GET");
 		return adminSessionData();
 	},
