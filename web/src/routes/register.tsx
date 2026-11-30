@@ -77,7 +77,7 @@ function RegisterPage() {
 	};
 
 	return (
-		<main className="mx-auto flex min-h-[65vh] w-full max-w-md items-center px-4 py-12">
+		<main className="mx-auto flex min-h-dvh w-full max-w-md items-center px-4 py-12">
 			<Card className="w-full gap-0 border-border/70 bg-card/80 py-0 backdrop-blur-sm">
 				<CardHeader className="gap-3 border-b px-6 py-6">
 					<Badge

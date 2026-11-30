@@ -1,12 +1,10 @@
 import {
 	createFileRoute,
-	Link,
+	stripSearchParams,
 	useNavigate,
 	useRouter,
 } from "@tanstack/react-router";
 import {
-	ArrowLeftIcon,
-	BellRingIcon,
 	CircleAlertIcon,
 	EyeIcon,
 	EyeOffIcon,
@@ -20,7 +18,6 @@ import {
 	Card,
 	CardContent,
 	CardDescription,
-	CardFooter,
 	CardHeader,
 	CardTitle,
 } from "#/components/ui/card";
@@ -29,7 +26,7 @@ import { Input } from "#/components/ui/input";
 import { Spinner } from "#/components/ui/spinner";
 import { authClient } from "#/lib/auth-client";
 
-const DEFAULT_NEXT = "/admin/sources";
+const DEFAULT_NEXT = "/";
 
 type LoginSearch = {
 	next: string;
@@ -61,6 +58,10 @@ export const Route = createFileRoute("/login")({
 	validateSearch: (search: Record<string, unknown>): LoginSearch => ({
 		next: safeNextPath(search.next),
 	}),
+	search: {
+		// Keep the canonical login URL clean: drop `next` when it points home.
+		middlewares: [stripSearchParams({ next: "/" })],
+	},
 	head: () => ({
 		meta: [
 			{ title: "Logowanie — Plaszczaki" },
@@ -102,7 +103,7 @@ function LoginPage() {
 	};
 
 	return (
-		<main className="mx-auto flex min-h-[65vh] w-full max-w-md items-center px-4 py-12">
+		<main className="mx-auto flex min-h-dvh w-full max-w-md items-center px-4 py-12">
 			<Card className="w-full gap-0 border-border/70 bg-card/80 py-0 backdrop-blur-sm">
 				<CardHeader className="gap-3 border-b px-6 py-6">
 					<Badge
@@ -110,14 +111,14 @@ function LoginPage() {
 						className="w-fit font-mono uppercase tracking-[0.16em]"
 					>
 						<LockKeyholeIcon />
-						Dostęp administracyjny
+						Dostęp do serwisu
 					</Badge>
 					<CardTitle>
 						<h1 className="text-2xl tracking-tight sm:text-3xl">Zaloguj się</h1>
 					</CardTitle>
 					<CardDescription className="leading-6">
-						Zaloguj się, aby zarządzać alertami ofert lub panelem
-						administracyjnym.
+						Cały serwis jest prywatny. Zaloguj się, aby przeglądać oferty i mapę
+						oraz zarządzać alertami.
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="px-6 py-6">
@@ -183,25 +184,6 @@ function LoginPage() {
 						</Button>
 					</form>
 				</CardContent>
-				<CardFooter className="flex flex-col items-stretch gap-2 border-t px-6 py-4">
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<Button asChild variant="ghost" size="sm" className="-ml-3">
-							<Link to="/">
-								<ArrowLeftIcon data-icon="inline-start" />
-								Wróć do strony głównej
-							</Link>
-						</Button>
-						<Button asChild variant="link" size="sm" className="px-0">
-							<Link to="/register">Utwórz konto</Link>
-						</Button>
-					</div>
-					<Button asChild variant="ghost" size="sm" className="-ml-3 w-fit">
-						<Link to="/alerty">
-							<BellRingIcon data-icon="inline-start" />
-							Przejdź do alertów
-						</Link>
-					</Button>
-				</CardFooter>
 			</Card>
 		</main>
 	);

@@ -3,9 +3,12 @@ import type { QueryClient } from "@tanstack/react-query";
 import {
 	createRootRouteWithContext,
 	HeadContent,
+	redirect,
 	Scripts,
+	useRouterState,
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
+import { getCurrentUser } from "#/lib/alerts.functions";
 import ErrorComponent from "../components/ErrorComponent";
 import Footer from "../components/Footer";
 import Header from "../components/Header";
@@ -20,6 +23,19 @@ interface MyRouterContext {
 const THEME_INIT_SCRIPT = `(function(){try{var stored=window.localStorage.getItem('theme');var mode=(stored==='light'||stored==='dark'||stored==='auto')?stored:'dark';var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=mode==='auto'?(prefersDark?'dark':'light'):mode;var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);if(mode==='auto'){root.removeAttribute('data-theme')}else{root.setAttribute('data-theme',mode)}root.style.colorScheme=resolved;}catch(e){}})();`;
 
 export const Route = createRootRouteWithContext<MyRouterContext>()({
+	beforeLoad: async ({ location }) => {
+		if (location.pathname === "/login" || location.pathname === "/register") {
+			return;
+		}
+		const user = await getCurrentUser();
+		if (!user) {
+			throw redirect({
+				to: "/login",
+				search: { next: `${location.pathname}${location.searchStr}` },
+			});
+		}
+		return { user };
+	},
 	head: () => ({
 		meta: [
 			{
@@ -55,6 +71,12 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
 });
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+	const pathname = useRouterState({
+		select: (state) => state.location.pathname,
+	});
+	// Public auth screens are standalone: no site chrome, just the form.
+	const standalone = pathname === "/login" || pathname === "/register";
+
 	return (
 		<html lang="pl" className="dark" suppressHydrationWarning>
 			<head>
@@ -63,9 +85,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 				<HeadContent />
 			</head>
 			<body className="min-h-full font-sans text-foreground antialiased [overflow-wrap:anywhere]">
-				<Header />
+				{!standalone && <Header />}
 				{children}
-				<Footer />
+				{!standalone && <Footer />}
 				<TanStackDevtools
 					config={{
 						position: "bottom-right",

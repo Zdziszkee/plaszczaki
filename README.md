@@ -88,6 +88,19 @@ VITE_MAPBOX_TOKEN=
 Relative values are resolved against the repository root, so the app always opens the
 same file no matter which directory a command runs from. Never commit `.env.local` or secrets.
 
+### Authentication
+
+The whole site is private. A request middleware in `web/src/start.ts` checks the
+Better Auth session for every HTML document, `/api/*` route and server function:
+anonymous documents redirect to `/login?next=…`, and API/server-function calls
+return `401`. Only `/login`, `/register` (while
+`BETTER_AUTH_ALLOW_PUBLIC_SIGNUP=true`) and `/api/auth/*` stay public.
+
+The root route repeats the check in `beforeLoad` so client-side navigation also
+redirects. Users sign in on `/login`; the header shows the signed-in address and
+a sign-out button. The public pages call no server functions, so every server
+function is reachable only with a valid session.
+
 ### Mapa
 
 `/map` renders a Mapbox Standard night map with custom rail layers. Existing
