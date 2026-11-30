@@ -135,6 +135,7 @@ function matchesQuery(source: ScraperSourceMonitor, query: string): boolean {
 		source.kind,
 		source.status,
 		source.lastError ?? "",
+		source.lastTrace ?? "",
 		...source.problems,
 	]
 		.join(" ")
@@ -747,7 +748,7 @@ function SourceRow({
 					)}
 				</td>
 				<td className="border-b border-border px-3 py-3 text-xs">
-					{source.problems.length === 0 ? (
+					{source.problems.length === 0 && !source.lastTrace ? (
 						<span className="text-muted-foreground">Brak problemów</span>
 					) : (
 						<Collapsible open={open} onOpenChange={setOpen}>
@@ -758,19 +759,33 @@ function SourceRow({
 									size="xs"
 									className="h-auto px-0 text-left"
 								>
-									{source.problems.length} problem(ów)
+									{source.problems.length > 0
+										? `${source.problems.length} problem(ów)`
+										: "Traceback"}
 								</Button>
 							</CollapsibleTrigger>
 							<CollapsibleContent>
-								<ul className="mt-1 flex list-disc flex-col gap-1 pl-4 text-destructive">
-									{source.problems.map((problem) => (
-										<li key={problem}>{problem}</li>
-									))}
-								</ul>
+								{source.problems.length > 0 && (
+									<ul className="mt-1 flex list-disc flex-col gap-1 pl-4 text-destructive">
+										{source.problems.map((problem) => (
+											<li key={problem}>{problem}</li>
+										))}
+									</ul>
+								)}
 								{source.lastError && (
 									<pre className="mt-2 max-h-48 overflow-auto rounded-md border border-border bg-background/60 p-2 text-[10px] whitespace-pre-wrap break-words">
 										{source.lastError}
 									</pre>
+								)}
+								{source.lastTrace && (
+									<details open className="mt-2">
+										<summary className="cursor-pointer text-[10px] uppercase tracking-wide text-muted-foreground">
+											Traceback
+										</summary>
+										<pre className="mt-1 max-h-72 overflow-auto rounded-md border border-destructive/40 bg-background/60 p-2 text-[10px] whitespace-pre-wrap break-words text-destructive">
+											{source.lastTrace}
+										</pre>
+									</details>
 								)}
 							</CollapsibleContent>
 						</Collapsible>
@@ -793,6 +808,18 @@ function SourceRow({
 								</span>
 							))}
 						</div>
+						{source.lanes
+							.filter((lane) => lane.lastTrace)
+							.map((lane) => (
+								<details key={`${lane.mode}:trace`} className="mt-2">
+									<summary className="cursor-pointer font-mono text-[10px] text-destructive">
+										{lane.mode} traceback
+									</summary>
+									<pre className="mt-1 max-h-72 overflow-auto rounded-md border border-destructive/40 bg-background/60 p-2 text-[10px] whitespace-pre-wrap break-words text-destructive">
+										{lane.lastTrace}
+									</pre>
+								</details>
+							))}
 					</td>
 				</tr>
 			)}

@@ -100,6 +100,7 @@ export type ScraperLaneSnapshot = {
 	lastStatus: ScraperRunStatus | null;
 	lastRunAt: string | null;
 	lastError: string | null;
+	lastTrace: string | null;
 };
 
 export type ScraperSourceMonitor = {
@@ -123,6 +124,7 @@ export type ScraperSourceMonitor = {
 	lastFinishedAt: string | null;
 	lastStatus: ScraperRunStatus | null;
 	lastError: string | null;
+	lastTrace: string | null;
 	consecutiveFailures: number;
 	version: number;
 	hasState: boolean;

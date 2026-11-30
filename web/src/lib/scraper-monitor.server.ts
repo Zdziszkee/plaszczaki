@@ -55,6 +55,7 @@ type LatestRunRow = {
 	finished_at: number | null;
 	status: string;
 	error: string | null;
+	trace: string | null;
 	worker_id: string | null;
 	heartbeat_at: number | null;
 };
@@ -164,7 +165,8 @@ function latestRuns(): LatestRunRow[] {
 			FROM scraper_run AS r
 		)
 		SELECT source_id, mode, lane, region_ids, offer_types, started_at,
-		       finished_at, status, error, worker_id, heartbeat_at
+		       finished_at, status, error, worker_id, heartbeat_at,
+		       substr(trace, 1, 6000) AS trace
 		FROM ranked
 		WHERE latest_rank = 1
 	`);
@@ -298,6 +300,7 @@ function laneSnapshots(
 			lastStatus: runStatus(run.status),
 			lastRunAt: toIso(run.started_at),
 			lastError: run.error,
+			lastTrace: run.trace,
 		}));
 }
 
@@ -373,6 +376,7 @@ function buildMonitor(): ScraperMonitorDto {
 			lastFinishedAt: toIso(state?.lastFinishedAt ?? latestRun?.finished_at),
 			lastStatus: latestRun ? runStatus(latestRun.status) : null,
 			lastError: latestRun?.error ?? null,
+			lastTrace: latestRun?.trace ?? null,
 			consecutiveFailures: state?.consecutiveFailures ?? 0,
 			version: state?.version ?? 1,
 			hasState: state !== undefined,
