@@ -26,7 +26,7 @@ export type AnalyticsRcnKind = (typeof ANALYTICS_RCN_KINDS)[number];
 export const ANALYTICS_RCN_MARKETS = ["all", "primary", "secondary"] as const;
 export type AnalyticsRcnMarket = (typeof ANALYTICS_RCN_MARKETS)[number];
 
-export const ANALYTICS_MONTH_OPTIONS = [12, 24, 36, 60] as const;
+export const ANALYTICS_MONTH_OPTIONS = [1, 3, 6, 12, 36, 60, 120] as const;
 export type AnalyticsMonths = (typeof ANALYTICS_MONTH_OPTIONS)[number];
 
 export const ANALYTICS_ROOM_OPTIONS = ["1", "2", "3", "4", "5+"] as const;
@@ -49,7 +49,7 @@ export const DEFAULT_ANALYTICS_SEARCH: AnalyticsSearch = {
 	prices: "real",
 	rcnKind: "flat",
 	rcnMarket: "secondary",
-	months: 24,
+	months: 12,
 };
 
 export type MedianPoint = {
@@ -230,6 +230,7 @@ export type MacroPayload = {
 		threeMonth: number | null;
 		sixMonth: number | null;
 		date: string | null;
+		points: MacroSeriesPoint[];
 	} | null;
 };
 

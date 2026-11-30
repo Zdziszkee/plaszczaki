@@ -205,7 +205,7 @@ function AnalyticsPage() {
 				title="Otoczenie makro"
 				description="Stopy NBP, WIBOR i POLSTR, obligacje, inflacja, realna stopa i dostępność kredytu. Te wskaźniki nie są częścią ogłoszeń, ale wyznaczają popyt, zdolność kredytową i opłacalność najmu."
 			>
-				<MacroCharts macro={macro} />
+				<MacroCharts macro={macro} months={filters.months} />
 			</Section>
 
 			<footer className="flex flex-col gap-2 border-t pt-4 text-xs text-muted-foreground">

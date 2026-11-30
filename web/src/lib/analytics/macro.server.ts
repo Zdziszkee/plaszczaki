@@ -37,11 +37,29 @@ async function fetchText(url: string): Promise<string> {
 		signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
 		headers: {
 			accept: "text/html",
-			"user-agent": "Mozilla/5.0 (compatible; plaszczaki-analytics)",
+			"accept-language": "pl-PL,pl;q=0.9",
+			"user-agent":
+				"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
 		},
 	});
 	if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
 	return response.text();
+}
+
+/** GPW Benchmark resets rapid-fire connections, so retry with a pause. */
+async function fetchTextWithRetry(url: string, attempts = 3): Promise<string> {
+	let lastError: unknown;
+	for (let attempt = 1; attempt <= attempts; attempt += 1) {
+		try {
+			return await fetchText(url);
+		} catch (error) {
+			lastError = error;
+			if (attempt < attempts) {
+				await new Promise((resolve) => setTimeout(resolve, 3000));
+			}
+		}
+	}
+	throw lastError;
 }
 
 const POLISH_MONTHS: Record<string, string> = {
@@ -84,7 +102,120 @@ function parseWiborPage(html: string): MacroSeriesPoint[] {
 	return points.sort((a, b) => a.period.localeCompare(b.period));
 }
 
-function parsePolstrPage(html: string): {
+function stripHtml(html: string): string {
+	return html
+		.replace(/<[^>]*>/g, " ")
+		.replace(/&nbsp;/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+function cellTexts(rowHtml: string): string[] {
+	return [...rowHtml.matchAll(/<(?:td|th)[^>]*>([\s\S]*?)<\/(?:td|th)>/g)].map(
+		(match) => stripHtml(match[1] ?? ""),
+	);
+}
+
+function parseNumberText(text: string): number | null {
+	const normalized = text.replace(/\s/g, "").replace(",", ".");
+	if (!normalized || normalized === "-" || normalized === "–") return null;
+	const value = Number(normalized);
+	return Number.isFinite(value) ? value : null;
+}
+
+type PolstrFields = {
+	oneMonth?: number | null;
+	threeMonth?: number | null;
+	sixMonth?: number | null;
+};
+
+const POLSTR_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function parsePolstrDelayed(html: string): Map<string, PolstrFields> {
+	const rows = new Map<string, PolstrFields>();
+	for (const match of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)) {
+		const cells = cellTexts(match[1] ?? "");
+		const date = cells[0] ?? "";
+		if (!POLSTR_DATE.test(date)) continue;
+		// date, POLSTR, 1M, 3M, 6M, CI, <separator>, WIRON...
+		const fields: PolstrFields = {
+			oneMonth: parseNumberText(cells[2] ?? ""),
+			threeMonth: parseNumberText(cells[3] ?? ""),
+			sixMonth: parseNumberText(cells[4] ?? ""),
+		};
+		if (fields.threeMonth !== null) rows.set(date, fields);
+	}
+	return rows;
+}
+
+function parsePolstrStats(html: string): Map<string, PolstrFields> {
+	const rows = new Map<string, PolstrFields>();
+	for (const table of html.matchAll(/<table[^>]*>([\s\S]*?)<\/table>/g)) {
+		const tableHtml = table[1] ?? "";
+		const titleMatch = tableHtml.match(/<th[^>]*>([\s\S]*?)<\/th>/);
+		const title = stripHtml(titleMatch?.[1] ?? "").toUpperCase();
+		if (!title.startsWith("POLSTR")) continue;
+
+		let dates: string[] = [];
+		for (const row of tableHtml.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)) {
+			const cells = cellTexts(row[1] ?? "");
+			if (cells.length < 2) continue;
+			const label = cells[0] ?? "";
+			if (label.startsWith("Data wska")) {
+				dates = cells.slice(1).filter((cell) => POLSTR_DATE.test(cell));
+				continue;
+			}
+			if (dates.length === 0) continue;
+			const field = label.startsWith("1M")
+				? "oneMonth"
+				: label.startsWith("3M")
+					? "threeMonth"
+					: label.startsWith("6M")
+						? "sixMonth"
+						: null;
+			if (!field) continue;
+			const values = cells.slice(1);
+			dates.forEach((date, index) => {
+				const value = parseNumberText(values[index] ?? "");
+				if (value === null) return;
+				const current = rows.get(date) ?? {};
+				current[field] = value;
+				rows.set(date, current);
+			});
+		}
+	}
+	return rows;
+}
+
+function mergePolstr(
+	delayed: Map<string, PolstrFields>,
+	stats: Map<string, PolstrFields>,
+): Map<string, PolstrFields> {
+	const merged = new Map(delayed);
+	for (const [date, fields] of stats) {
+		merged.set(date, { ...(merged.get(date) ?? {}), ...fields });
+	}
+	return merged;
+}
+
+function polstrPayload(rows: Map<string, PolstrFields>) {
+	const dates = [...rows.keys()].sort();
+	const latest = dates.at(-1) ?? null;
+	const fields = latest ? rows.get(latest) : undefined;
+	const oneMonth = fields?.oneMonth ?? null;
+	const threeMonth = fields?.threeMonth ?? null;
+	const sixMonth = fields?.sixMonth ?? null;
+	const points: MacroSeriesPoint[] = dates.flatMap((date) => {
+		const value = rows.get(date)?.threeMonth;
+		return value === null || value === undefined
+			? []
+			: [{ period: date, value }];
+	});
+	return { oneMonth, threeMonth, sixMonth, date: latest, points };
+}
+
+/** Newest 1M/3M/6M values from finwire when GPW's pages are unreachable. */
+function parsePolstrFinwire(html: string): {
 	oneMonth: number | null;
 	threeMonth: number | null;
 	sixMonth: number | null;
@@ -170,7 +301,7 @@ async function buildPayload(): Promise<MacroPayload> {
 			"stopa NBP",
 			async () => {
 				const payload = await fetchJson(
-					`${FINWIRE}/v1/series/interest-rate/stopa-referencyjna?days=1500`,
+					`${FINWIRE}/v1/series/interest-rate/stopa-referencyjna?days=4000`,
 				);
 				const raw = dataOf(payload).points;
 				const list = Array.isArray(raw) ? raw : [];
@@ -324,10 +455,24 @@ async function buildPayload(): Promise<MacroPayload> {
 		optional(
 			"POLSTR",
 			async () => {
+				try {
+					const [delayed, stats] = await Promise.all([
+						fetchTextWithRetry("https://gpwbenchmark.pl/dane_opoznione"),
+						fetchTextWithRetry("https://gpwbenchmark.pl/wartosci_i_statystyki"),
+					]);
+					const rows = mergePolstr(
+						parsePolstrDelayed(delayed),
+						parsePolstrStats(stats),
+					);
+					const payload = polstrPayload(rows);
+					if (payload.threeMonth !== null) return payload;
+				} catch {
+					// Fall back to the current finwire values below.
+				}
 				const html = await fetchText("https://finwire.pl/polstr");
-				const parsed = parsePolstrPage(html);
+				const parsed = parsePolstrFinwire(html);
 				if (parsed.threeMonth === null) throw new Error("no fixing found");
-				return parsed;
+				return { ...parsed, points: [] };
 			},
 			errors,
 		),

@@ -49,7 +49,7 @@ async function rebuild(): Promise<void> {
 		currentSource(),
 		currentCpiMonth(),
 	]);
-	const volumeCutoff = monthsCutoffIso(60);
+	const volumeCutoff = monthsCutoffIso(120);
 	const upperBound = analyticsUpperBoundIso();
 
 	db.transaction((tx) => {

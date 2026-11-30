@@ -26,7 +26,12 @@ console.log(
 			rentYieldCities: macro.rentYield?.cities.length,
 			wibor3m: macro.wibor?.latest,
 			wiborFixings: macro.wibor?.points.length,
-			polstr: macro.polstr,
+			polstr: macro.polstr
+				? {
+						...macro.polstr,
+						points: macro.polstr.points.length,
+					}
+				: null,
 		},
 		null,
 		2,

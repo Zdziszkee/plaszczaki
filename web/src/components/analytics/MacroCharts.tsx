@@ -11,6 +11,17 @@ import type { MacroPayload, MacroSeriesPoint } from "#/lib/analytics/types";
 
 const HEIGHT = 260;
 
+function cutoffPeriod(months: number): string {
+	const cutoff = new Date(
+		Date.now() - Math.round(months * 30.44 * 24 * 60 * 60 * 1000),
+	);
+	return cutoff.toISOString().slice(0, 10);
+}
+
+function cutoffMonth(months: number): string {
+	return cutoffPeriod(months).slice(0, 7);
+}
+
 const percentAxis = {
 	scale: scaleLinear,
 	nice: true,
@@ -36,21 +47,22 @@ function monthlyRates(macro: MacroPayload) {
 	};
 }
 
-function rateChart(macro: MacroPayload) {
+function rateChart(macro: MacroPayload, months: number) {
 	const { reference, interbank } = monthlyRates(macro);
-	const months = [
+	const cutoff = cutoffMonth(months);
+	const monthsList = [
 		...new Set([...reference, ...interbank].map((row) => row.month)),
 	]
-		.sort()
-		.slice(-60);
+		.filter((month) => month >= cutoff)
+		.sort();
 	const refByMonth = new Map(reference.map((row) => [row.month, row.value]));
 	const interByMonth = new Map(interbank.map((row) => [row.month, row.value]));
-	const labels = months.map((month) => monthLabel(month));
-	const refRows = months.flatMap((month) => {
+	const labels = monthsList.map((month) => monthLabel(month));
+	const refRows = monthsList.flatMap((month) => {
 		const value = refByMonth.get(month);
 		return value === undefined ? [] : [{ label: monthLabel(month), value }];
 	});
-	const interRows = months.flatMap((month) => {
+	const interRows = monthsList.flatMap((month) => {
 		const value = interByMonth.get(month);
 		return value === undefined ? [] : [{ label: monthLabel(month), value }];
 	});
@@ -82,11 +94,14 @@ function rateChart(macro: MacroPayload) {
 	});
 }
 
-function bondChart(points: MacroSeriesPoint[]) {
-	const rows = points.slice(-120).map((point) => ({
-		label: monthLabel(point.period),
-		value: point.value,
-	}));
+function bondChart(points: MacroSeriesPoint[], months: number) {
+	const cutoff = cutoffMonth(months);
+	const rows = points
+		.filter((point) => point.period >= cutoff)
+		.map((point) => ({
+			label: monthLabel(point.period),
+			value: point.value,
+		}));
 	return defineChart({
 		marks: [
 			lineY(rows, {
@@ -107,14 +122,66 @@ function bondChart(points: MacroSeriesPoint[]) {
 	});
 }
 
-function wiborChart(points: MacroSeriesPoint[]) {
-	const rows = points.map((point) => ({
-		label: `${point.period.slice(8, 10)}.${point.period.slice(5, 7)}`,
-		value: point.value,
-	}));
+function benchmarkChart(
+	wiborPoints: MacroSeriesPoint[],
+	polstrPoints: MacroSeriesPoint[],
+	months: number,
+) {
+	const cutoff = cutoffPeriod(months);
+	const wibor = wiborPoints
+		.filter((point) => point.period >= cutoff)
+		.sort((a, b) => a.period.localeCompare(b.period));
+	const polstr = polstrPoints
+		.filter((point) => point.period >= cutoff)
+		.sort((a, b) => a.period.localeCompare(b.period));
+
+	const wiborByDate = new Map(
+		wibor.map((point) => [point.period, point.value]),
+	);
+	const polstrByDate = new Map(
+		polstr.map((point) => [point.period, point.value]),
+	);
+	const dates = [
+		...new Set([...wiborByDate.keys(), ...polstrByDate.keys()]),
+	].sort();
+	const labels = dates.map(
+		(date) => `${date.slice(8, 10)}.${date.slice(5, 7)}`,
+	);
+	const labelByDate = new Map(
+		dates.map((date, index) => [date, labels[index]]),
+	);
+
+	const filledPolstr = new Map<string, number>();
+	let lastPolstr: number | null = null;
+	for (const date of dates) {
+		const value = polstrByDate.get(date);
+		if (value !== undefined) lastPolstr = value;
+		if (lastPolstr !== null) filledPolstr.set(date, lastPolstr);
+	}
+
+	const wiborRows = dates.flatMap((date) => {
+		const value = wiborByDate.get(date);
+		return value === undefined
+			? []
+			: [{ label: labelByDate.get(date) as string, value }];
+	});
+	const polstrRows = dates.flatMap((date) => {
+		const value = filledPolstr.get(date);
+		return value === undefined
+			? []
+			: [{ label: labelByDate.get(date) as string, value }];
+	});
+
 	return defineChart({
 		marks: [
-			lineY(rows, {
+			lineY(polstrRows, {
+				x: "label",
+				y: "value",
+				stroke: CHART_COLORS[0],
+				strokeWidth: 2,
+				strokeDasharray: "4 3",
+			}),
+			lineY(wiborRows, {
 				x: "label",
 				y: "value",
 				stroke: CHART_COLORS[3],
@@ -124,7 +191,7 @@ function wiborChart(points: MacroSeriesPoint[]) {
 		],
 		scales: {
 			x: {
-				scale: () => scaleBand<string>().padding(0),
+				scale: scaleBand<string>().domain(labels).padding(0),
 				axis: { tickLabels: { thin: { minGap: 26 }, fontSize: 10 } },
 			},
 			y: percentAxis,
@@ -164,11 +231,14 @@ function realRateChart(points: MacroSeriesPoint[]) {
 	});
 }
 
-function cpiChart(points: MacroSeriesPoint[]) {
-	const rows = points.slice(-36).map((point) => ({
-		label: monthLabel(point.period),
-		value: point.value,
-	}));
+function cpiChart(points: MacroSeriesPoint[], months: number) {
+	const cutoff = cutoffMonth(months);
+	const rows = points
+		.filter((point) => point.period >= cutoff)
+		.map((point) => ({
+			label: monthLabel(point.period),
+			value: point.value,
+		}));
 	return defineChart({
 		marks: [
 			ruleY([{}], {
@@ -195,7 +265,10 @@ function cpiChart(points: MacroSeriesPoint[]) {
 	});
 }
 
-function realRateSeries(macro: MacroPayload | null): MacroSeriesPoint[] {
+function realRateSeries(
+	macro: MacroPayload | null,
+	months: number,
+): MacroSeriesPoint[] {
 	if (!macro?.referenceRate || !macro.cpi) return [];
 	const reference = macro.referenceRate.points
 		.map((point) => ({ month: point.period.slice(0, 7), value: point.value }))
@@ -203,11 +276,12 @@ function realRateSeries(macro: MacroPayload | null): MacroSeriesPoint[] {
 	const cpi = new Map(
 		macro.cpi.points.map((point) => [point.period, point.value]),
 	);
-	const months = [...cpi.keys()].sort().slice(-36);
+	const cutoff = cutoffMonth(months);
+	const monthsList = [...cpi.keys()].filter((month) => month >= cutoff).sort();
 	const result: MacroSeriesPoint[] = [];
 	let index = 0;
 	let current: number | null = null;
-	for (const month of months) {
+	for (const month of monthsList) {
 		while (index < reference.length && reference[index].month <= month) {
 			current = reference[index].value;
 			index += 1;
@@ -272,24 +346,40 @@ function yieldChart(rows: MacroPayload["rentYield"]) {
 	});
 }
 
-export default function MacroCharts({ macro }: { macro: MacroPayload | null }) {
+export default function MacroCharts({
+	macro,
+	months,
+}: {
+	macro: MacroPayload | null;
+	months: number;
+}) {
 	const ratesDefinition = useMemo(
-		() => (macro ? rateChart(macro) : null),
-		[macro],
+		() => (macro ? rateChart(macro, months) : null),
+		[macro, months],
 	);
 	const bondDefinition = useMemo(
-		() => (macro?.bondYield ? bondChart(macro.bondYield.points) : null),
-		[macro],
+		() => (macro?.bondYield ? bondChart(macro.bondYield.points, months) : null),
+		[macro, months],
 	);
 	const cpiDefinition = useMemo(
-		() => (macro?.cpi ? cpiChart(macro.cpi.points) : null),
-		[macro],
+		() => (macro?.cpi ? cpiChart(macro.cpi.points, months) : null),
+		[macro, months],
 	);
 	const wiborDefinition = useMemo(
-		() => (macro?.wibor ? wiborChart(macro.wibor.points) : null),
-		[macro],
+		() =>
+			macro?.wibor || macro?.polstr
+				? benchmarkChart(
+						macro.wibor?.points ?? [],
+						macro.polstr?.points ?? [],
+						months,
+					)
+				: null,
+		[macro, months],
 	);
-	const realRatePoints = useMemo(() => realRateSeries(macro), [macro]);
+	const realRatePoints = useMemo(
+		() => realRateSeries(macro, months),
+		[macro, months],
+	);
 	const realRateDefinition = useMemo(
 		() => (realRatePoints.length > 1 ? realRateChart(realRatePoints) : null),
 		[realRatePoints],
@@ -390,50 +480,88 @@ export default function MacroCharts({ macro }: { macro: MacroPayload | null }) {
 				title="WIBOR 3M i POLSTR"
 				subtitle={
 					macro?.wibor?.latest !== null && macro?.wibor?.latest !== undefined
-						? `Ostatni fixing WIBOR 3M ${percent(macro.wibor.latest, 2)} (${macro.wibor.date ?? "—"})`
-						: "Ostatnie 30 fixingów GPW Benchmark"
+						? `WIBOR 3M ${percent(macro.wibor.latest, 2)} · POLSTR 3M ${percent(macro.polstr?.threeMonth ?? null, 2)} (${macro.polstr?.date ?? macro.wibor.date ?? "—"})`
+						: "WIBOR: ostatnie 30 fixingów · POLSTR: dane GPW Benchmark"
 				}
 				hidden={!macro?.wibor && !macro?.polstr}
 				interpretation="WIBOR to stara podstawa rat zmiennych, POLSTR — następca po reformie. Różnica między nimi pokazuje, o ile zmieni się rata po konwersji: POLSTR opiera się na transakcjach overnight, więc bywa niższy niż WIBOR."
 				table={{
-					columns: ["Data", "WIBOR 3M"],
-					rows: (macro?.wibor?.points ?? [])
-						.slice()
-						.reverse()
-						.map((point) => [point.period, percent(point.value)]),
+					columns: ["Data", "WIBOR 3M", "POLSTR 3M"],
+					rows: (() => {
+						const dates = new Map<
+							string,
+							{ wibor?: number; polstr?: number }
+						>();
+						for (const point of macro?.wibor?.points ?? []) {
+							dates.set(point.period, {
+								...(dates.get(point.period) ?? {}),
+								wibor: point.value,
+							});
+						}
+						for (const point of macro?.polstr?.points ?? []) {
+							dates.set(point.period, {
+								...(dates.get(point.period) ?? {}),
+								polstr: point.value,
+							});
+						}
+						return [...dates.entries()]
+							.sort((a, b) => b[0].localeCompare(a[0]))
+							.slice(0, 120)
+							.map(([date, values]) => [
+								date,
+								values.wibor === undefined ? "—" : percent(values.wibor, 2),
+								values.polstr === undefined ? "—" : percent(values.polstr, 2),
+							]);
+					})(),
 				}}
 			>
 				{wiborDefinition ? (
 					<Chart
 						definition={wiborDefinition}
 						height={HEIGHT}
-						ariaLabel="WIBOR 3M w ostatnich dniach"
+						ariaLabel="WIBOR 3M i POLSTR 3M w czasie"
 					/>
 				) : (
-					<ChartEmpty message="Brak danych WIBOR." />
+					<ChartEmpty message="Brak danych WIBOR/POLSTR." />
 				)}
-				{macro?.polstr ? (
-					<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-						<span>POLSTR:</span>
-						<Badge variant="outline">
-							1M {percent(macro.polstr.oneMonth, 2)}
-						</Badge>
-						<Badge variant="outline">
-							3M {percent(macro.polstr.threeMonth, 2)}
-						</Badge>
-						<Badge variant="outline">
-							6M {percent(macro.polstr.sixMonth, 2)}
-						</Badge>
-						{macro.wibor?.latest !== null &&
-						macro.wibor?.latest !== undefined &&
-						macro.polstr.threeMonth !== null ? (
-							<span>
-								różnica WIBOR 3M − POLSTR 3M:{" "}
-								{dec(macro.wibor.latest - macro.polstr.threeMonth, 2)} pp
-							</span>
-						) : null}
-					</div>
-				) : null}
+				<div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+					<span className="flex items-center gap-1.5">
+						<span
+							className="h-0.5 w-4 rounded-full"
+							style={{ background: CHART_COLORS[3] }}
+						/>
+						WIBOR 3M
+					</span>
+					<span className="flex items-center gap-1.5">
+						<span
+							className="w-4 border-t border-dashed"
+							style={{ borderColor: CHART_COLORS[0] }}
+						/>
+						POLSTR 3M
+					</span>
+					{macro?.polstr ? (
+						<>
+							<Badge variant="outline">
+								1M {percent(macro.polstr.oneMonth, 2)}
+							</Badge>
+							<Badge variant="outline">
+								3M {percent(macro.polstr.threeMonth, 2)}
+							</Badge>
+							<Badge variant="outline">
+								6M {percent(macro.polstr.sixMonth, 2)}
+							</Badge>
+						</>
+					) : null}
+					{macro?.wibor?.latest !== null &&
+					macro?.wibor?.latest !== undefined &&
+					macro.polstr?.threeMonth !== null &&
+					macro.polstr?.threeMonth !== undefined ? (
+						<span>
+							różnica WIBOR 3M − POLSTR 3M:{" "}
+							{dec(macro.wibor.latest - macro.polstr.threeMonth, 2)} pp
+						</span>
+					) : null}
+				</div>
 			</ChartCard>
 
 			<ChartCard

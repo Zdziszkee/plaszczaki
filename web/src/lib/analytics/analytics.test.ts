@@ -52,13 +52,13 @@ describe("analytics search parsing", () => {
 		const custom = analyticsSearchParams({
 			...DEFAULT_ANALYTICS_SEARCH,
 			city: "Kraków",
-			months: 12,
+			months: 36,
 			rcnKind: "plot",
 			propertyType: "house",
 			prices: "nominal",
 		});
 		expect(custom.get("city")).toBe("Kraków");
-		expect(custom.get("months")).toBe("12");
+		expect(custom.get("months")).toBe("36");
 		expect(custom.get("rcnKind")).toBe("plot");
 		expect(custom.get("propertyType")).toBe("house");
 		expect(custom.get("prices")).toBe("nominal");

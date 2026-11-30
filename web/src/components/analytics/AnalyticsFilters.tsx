@@ -15,7 +15,15 @@ type FilterProps = {
 };
 
 const ROOMS = ["1", "2", "3", "4", "5+"] as const;
-const MONTHS = [12, 24, 36, 60] as const;
+const MONTHS = [
+	{ value: 1, label: "1 miesiąc" },
+	{ value: 3, label: "3 miesiące" },
+	{ value: 6, label: "6 miesięcy" },
+	{ value: 12, label: "1 rok" },
+	{ value: 36, label: "3 lata" },
+	{ value: 60, label: "5 lat" },
+	{ value: 120, label: "10 lat" },
+] as const;
 const OFFER_TYPES = [
 	{ value: "sale", label: "Sprzedaż" },
 	{ value: "rent", label: "Najem" },
@@ -189,9 +197,9 @@ export default function AnalyticsFilters({
 					</NativeSelect>
 				</Field>
 
-				<Field label="Okres RCN">
+				<Field label="Zakres czasu">
 					<NativeSelect
-						aria-label="Okres RCN"
+						aria-label="Zakres czasu"
 						value={String(filters.months)}
 						onChange={(event) =>
 							onChange({
@@ -200,8 +208,8 @@ export default function AnalyticsFilters({
 						}
 					>
 						{MONTHS.map((months) => (
-							<option key={months} value={months}>
-								{months} miesięcy
+							<option key={months.value} value={months.value}>
+								{months.label}
 							</option>
 						))}
 					</NativeSelect>

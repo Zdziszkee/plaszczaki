@@ -200,9 +200,12 @@ Po wdrożeniu tej wersji uruchom `bun run db:push`, aby dodać tabele
 `analytics_*`.
 
 Makro pochodzi z publicznego API finwire.pl (CC BY 4.0) z fallbackiem do FRED;
-WIBOR 3M i POLSTR są dociągane z publicznych stron finwire (GPW Benchmark nie
-udostępnia ich w darmowym API). Wszystko jest cache'owane w
-`data/cache/analytics-macro.json`; `bun run data:macro` odświeża ten cache ręcznie.
+WIBOR 3M jest dociągany z publicznej strony finwire (GPW Benchmark nie udostępnia
+go w darmowym API), a POLSTR — z publicznych stron GPW Benchmark
+(`dane_opoznione` + `wartosci_i_statystyki`; tam też jest historia od 2021 r.).
+Zakres czasu na stronie obejmuje 1 miesiąc, 3 i 6 miesięcy, 1, 3, 5 i 10 lat.
+Wszystko jest cache'owane w `data/cache/analytics-macro.json`;
+`bun run data:macro` odświeża ten cache ręcznie.
 
 ### Database
 
