@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeftIcon } from "lucide-react";
+import { ArrowLeftIcon, SlidersHorizontalIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
 	DEFAULT_TOGGLES,
@@ -60,6 +60,7 @@ function MapFallback() {
 function MapPage() {
 	const { listing: selectedListingId } = Route.useSearch();
 	const [mounted, setMounted] = useState(false);
+	const [controlsOpen, setControlsOpen] = useState(false);
 	const [toggles, setToggles] = useState<LayerToggles>(DEFAULT_TOGGLES);
 	const [filters, setFilters] = useState<ListingFilters>({});
 	const filtersRef = useRef<ListingFilters>({});
@@ -71,6 +72,10 @@ function MapPage() {
 	useEffect(() => {
 		setMounted(true);
 		document.body.style.overflow = "hidden";
+		// The side panel is the desktop default; phones start with just the map.
+		if (!window.matchMedia("(max-width: 767px)").matches) {
+			setControlsOpen(true);
+		}
 		try {
 			const raw = window.localStorage.getItem(TOGGLES_STORAGE_KEY);
 			if (raw) {
@@ -144,6 +149,16 @@ function MapPage() {
 		}
 	};
 
+	const rcnFilterCount = [
+		rcnFilters.kind !== DEFAULT_RCN_FILTERS.kind,
+		rcnFilters.market !== DEFAULT_RCN_FILTERS.market,
+		rcnFilters.months !== DEFAULT_RCN_FILTERS.months,
+	].filter(Boolean).length;
+	const activeFilterCount =
+		Object.values(filters).filter(
+			(value) => value !== undefined && value !== "",
+		).length + rcnFilterCount;
+
 	return (
 		<div className="fixed inset-0 z-[60] bg-background text-foreground">
 			{mounted ? (
@@ -160,7 +175,7 @@ function MapPage() {
 				<MapFallback />
 			)}
 
-			<div className="pointer-events-none absolute top-4 left-4 z-20 flex flex-col gap-3">
+			<div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-2 p-3 pt-[calc(0.75rem+env(safe-area-inset-top))] md:inset-x-auto md:top-4 md:left-4 md:gap-3 md:p-0">
 				<div className="pointer-events-auto flex items-center gap-2">
 					<Button asChild variant="secondary" size="sm">
 						<Link to="/">
@@ -168,11 +183,32 @@ function MapPage() {
 							Wróć
 						</Link>
 					</Button>
-					<Badge variant="secondary" className="h-8 px-3">
+					<Badge variant="secondary" className="hidden h-8 px-3 sm:inline-flex">
 						Mapa Polski
 					</Badge>
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
+						className="ml-auto md:hidden"
+						aria-expanded={controlsOpen}
+						onClick={() => setControlsOpen(true)}
+					>
+						<SlidersHorizontalIcon data-icon="inline-start" />
+						Warstwy
+						{activeFilterCount > 0 && (
+							<Badge
+								variant="default"
+								className="h-5 min-w-5 px-1.5 text-[10px]"
+							>
+								{activeFilterCount}
+							</Badge>
+						)}
+					</Button>
 				</div>
 				<MapControls
+					open={controlsOpen}
+					onOpenChange={setControlsOpen}
 					toggles={toggles}
 					onChange={onChange}
 					filters={filters}

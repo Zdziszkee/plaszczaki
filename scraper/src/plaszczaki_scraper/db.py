@@ -543,7 +543,7 @@ class Database:
         self.close()
 
     @contextmanager
-    def _immediate(self) -> Generator[None]:
+    def transaction(self) -> Generator[None]:
         """Serialize a read/check/write sequence against other SQLite workers."""
         self.conn.execute("BEGIN IMMEDIATE")
         try:
@@ -617,7 +617,7 @@ class Database:
             raise ValueError("source catalog contains duplicate ids")
         now = _now_ms() if now_ms is None else now_ms
 
-        with self._immediate():
+        with self.transaction():
             existing = {
                 str(row["id"]): dict(row)
                 for row in self.conn.execute("SELECT * FROM source_catalog").fetchall()
@@ -784,7 +784,7 @@ class Database:
         now = _now_ms() if now_ms is None else now_ms
         normalized = (modes,) if isinstance(modes, str) else tuple(modes)
         rows: list[dict[str, Any]] = []
-        with self._immediate():
+        with self.transaction():
             for mode in normalized:
                 self._validate_mode(mode)
                 row = self._ensure_schedule_row(source_id, mode, now)
@@ -897,7 +897,7 @@ class Database:
         """Atomically claim a due source and move its next run into the future."""
         self._validate_mode(mode)
         now = _now_ms() if now_ms is None else now_ms
-        with self._immediate():
+        with self.transaction():
             catalog = self.conn.execute(
                 "SELECT * FROM source_catalog WHERE id = ?",
                 (source_id,),
@@ -996,7 +996,7 @@ class Database:
         now_ms: int | None = None,
     ) -> dict[str, Any]:
         now = _now_ms() if now_ms is None else now_ms
-        with self._immediate():
+        with self.transaction():
             row = self._ensure_scraper_source_state_row(
                 source_id,
                 now,
@@ -1045,7 +1045,7 @@ class Database:
         runner rewrites ``next_run_at`` from the finish time.
         """
         now = _now_ms() if now_ms is None else now_ms
-        with self._immediate():
+        with self.transaction():
             catalog = self.conn.execute(
                 "SELECT * FROM source_catalog WHERE id = ?",
                 (source_id,),
@@ -1097,7 +1097,7 @@ class Database:
         """Record the cycle outcome and schedule the next source-level recrawl."""
         now = _now_ms() if now_ms is None else now_ms
         finished = now if finished_at is None else finished_at
-        with self._immediate():
+        with self.transaction():
             state = self.conn.execute(
                 "SELECT * FROM scraper_source_state WHERE source_id = ?",
                 (source_id,),
@@ -1204,7 +1204,7 @@ class Database:
         ):
             raise ValueError("next_run_at must be a non-negative timestamp or null")
         now = _now_ms() if now_ms is None else now_ms
-        with self._immediate():
+        with self.transaction():
             actor = self.conn.execute(
                 "SELECT email FROM user WHERE id = ?",
                 (actor_user_id,),
@@ -1324,7 +1324,7 @@ class Database:
         """Schedule the next periodic run after a worker releases its claim."""
         self._validate_mode(mode)
         now = _now_ms() if now_ms is None else now_ms
-        with self._immediate():
+        with self.transaction():
             catalog = self.conn.execute(
                 "SELECT * FROM source_catalog WHERE id = ?",
                 (source_id,),
@@ -1676,7 +1676,7 @@ class Database:
             conditions.append("source_id = ?")
             params.append(source_id)
         recovered: list[int] = []
-        with self._immediate():
+        with self.transaction():
             rows = self.conn.execute(
                 f"SELECT * FROM scraper_run WHERE {' AND '.join(conditions)} ORDER BY id",
                 params,
@@ -1735,7 +1735,7 @@ class Database:
             "deadline_at": deadline_at,
             "query_offset": query_offset,
         }
-        with self._immediate():
+        with self.transaction():
             running = self._running_scope_rows(
                 source_id=source_id,
                 mode=mode,
@@ -1780,7 +1780,7 @@ class Database:
 
     def claim_run_ownership(self, *, run_id: int, worker_id: str) -> bool:
         """Verify a worker still owns a running claim and refresh its heartbeat."""
-        with self._immediate():
+        with self.transaction():
             cursor = self.conn.execute(
                 """
                 UPDATE scraper_run SET heartbeat_at = ?

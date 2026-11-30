@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, Market, OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     parse_area,
@@ -27,7 +27,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://www.kupbezposrednio.pl"
 
@@ -111,14 +110,10 @@ def _listings(html: str) -> tuple[list[dict[str, Any]], int, int]:
     )
 
 
-class KupbezposrednioAdapter:
+class KupbezposrednioAdapter(BaseAdapter):
     """Parse KupBezpośrednio's server-rendered React payloads."""
 
     id = "kupbezposrednio"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []
@@ -134,9 +129,6 @@ class KupbezposrednioAdapter:
                     ),
                 )
         return queries
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         raw_items, total, per_page = _listings(html)

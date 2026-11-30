@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 from lxml import html as lxml_html
 from lxml.html import HtmlElement
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, Market, OfferType, PriceKind, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -34,7 +34,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://sprzedajemy.pl"
 PAGE_SIZE = 30
@@ -114,14 +113,10 @@ _XPATH_ATTRIBUTES = (
 )
 
 
-class SprzedajemyAdapter:
+class SprzedajemyAdapter(BaseAdapter):
     """Parse Sprzedajemy's server-rendered listing pages."""
 
     id = "sprzedajemy"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

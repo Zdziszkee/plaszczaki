@@ -16,7 +16,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -28,7 +28,6 @@ from plaszczaki_scraper.normalize import (
     safe_float,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://vilea.pl"
 PAGE_LINK_RE = re.compile(r"/page/(\d+)")
@@ -154,14 +153,10 @@ def _max_page(html: str) -> int | None:
     return max(pages) if pages else None
 
 
-class VileaAdapter:
+class VileaAdapter(BaseAdapter):
     """Parse Vilea archive cards and RealEstateListing detail pages."""
 
     id = "vilea"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

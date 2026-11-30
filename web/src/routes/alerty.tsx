@@ -9,6 +9,7 @@ import {
 	BellRingIcon,
 	CheckCircle2Icon,
 	InboxIcon,
+	ListIcon,
 	LogOutIcon,
 	MapIcon,
 	PencilRulerIcon,
@@ -64,6 +65,8 @@ export const Route = createFileRoute("/alerty")({
 
 type Tab = "editor" | "inbox";
 
+type MobilePane = "rules" | "editor" | "inbox";
+
 type DraftState = {
 	definition: AlertDefinition;
 	name: string;
@@ -79,6 +82,9 @@ function AlertsPage() {
 		data.rules[0]?.id ?? "new",
 	);
 	const [tab, setTab] = useState<Tab>("editor");
+	const [mobilePane, setMobilePane] = useState<MobilePane>(
+		data.rules.length > 0 ? "rules" : "editor",
+	);
 	const [draft, setDraft] = useState<DraftState | null>(null);
 	const [busyRuleId, setBusyRuleId] = useState<number | null>(null);
 	const [busyNotificationId, setBusyNotificationId] = useState<number | null>(
@@ -109,6 +115,7 @@ function AlertsPage() {
 		setDraft(null);
 		setSelected("new");
 		setTab("editor");
+		setMobilePane("editor");
 		setEditorVersion((version) => version + 1);
 	};
 
@@ -120,12 +127,14 @@ function AlertsPage() {
 		});
 		setSelected("new");
 		setTab("editor");
+		setMobilePane("editor");
 	};
 
 	const handleSaved = (id: number) => {
 		setDraft(null);
 		setSelected(id);
 		setTab("editor");
+		setMobilePane("editor");
 		setMessage("Reguła alertu została zapisana.");
 		setEditorVersion((version) => version + 1);
 	};
@@ -134,6 +143,7 @@ function AlertsPage() {
 		setDraft(null);
 		const fallback = selected === "new" ? data.rules[0]?.id : selected;
 		setSelected(fallback ?? "new");
+		setMobilePane("rules");
 		setEditorVersion((version) => version + 1);
 	};
 
@@ -246,7 +256,7 @@ function AlertsPage() {
 							Mapa ofert
 						</Link>
 					</Button>
-					<div className="ml-auto flex flex-wrap items-center gap-2">
+					<div className="ml-auto hidden flex-wrap items-center gap-2 lg:flex">
 						<span className="max-w-56 truncate text-xs text-muted-foreground">
 							{user.name} · {user.email}
 						</span>
@@ -275,8 +285,58 @@ function AlertsPage() {
 				</Alert>
 			)}
 
-			<div className="mt-6 grid items-start gap-5 lg:grid-cols-[340px_minmax(0,1fr)]">
-				<div className="lg:sticky lg:top-20">
+			<div className="mt-5 grid grid-cols-3 gap-1 rounded-lg border border-border/70 bg-card/60 p-1 lg:hidden">
+				<Button
+					type="button"
+					variant={mobilePane === "rules" ? "secondary" : "ghost"}
+					size="sm"
+					onClick={() => setMobilePane("rules")}
+					aria-pressed={mobilePane === "rules"}
+				>
+					<ListIcon data-icon="inline-start" />
+					Reguły
+					<Badge variant="outline" className="ml-1 text-[10px]">
+						{data.rules.length}
+					</Badge>
+				</Button>
+				<Button
+					type="button"
+					variant={mobilePane === "editor" ? "secondary" : "ghost"}
+					size="sm"
+					onClick={() => {
+						setTab("editor");
+						setMobilePane("editor");
+					}}
+					aria-pressed={mobilePane === "editor"}
+				>
+					<PencilRulerIcon data-icon="inline-start" />
+					Edytor
+				</Button>
+				<Button
+					type="button"
+					variant={mobilePane === "inbox" ? "secondary" : "ghost"}
+					size="sm"
+					onClick={() => {
+						setTab("inbox");
+						setMobilePane("inbox");
+					}}
+					aria-pressed={mobilePane === "inbox"}
+				>
+					<InboxIcon data-icon="inline-start" />
+					Skrzynka
+					{data.unreadCount > 0 && (
+						<Badge className="ml-1">{data.unreadCount}</Badge>
+					)}
+				</Button>
+			</div>
+
+			<div className="mt-3 grid items-start gap-5 lg:mt-6 lg:grid-cols-[340px_minmax(0,1fr)]">
+				<div
+					className={cn(
+						"lg:sticky lg:top-20",
+						mobilePane !== "rules" && "max-lg:hidden",
+					)}
+				>
 					<AlertRulesList
 						rules={data.rules}
 						selectedId={selected}
@@ -284,6 +344,7 @@ function AlertsPage() {
 						onSelect={(id) => {
 							setSelected(id);
 							setTab("editor");
+							setMobilePane("editor");
 						}}
 						onNew={startNew}
 						onDuplicate={duplicateRule}
@@ -292,8 +353,13 @@ function AlertsPage() {
 					/>
 				</div>
 
-				<div className="flex min-w-0 flex-col gap-4">
-					<div className="flex flex-wrap items-center gap-2">
+				<div
+					className={cn(
+						"flex min-w-0 flex-col gap-4",
+						mobilePane === "rules" && "max-lg:hidden",
+					)}
+				>
+					<div className="hidden flex-wrap items-center gap-2 lg:flex">
 						<Button
 							type="button"
 							variant={tab === "editor" ? "secondary" : "ghost"}

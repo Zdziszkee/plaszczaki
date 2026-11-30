@@ -15,7 +15,7 @@ from typing import Any
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.normalize import (
     parse_area,
@@ -23,7 +23,6 @@ from plaszczaki_scraper.normalize import (
     safe_float,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://magazyny.online"
 SEARCH_PATH = "/magazyny/lista/{region}"
@@ -96,14 +95,10 @@ def _facts(node: Any) -> dict[str, str]:
     return facts
 
 
-class MagazynyOnlineAdapter:
+class MagazynyOnlineAdapter(BaseAdapter):
     """Parse Magazyny.online region lists and warehouse-park detail pages."""
 
     id = "magazyny-online"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         return [

@@ -124,9 +124,11 @@ body,
 
 body {
   margin: 0;
+  min-height: 100dvh;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
 }
 
 @layer base {
@@ -458,4 +460,60 @@ body {
 .listing-popup-rcn-source {
   margin: 7px 0 4px;
   line-height: 1.4;
+}
+
+/* Mobile ergonomics: touch-sized map controls and popup actions. */
+@media (pointer: coarse) {
+  .mapboxgl-ctrl-group button {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+
+  .mapboxgl-popup-close-button {
+    width: 2rem;
+    height: 2rem;
+    font-size: 1.25rem;
+    line-height: 1;
+  }
+
+  .listing-popup {
+    font-size: 13px;
+  }
+
+  .listing-popup-action {
+    padding: 0.625rem 0.75rem;
+    font-size: 13px;
+  }
+
+  .listing-description-toggle,
+  .listing-popup-retry {
+    padding: 0.375rem 0;
+  }
+}
+
+/* Keep Mapbox chrome and popups inside the viewport / away from notches. */
+@media (max-width: 767px) {
+  .mapboxgl-popup {
+    max-width: calc(100vw - 1.5rem) !important;
+  }
+
+  .mapboxgl-ctrl-top-left {
+    top: env(safe-area-inset-top);
+    left: env(safe-area-inset-left);
+  }
+
+  .mapboxgl-ctrl-top-right {
+    top: env(safe-area-inset-top);
+    right: env(safe-area-inset-right);
+  }
+
+  .mapboxgl-ctrl-bottom-left {
+    bottom: env(safe-area-inset-bottom);
+    left: env(safe-area-inset-left);
+  }
+
+  .mapboxgl-ctrl-bottom-right {
+    bottom: env(safe-area-inset-bottom);
+    right: env(safe-area-inset-right);
+  }
 }

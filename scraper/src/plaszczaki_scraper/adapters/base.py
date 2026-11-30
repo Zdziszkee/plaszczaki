@@ -9,6 +9,7 @@ from typing import Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from plaszczaki_scraper.models import Listing, OfferType, PropertyType
+from plaszczaki_scraper.regions import RegionRegistry
 
 
 def rotated(values: Sequence[str]) -> list[str]:
@@ -81,3 +82,20 @@ class Adapter(Protocol):
     def parse_search(self, html: str, query: Query) -> SearchPage: ...
 
     def parse_detail(self, html: str, summary: Listing) -> Listing: ...
+
+
+class BaseAdapter:
+    """Defaults shared by the standalone source adapters.
+
+    Adapters that need a different page-parameter scheme (``?strona=``, page
+    suffixes, ...) override ``with_page``; the rest inherit the canonical
+    ``Query.with_page`` rewrite. Adapters with extra constructor arguments
+    override ``__init__`` and call ``super().__init__(...)``.
+    """
+
+    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
+        self.source_id = source_id
+        self.regions = regions
+
+    def with_page(self, query: Query, page: int) -> Query:
+        return query.with_page(page)

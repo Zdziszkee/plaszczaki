@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -29,7 +29,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://rynekpierwotny.pl"
 _STATE_MARKER = "window.__INITIAL_STATE__"
@@ -112,14 +111,10 @@ def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-class RynekpierwotnyAdapter:
+class RynekpierwotnyAdapter(BaseAdapter):
     """Parse rynekpierwotny.pl investment listings."""
 
     id = "rynekpierwotny"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []
@@ -137,9 +132,6 @@ class RynekpierwotnyAdapter:
                 ),
             )
         return queries
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         state = _extract_state(html)

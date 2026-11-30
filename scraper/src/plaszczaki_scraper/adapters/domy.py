@@ -10,7 +10,7 @@ from typing import Any
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, Market, OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -21,7 +21,6 @@ from plaszczaki_scraper.normalize import (
     safe_float,
     safe_int,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://domy.pl"
 
@@ -137,14 +136,10 @@ def _split_title_location(title: str, city: str | None) -> tuple[str | None, str
     return street, district
 
 
-class DomyAdapter:
+class DomyAdapter(BaseAdapter):
     """Parse Domy.pl's server-rendered HTML."""
 
     id = "domy"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []
@@ -164,9 +159,6 @@ class DomyAdapter:
     def newest(self, query: Query) -> Query:
         """Domy.pl uses two bracket parameters for the date-descending sort."""
         return query.with_param("ps[sort_order]", "date").with_param("ps[sort_asc]", "0")
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         tree = lxml_html.fromstring(html)

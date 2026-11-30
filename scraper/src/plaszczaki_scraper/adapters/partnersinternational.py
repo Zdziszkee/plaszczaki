@@ -16,7 +16,7 @@ from typing import Any
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, OfferType, PriceKind, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -28,7 +28,6 @@ from plaszczaki_scraper.normalize import (
     safe_float,
     safe_int,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://partnersinternational.pl"
 SEARCH_URL = f"{BASE_URL}/nieruchomosci"
@@ -185,14 +184,10 @@ def _price_kind(value: str | None) -> PriceKind:
     return "call" if "zapytaj" in lowered or "na zapytanie" in lowered else "asking"
 
 
-class PartnersInternationalAdapter:
+class PartnersInternationalAdapter(BaseAdapter):
     """Parse Partners International property cards and listing pages."""
 
     id = "partnersinternational"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

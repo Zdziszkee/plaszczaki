@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, OfferType, PriceKind, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -29,7 +29,6 @@ from plaszczaki_scraper.normalize import (
     parse_floor,
     parse_rooms,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://www.otoprzetargi.pl"
 SEARCH_PATH = "/nieruchomosci"
@@ -274,14 +273,10 @@ def _field(text: str, label: str, following: str) -> str | None:
     return value or None
 
 
-class OtoprzetargiAdapter:
+class OtoprzetargiAdapter(BaseAdapter):
     """Parse public property notices from Otoprzetargi."""
 
     id = "otoprzetargi"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []
@@ -301,9 +296,6 @@ class OtoprzetargiAdapter:
     def newest(self, query: Query) -> Query:
         """The portal's default list is already newest-first."""
         return query
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         tree = self._tree(html)

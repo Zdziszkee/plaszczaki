@@ -11,7 +11,7 @@ from urllib.parse import urljoin
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage, rotated
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage, rotated
 from plaszczaki_scraper.models import Listing, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -22,7 +22,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://rentumo.pl"
 
@@ -55,14 +54,10 @@ _ADMIN_RENT_RE = re.compile(
 _BUILD_YEAR_RE = re.compile(r"Rok budowy[^\d]{0,10}(\d{4})", re.IGNORECASE)
 
 
-class RentumoAdapter:
+class RentumoAdapter(BaseAdapter):
     """Parse Rentumo's server-rendered cards and JSON-LD detail payloads."""
 
     id = "rentumo"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         # Rentumo only supports city pages, so cover every configured city in
@@ -90,9 +85,6 @@ class RentumoAdapter:
     def newest(self, query: Query) -> Query:
         """Rentumo's date-descending sort parameter."""
         return query.with_param("sort_by", "date_desc")
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         tree = _document(html)

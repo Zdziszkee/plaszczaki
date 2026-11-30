@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, Market, OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -21,7 +21,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 NEXT_DATA_RE = re.compile(
     r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>',
@@ -154,14 +153,10 @@ def _county_from_subregion(value: Any) -> str | None:
     return normalized.replace("-", " ") or None
 
 
-class OtodomAdapter:
+class OtodomAdapter(BaseAdapter):
     """Parse Otodom's server-rendered JSON payloads."""
 
     id = "otodom"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []
@@ -181,9 +176,6 @@ class OtodomAdapter:
     def newest(self, query: Query) -> Query:
         """Otodom's server-side newest sort."""
         return query.with_param("by", "LATEST").with_param("direction", "DESC")
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         payload = _next_data(html)

@@ -1,5 +1,4 @@
-import { ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
+import { ChevronDownIcon, XIcon } from "lucide-react";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import {
@@ -95,6 +94,8 @@ const OFFER_TYPE_OPTIONS: Array<{
 ];
 
 export default function MapControls({
+	open,
+	onOpenChange,
 	toggles,
 	onChange,
 	filters,
@@ -104,6 +105,8 @@ export default function MapControls({
 	stats,
 	statsLoading,
 }: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
 	toggles: LayerToggles;
 	onChange: (key: keyof LayerToggles, value: boolean) => void;
 	filters: ListingFilters;
@@ -113,9 +116,8 @@ export default function MapControls({
 	stats: ListingsStats | null;
 	statsLoading: boolean;
 }) {
-	const [open, setOpen] = useState(true);
 	const selectClass =
-		"h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30";
+		"h-9 w-full rounded-md border border-input bg-transparent px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm dark:bg-input/30";
 
 	const priceValue = (value: string): number | undefined => {
 		if (!value) return undefined;
@@ -129,403 +131,435 @@ export default function MapControls({
 		) ?? [];
 
 	return (
-		<Collapsible open={open} onOpenChange={setOpen}>
-			<Card
-				className={cn(
-					"pointer-events-auto max-h-[calc(100vh-7rem)] overflow-hidden bg-card/95 backdrop-blur",
-					open ? "w-72 gap-4 py-4" : "w-52 gap-0 py-2",
-				)}
-			>
-				<CardHeader className={cn("shrink-0", !open && "px-3")}>
-					<CardTitle>Warstwy</CardTitle>
-					{open && (
-						<CardDescription className="col-span-2">
-							Wybierz warstwy mapy
-						</CardDescription>
+		<>
+			{open && (
+				<button
+					type="button"
+					aria-label="Zamknij panel warstw"
+					className="pointer-events-auto fixed inset-0 z-30 cursor-default bg-background/50 backdrop-blur-[2px] md:hidden"
+					onClick={() => onOpenChange(false)}
+				/>
+			)}
+			<Collapsible open={open} onOpenChange={onOpenChange}>
+				<Card
+					className={cn(
+						"pointer-events-auto max-h-[calc(100dvh-7rem)] overflow-hidden bg-card/95 backdrop-blur",
+						open
+							? "w-72 gap-4 py-4 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-40 max-md:max-h-[85dvh] max-md:w-full max-md:rounded-b-none max-md:rounded-t-2xl max-md:border-x-0 max-md:border-b-0 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]"
+							: "w-52 gap-0 py-2 max-md:hidden",
 					)}
-					<CardAction
-						className={cn("flex items-center gap-1", open && "row-span-1")}
-					>
-						<Badge variant="secondary">Noc</Badge>
-						<CollapsibleTrigger asChild>
+				>
+					<div className="mx-auto h-1.5 w-10 shrink-0 rounded-full bg-muted-foreground/30 md:hidden" />
+					<CardHeader className={cn("shrink-0", !open && "px-3")}>
+						<CardTitle>Warstwy</CardTitle>
+						{open && (
+							<CardDescription className="col-span-2">
+								Wybierz warstwy mapy
+							</CardDescription>
+						)}
+						<CardAction
+							className={cn("flex items-center gap-1", open && "row-span-1")}
+						>
+							<Badge variant="secondary" className="max-md:hidden">
+								Noc
+							</Badge>
+							<CollapsibleTrigger asChild>
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									className="max-md:hidden"
+									aria-label={open ? "Zwiń warstwy" : "Rozwiń warstwy"}
+								>
+									<ChevronDownIcon
+										className={cn(
+											"transition-transform duration-200",
+											!open && "-rotate-90",
+										)}
+									/>
+								</Button>
+							</CollapsibleTrigger>
 							<Button
+								type="button"
 								variant="ghost"
 								size="icon-sm"
-								aria-label={open ? "Zwiń warstwy" : "Rozwiń warstwy"}
+								className="md:hidden"
+								aria-label="Zamknij warstwy"
+								onClick={() => onOpenChange(false)}
 							>
-								<ChevronDownIcon
-									className={cn(
-										"transition-transform duration-200",
-										!open && "-rotate-90",
-									)}
-								/>
+								<XIcon />
 							</Button>
-						</CollapsibleTrigger>
-					</CardAction>
-				</CardHeader>
-				<CollapsibleContent className="flex min-h-0 flex-col gap-4">
-					<CardContent className="min-h-0 overflow-y-auto">
-						<FieldSet>
-							<FieldLegend variant="label" className="sr-only">
-								Warstwy mapy
-							</FieldLegend>
-							<FieldGroup className="gap-1.5">
-								{OPTIONS.map((option) => (
-									<Field
-										key={option.key}
-										orientation="horizontal"
-										className="items-start gap-3"
+						</CardAction>
+					</CardHeader>
+					<CollapsibleContent className="flex min-h-0 flex-col gap-4 overflow-y-auto">
+						<CardContent className="min-h-0">
+							<FieldSet>
+								<FieldLegend variant="label" className="sr-only">
+									Warstwy mapy
+								</FieldLegend>
+								<FieldGroup className="gap-1.5">
+									{OPTIONS.map((option) => (
+										<Field
+											key={option.key}
+											orientation="horizontal"
+											className="items-start gap-3"
+										>
+											<Checkbox
+												id={`layer-${option.key}`}
+												checked={toggles[option.key]}
+												onCheckedChange={(checked) =>
+													onChange(option.key, checked === true)
+												}
+											/>
+											<FieldContent>
+												<FieldLabel
+													htmlFor={`layer-${option.key}`}
+													className="text-sm font-normal"
+												>
+													{option.label}
+												</FieldLabel>
+												<FieldDescription className="text-xs">
+													{option.hint}
+												</FieldDescription>
+											</FieldContent>
+										</Field>
+									))}
+								</FieldGroup>
+							</FieldSet>
+						</CardContent>
+						{toggles.listings && (
+							<CardContent className="flex flex-col gap-3 border-t pt-4">
+								<div className="flex items-center justify-between">
+									<span className="text-xs font-medium text-muted-foreground">
+										Filtry ofert
+									</span>
+									<Button
+										variant="ghost"
+										size="xs"
+										onClick={() => onFiltersChange("reset")}
 									>
-										<Checkbox
-											id={`layer-${option.key}`}
-											checked={toggles[option.key]}
-											onCheckedChange={(checked) =>
-												onChange(option.key, checked === true)
+										Wyczyść
+									</Button>
+								</div>
+								<div className="flex flex-col gap-1.5">
+									<div className="flex items-center justify-between">
+										<span className="text-xs text-muted-foreground">
+											Dodano
+										</span>
+										{statsLoading && (
+											<span className="text-[10px] text-muted-foreground">
+												Ładowanie…
+											</span>
+										)}
+									</div>
+									<div className="grid grid-cols-2 gap-2">
+										{POSTED_WITHIN_OPTIONS.map((option) => {
+											const count = stats?.byPeriod[option.countKey];
+											const active = filters.postedWithin === option.value;
+											return (
+												<Button
+													key={option.countKey}
+													variant={active ? "default" : "outline"}
+													size="xs"
+													className="w-full"
+													aria-pressed={active}
+													onClick={() =>
+														onFiltersChange({
+															postedWithin: option.value,
+														})
+													}
+												>
+													{option.label}
+													{count === undefined
+														? null
+														: ` · ${count.toLocaleString("pl-PL")}`}
+												</Button>
+											);
+										})}
+									</div>
+								</div>
+								<div className="flex flex-col gap-1.5">
+									<span className="text-xs text-muted-foreground">Rodzaj</span>
+									<div className="grid grid-cols-2 gap-2">
+										{OFFER_TYPE_OPTIONS.map((option) => {
+											const count = option.value
+												? stats?.byOfferType[option.value]
+												: undefined;
+											const active = filters.offerType === option.value;
+											return (
+												<Button
+													key={option.label}
+													variant={active ? "default" : "outline"}
+													size="xs"
+													className="w-full"
+													aria-pressed={active}
+													onClick={() =>
+														onFiltersChange({
+															offerType: option.value,
+														})
+													}
+												>
+													{option.label}
+													{count === undefined
+														? null
+														: ` · ${count.toLocaleString("pl-PL")}`}
+												</Button>
+											);
+										})}
+									</div>
+								</div>
+								<label
+									htmlFor="listing-source"
+									className="flex flex-col gap-1 text-xs"
+								>
+									<span className="text-muted-foreground">Źródło</span>
+									<div className="flex items-center gap-2">
+										<span
+											className="size-2 shrink-0 rounded-full"
+											style={{
+												backgroundColor: filters.sourceId
+													? sourceColor(filters.sourceId)
+													: "var(--muted-foreground)",
+											}}
+										/>
+										<select
+											id="listing-source"
+											className={selectClass}
+											value={filters.sourceId ?? ""}
+											disabled={stats === null && sourceOptions.length === 0}
+											onChange={(event) =>
+												onFiltersChange({
+													sourceId: event.target.value || undefined,
+												})
+											}
+										>
+											<option value="">Wszystkie źródła</option>
+											{sourceOptions.map((row) => (
+												<option key={row.id} value={row.id}>
+													{row.label} ({row.count.toLocaleString("pl-PL")})
+												</option>
+											))}
+										</select>
+									</div>
+								</label>
+								<label className="flex flex-col gap-1 text-xs">
+									<span className="text-muted-foreground">Nieruchomość</span>
+									<select
+										id="listing-property-type"
+										className={selectClass}
+										value={filters.propertyType ?? ""}
+										onChange={(event) =>
+											onFiltersChange({
+												propertyType: event.target.value
+													? (event.target
+															.value as ListingFilters["propertyType"])
+													: undefined,
+											})
+										}
+									>
+										<option value="">Wszystkie</option>
+										<option value="flat">Mieszkanie</option>
+										<option value="house">Dom</option>
+										<option value="plot">Działka</option>
+										<option value="commercial">Lokal</option>
+										<option value="garage">Garaż</option>
+										<option value="room">Pokój</option>
+									</select>
+								</label>
+								<div className="grid grid-cols-2 gap-2">
+									<label
+										htmlFor="listing-min-price"
+										className="flex flex-col gap-1 text-xs"
+									>
+										<span className="text-muted-foreground">Cena od</span>
+										<Input
+											id="listing-min-price"
+											type="number"
+											inputMode="numeric"
+											min={0}
+											placeholder="PLN"
+											value={filters.minPrice ?? ""}
+											onChange={(event) =>
+												onFiltersChange({
+													minPrice: priceValue(event.target.value),
+												})
 											}
 										/>
-										<FieldContent>
-											<FieldLabel
-												htmlFor={`layer-${option.key}`}
-												className="text-sm font-normal"
-											>
-												{option.label}
-											</FieldLabel>
-											<FieldDescription className="text-xs">
-												{option.hint}
-											</FieldDescription>
-										</FieldContent>
-									</Field>
-								))}
-							</FieldGroup>
-						</FieldSet>
-					</CardContent>
-					{toggles.listings && (
-						<CardContent className="flex flex-col gap-3 border-t pt-4">
-							<div className="flex items-center justify-between">
-								<span className="text-xs font-medium text-muted-foreground">
-									Filtry ofert
-								</span>
-								<Button
-									variant="ghost"
-									size="xs"
-									onClick={() => onFiltersChange("reset")}
-								>
-									Wyczyść
-								</Button>
-							</div>
-							<div className="flex flex-col gap-1.5">
-								<div className="flex items-center justify-between">
-									<span className="text-xs text-muted-foreground">Dodano</span>
-									{statsLoading && (
-										<span className="text-[10px] text-muted-foreground">
-											Ładowanie…
-										</span>
-									)}
-								</div>
-								<div className="grid grid-cols-2 gap-2">
-									{POSTED_WITHIN_OPTIONS.map((option) => {
-										const count = stats?.byPeriod[option.countKey];
-										const active = filters.postedWithin === option.value;
-										return (
-											<Button
-												key={option.countKey}
-												variant={active ? "default" : "outline"}
-												size="xs"
-												className="w-full"
-												aria-pressed={active}
-												onClick={() =>
-													onFiltersChange({
-														postedWithin: option.value,
-													})
-												}
-											>
-												{option.label}
-												{count === undefined
-													? null
-													: ` · ${count.toLocaleString("pl-PL")}`}
-											</Button>
-										);
-									})}
-								</div>
-							</div>
-							<div className="flex flex-col gap-1.5">
-								<span className="text-xs text-muted-foreground">Rodzaj</span>
-								<div className="grid grid-cols-2 gap-2">
-									{OFFER_TYPE_OPTIONS.map((option) => {
-										const count = option.value
-											? stats?.byOfferType[option.value]
-											: undefined;
-										const active = filters.offerType === option.value;
-										return (
-											<Button
-												key={option.label}
-												variant={active ? "default" : "outline"}
-												size="xs"
-												className="w-full"
-												aria-pressed={active}
-												onClick={() =>
-													onFiltersChange({
-														offerType: option.value,
-													})
-												}
-											>
-												{option.label}
-												{count === undefined
-													? null
-													: ` · ${count.toLocaleString("pl-PL")}`}
-											</Button>
-										);
-									})}
-								</div>
-							</div>
-							<label
-								htmlFor="listing-source"
-								className="flex flex-col gap-1 text-xs"
-							>
-								<span className="text-muted-foreground">Źródło</span>
-								<div className="flex items-center gap-2">
-									<span
-										className="size-2 shrink-0 rounded-full"
-										style={{
-											backgroundColor: filters.sourceId
-												? sourceColor(filters.sourceId)
-												: "var(--muted-foreground)",
-										}}
-									/>
-									<select
-										id="listing-source"
-										className={selectClass}
-										value={filters.sourceId ?? ""}
-										disabled={stats === null && sourceOptions.length === 0}
-										onChange={(event) =>
-											onFiltersChange({
-												sourceId: event.target.value || undefined,
-											})
-										}
+									</label>
+									<label
+										htmlFor="listing-max-price"
+										className="flex flex-col gap-1 text-xs"
 									>
-										<option value="">Wszystkie źródła</option>
-										{sourceOptions.map((row) => (
-											<option key={row.id} value={row.id}>
-												{row.label} ({row.count.toLocaleString("pl-PL")})
-											</option>
-										))}
-									</select>
+										<span className="text-muted-foreground">Cena do</span>
+										<Input
+											id="listing-max-price"
+											type="number"
+											inputMode="numeric"
+											min={0}
+											placeholder="PLN"
+											value={filters.maxPrice ?? ""}
+											onChange={(event) =>
+												onFiltersChange({
+													maxPrice: priceValue(event.target.value),
+												})
+											}
+										/>
+									</label>
 								</div>
-							</label>
-							<label className="flex flex-col gap-1 text-xs">
-								<span className="text-muted-foreground">Nieruchomość</span>
-								<select
-									id="listing-property-type"
-									className={selectClass}
-									value={filters.propertyType ?? ""}
-									onChange={(event) =>
-										onFiltersChange({
-											propertyType: event.target.value
-												? (event.target.value as ListingFilters["propertyType"])
-												: undefined,
-										})
-									}
-								>
-									<option value="">Wszystkie</option>
-									<option value="flat">Mieszkanie</option>
-									<option value="house">Dom</option>
-									<option value="plot">Działka</option>
-									<option value="commercial">Lokal</option>
-									<option value="garage">Garaż</option>
-									<option value="room">Pokój</option>
-								</select>
-							</label>
-							<div className="grid grid-cols-2 gap-2">
-								<label
-									htmlFor="listing-min-price"
-									className="flex flex-col gap-1 text-xs"
-								>
-									<span className="text-muted-foreground">Cena od</span>
-									<Input
-										id="listing-min-price"
-										type="number"
-										inputMode="numeric"
-										min={0}
-										placeholder="PLN"
-										value={filters.minPrice ?? ""}
-										onChange={(event) =>
-											onFiltersChange({
-												minPrice: priceValue(event.target.value),
-											})
-										}
-									/>
-								</label>
-								<label
-									htmlFor="listing-max-price"
-									className="flex flex-col gap-1 text-xs"
-								>
-									<span className="text-muted-foreground">Cena do</span>
-									<Input
-										id="listing-max-price"
-										type="number"
-										inputMode="numeric"
-										min={0}
-										placeholder="PLN"
-										value={filters.maxPrice ?? ""}
-										onChange={(event) =>
-											onFiltersChange({
-												maxPrice: priceValue(event.target.value),
-											})
-										}
-									/>
-								</label>
-							</div>
-							<SourceLegend stats={stats} />
-						</CardContent>
-					)}
-					{toggles.rcn && (
-						<CardContent className="flex flex-col gap-3 border-t pt-4">
-							<div className="flex items-center justify-between">
-								<span className="text-xs font-medium text-muted-foreground">
-									Filtry RCN
-								</span>
-								<Button
-									variant="ghost"
-									size="xs"
-									onClick={() => onRcnFiltersChange("reset")}
-								>
-									Wyczyść
-								</Button>
-							</div>
-							<label className="flex flex-col gap-1 text-xs">
-								<span className="text-muted-foreground">Nieruchomość</span>
-								<select
-									id="rcn-kind"
-									className={selectClass}
-									value={rcnFilters.kind}
-									onChange={(event) =>
-										onRcnFiltersChange({
-											kind: event.target.value as RcnMapFilters["kind"],
-										})
-									}
-								>
-									<option value="all">Wszystkie</option>
-									<option value="flat">Mieszkania</option>
-									<option value="building">Budynki</option>
-									<option value="plot">Działki</option>
-									<option value="premises">Inne lokale</option>
-								</select>
-							</label>
-							<div className="grid grid-cols-2 gap-2">
+								<SourceLegend stats={stats} />
+							</CardContent>
+						)}
+						{toggles.rcn && (
+							<CardContent className="flex flex-col gap-3 border-t pt-4">
+								<div className="flex items-center justify-between">
+									<span className="text-xs font-medium text-muted-foreground">
+										Filtry RCN
+									</span>
+									<Button
+										variant="ghost"
+										size="xs"
+										onClick={() => onRcnFiltersChange("reset")}
+									>
+										Wyczyść
+									</Button>
+								</div>
 								<label className="flex flex-col gap-1 text-xs">
-									<span className="text-muted-foreground">Rynek</span>
+									<span className="text-muted-foreground">Nieruchomość</span>
 									<select
-										id="rcn-market"
+										id="rcn-kind"
 										className={selectClass}
-										value={rcnFilters.market}
+										value={rcnFilters.kind}
 										onChange={(event) =>
 											onRcnFiltersChange({
-												market: event.target.value as RcnMapFilters["market"],
+												kind: event.target.value as RcnMapFilters["kind"],
 											})
 										}
 									>
 										<option value="all">Wszystkie</option>
-										<option value="secondary">Wtórny</option>
-										<option value="primary">Pierwotny</option>
+										<option value="flat">Mieszkania</option>
+										<option value="building">Budynki</option>
+										<option value="plot">Działki</option>
+										<option value="premises">Inne lokale</option>
 									</select>
 								</label>
-								<label className="flex flex-col gap-1 text-xs">
-									<span className="text-muted-foreground">Okres</span>
-									<select
-										id="rcn-months"
-										className={selectClass}
-										value={rcnFilters.months}
-										onChange={(event) =>
-											onRcnFiltersChange({ months: Number(event.target.value) })
-										}
-									>
-										<option value={12}>12 mies.</option>
-										<option value={24}>24 mies.</option>
-										<option value={60}>5 lat</option>
-										<option value={120}>10 lat</option>
-									</select>
-								</label>
+								<div className="grid grid-cols-2 gap-2">
+									<label className="flex flex-col gap-1 text-xs">
+										<span className="text-muted-foreground">Rynek</span>
+										<select
+											id="rcn-market"
+											className={selectClass}
+											value={rcnFilters.market}
+											onChange={(event) =>
+												onRcnFiltersChange({
+													market: event.target.value as RcnMapFilters["market"],
+												})
+											}
+										>
+											<option value="all">Wszystkie</option>
+											<option value="secondary">Wtórny</option>
+											<option value="primary">Pierwotny</option>
+										</select>
+									</label>
+									<label className="flex flex-col gap-1 text-xs">
+										<span className="text-muted-foreground">Okres</span>
+										<select
+											id="rcn-months"
+											className={selectClass}
+											value={rcnFilters.months}
+											onChange={(event) =>
+												onRcnFiltersChange({
+													months: Number(event.target.value),
+												})
+											}
+										>
+											<option value={12}>12 mies.</option>
+											<option value={24}>24 mies.</option>
+											<option value={60}>5 lat</option>
+											<option value={120}>10 lat</option>
+										</select>
+									</label>
+								</div>
+							</CardContent>
+						)}
+						<CardFooter className="shrink-0 flex-col items-start gap-3">
+							<Separator />
+							<span className="text-xs font-medium text-muted-foreground">
+								Legenda
+							</span>
+							<div className="grid grid-cols-2 gap-1.5">
+								<Badge variant="outline">
+									<span className="size-1.5 rounded-full bg-orange-400" />
+									kolej
+								</Badge>
+								<Badge variant="outline">
+									<span className="size-1.5 rounded-full bg-pink-400" />w
+									budowie
+								</Badge>
+								<Badge variant="outline">
+									<span className="size-1.5 rounded-full bg-fuchsia-400" />
+									planowana
+								</Badge>
+								<Badge variant="outline">
+									<span className="size-1.5 rounded-full bg-teal-400" />
+									Port Polska
+								</Badge>
+								<Badge variant="outline">
+									<span className="size-1.5 rounded-full bg-lime-400" />
+									Kolej Plus
+								</Badge>
+								<Badge variant="outline">
+									<span className="size-1.5 rounded-full bg-sky-400" />
+									tramwaje
+								</Badge>
+								<Badge variant="outline">
+									<span className="size-1.5 rounded-full bg-amber-400" />
+									stacje
+								</Badge>
+								<Badge variant="outline">
+									<span className="size-1.5 rounded-full bg-sky-300" />
+									przystanki
+								</Badge>
+								{toggles.traffic && (
+									<>
+										<Badge variant="outline">
+											<span className="size-1.5 rounded-full bg-green-500" />
+											płynnie
+										</Badge>
+										<Badge variant="outline">
+											<span className="size-1.5 rounded-full bg-amber-500" />
+											umiarkowanie
+										</Badge>
+										<Badge variant="outline">
+											<span className="size-1.5 rounded-full bg-red-500" />
+											korki
+										</Badge>
+									</>
+								)}
 							</div>
-						</CardContent>
-					)}
-					<CardFooter className="shrink-0 flex-col items-start gap-3">
-						<Separator />
-						<span className="text-xs font-medium text-muted-foreground">
-							Legenda
-						</span>
-						<div className="grid grid-cols-2 gap-1.5">
-							<Badge variant="outline">
-								<span className="size-1.5 rounded-full bg-orange-400" />
-								kolej
-							</Badge>
-							<Badge variant="outline">
-								<span className="size-1.5 rounded-full bg-pink-400" />w budowie
-							</Badge>
-							<Badge variant="outline">
-								<span className="size-1.5 rounded-full bg-fuchsia-400" />
-								planowana
-							</Badge>
-							<Badge variant="outline">
-								<span className="size-1.5 rounded-full bg-teal-400" />
-								Port Polska
-							</Badge>
-							<Badge variant="outline">
-								<span className="size-1.5 rounded-full bg-lime-400" />
-								Kolej Plus
-							</Badge>
-							<Badge variant="outline">
-								<span className="size-1.5 rounded-full bg-sky-400" />
-								tramwaje
-							</Badge>
-							<Badge variant="outline">
-								<span className="size-1.5 rounded-full bg-amber-400" />
-								stacje
-							</Badge>
-							<Badge variant="outline">
-								<span className="size-1.5 rounded-full bg-sky-300" />
-								przystanki
-							</Badge>
-							{toggles.traffic && (
-								<>
-									<Badge variant="outline">
-										<span className="size-1.5 rounded-full bg-green-500" />
-										płynnie
-									</Badge>
-									<Badge variant="outline">
-										<span className="size-1.5 rounded-full bg-amber-500" />
-										umiarkowanie
-									</Badge>
-									<Badge variant="outline">
-										<span className="size-1.5 rounded-full bg-red-500" />
-										korki
-									</Badge>
-								</>
+							{toggles.plannedRail && (
+								<a
+									href="https://www.openstreetmap.org/copyright"
+									target="_blank"
+									rel="noreferrer"
+									className="text-[10px] text-muted-foreground underline-offset-2 hover:underline"
+								>
+									Kolej planowana: dane © OpenStreetMap (ODbL)
+								</a>
 							)}
-						</div>
-						{toggles.plannedRail && (
-							<a
-								href="https://www.openstreetmap.org/copyright"
-								target="_blank"
-								rel="noreferrer"
-								className="text-[10px] text-muted-foreground underline-offset-2 hover:underline"
-							>
-								Kolej planowana: dane © OpenStreetMap (ODbL)
-							</a>
-						)}
-						{toggles.rcn && (
-							<a
-								href="https://www.geoportal.gov.pl/pl/dane/rejestr-cen-nieruchomosci-rcn"
-								target="_blank"
-								rel="noreferrer"
-								className="text-[10px] leading-4 text-muted-foreground underline-offset-2 hover:underline"
-							>
-								RCN/GUGiK — Wykorzystano/opracowano na podstawie materiałów
-								państwowego zasobu geodezyjnego i kartograficznego.
-							</a>
-						)}
-					</CardFooter>
-				</CollapsibleContent>
-			</Card>
-		</Collapsible>
+							{toggles.rcn && (
+								<a
+									href="https://www.geoportal.gov.pl/pl/dane/rejestr-cen-nieruchomosci-rcn"
+									target="_blank"
+									rel="noreferrer"
+									className="text-[10px] leading-4 text-muted-foreground underline-offset-2 hover:underline"
+								>
+									RCN/GUGiK — Wykorzystano/opracowano na podstawie materiałów
+									państwowego zasobu geodezyjnego i kartograficznego.
+								</a>
+							)}
+						</CardFooter>
+					</CollapsibleContent>
+				</Card>
+			</Collapsible>
+		</>
 	);
 }

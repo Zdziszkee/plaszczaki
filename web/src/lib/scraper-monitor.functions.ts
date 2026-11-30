@@ -4,6 +4,7 @@ import {
 	prepareAdminResponse,
 	requireAdmin,
 } from "#/lib/admin-auth.server";
+import { SourceAdminError } from "#/lib/admin-types";
 import {
 	getScraperMonitorData,
 	getScraperRunData,
@@ -26,8 +27,8 @@ import type {
 	ScraperStatusDto,
 	UpdateRecrawlInput,
 } from "#/lib/scraper-monitor-types";
-import { SourceAdminError } from "#/lib/source-admin-types";
 
+export { SourceAdminError } from "#/lib/admin-types";
 export type {
 	PauseSourceInput,
 	ResumeSourceInput,
@@ -39,7 +40,6 @@ export type {
 	ScraperStatusDto,
 	UpdateRecrawlInput,
 } from "#/lib/scraper-monitor-types";
-export { SourceAdminError } from "#/lib/source-admin-types";
 
 function asRecord(value: unknown): Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) {

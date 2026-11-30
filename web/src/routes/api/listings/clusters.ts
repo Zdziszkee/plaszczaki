@@ -2,28 +2,18 @@ import { createFileRoute } from "@tanstack/react-router";
 import { count, eq, max, min, sql } from "drizzle-orm";
 import { db } from "#/db";
 import { listing, sourceCatalog } from "#/db/schema";
-import { aggregateHexagons } from "#/lib/hex-aggregation";
+import { hexClusterFeatures } from "#/lib/hex-aggregation";
 import { parseBbox, parseListingFilters } from "#/lib/listing-filter-types";
 import {
 	buildListingConditions,
 	combineConditions,
 } from "#/lib/listing-filters";
-
-const publicSourceConditions = [
-	eq(sourceCatalog.catalogPresent, true),
-	eq(sourceCatalog.configEnabled, true),
-	eq(sourceCatalog.catalogStatus, "implemented"),
-];
+import { numberParam, parseLimit } from "#/lib/queries/params";
+import { publicSourceConditions } from "#/lib/queries/public-sources";
 
 const DEFAULT_PRECISION = 0.25;
 const MIN_PRECISION = 0.002;
 const MAX_PRECISION = 1.0;
-
-function numberParam(value: string | null): number | undefined {
-	if (!value) return undefined;
-	const parsed = Number(value);
-	return Number.isFinite(parsed) ? parsed : undefined;
-}
 
 export const Route = createFileRoute("/api/listings/clusters")({
 	server: {
@@ -52,8 +42,7 @@ export const Route = createFileRoute("/api/listings/clusters")({
 					Math.max(MIN_PRECISION, requestedPrecision),
 				);
 
-				const requestedLimit = numberParam(search.get("limit")) ?? 2000;
-				const limit = Math.min(Math.max(Math.trunc(requestedLimit), 1), 5000);
+				const limit = parseLimit(search);
 
 				// Reduce raw rows in SQLite before assigning hexagons in JS.
 				// Fine bins at one quarter of the requested precision keep
@@ -81,7 +70,7 @@ export const Route = createFileRoute("/api/listings/clusters")({
 					.where(where)
 					.groupBy(latBin, lngBin);
 
-				const aggregates = aggregateHexagons(
+				const aggregates = hexClusterFeatures(
 					rows.flatMap((row) =>
 						row.lat === null || row.lng === null
 							? []
@@ -96,32 +85,17 @@ export const Route = createFileRoute("/api/listings/clusters")({
 								],
 					),
 					precision,
-				).slice(0, limit);
-
-				const features = aggregates.map((row) => ({
-					type: "Feature" as const,
-					id: row.id,
-					geometry: {
-						type: "Point" as const,
-						coordinates: [row.lng, row.lat],
-					},
-					properties: {
-						cluster: true,
-						count: row.count,
-						countLabel: row.countLabel,
-						minPrice: row.minPrice,
-						maxPrice: row.maxPrice,
-					},
-				}));
+					limit,
+				);
 
 				return Response.json(
 					{
 						type: "FeatureCollection",
-						features,
+						features: aggregates,
 						meta: {
 							mode: "clusters",
 							total: totalRow?.total ?? 0,
-							returned: features.length,
+							returned: aggregates.length,
 							limit,
 							precision,
 							aggregation: "hex",

@@ -262,7 +262,7 @@ export default function AlertEditor({
 	return (
 		<form className="flex flex-col gap-5" onSubmit={submit}>
 			<Card className="gap-0 border-border/70 bg-card/75 py-0 backdrop-blur-sm">
-				<CardHeader className="gap-3 border-b px-5 py-5">
+				<CardHeader className="gap-3 border-b px-4 py-4 sm:px-5 sm:py-5">
 					<div className="flex flex-wrap items-center gap-2">
 						<Badge
 							variant="outline"
@@ -292,7 +292,7 @@ export default function AlertEditor({
 						</CardDescription>
 					</div>
 				</CardHeader>
-				<CardContent className="flex flex-col gap-5 px-5 py-5">
+				<CardContent className="flex flex-col gap-5 px-4 py-4 sm:px-5 sm:py-5">
 					{rule?.lastError && (
 						<Alert variant="destructive">
 							<CircleAlertIcon />
@@ -389,7 +389,7 @@ export default function AlertEditor({
 			</Card>
 
 			<Card className="gap-0 border-border/70 bg-card/75 py-0 backdrop-blur-sm">
-				<CardHeader className="gap-2 border-b px-5 py-4">
+				<CardHeader className="gap-2 border-b px-4 py-4 sm:px-5">
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<CardTitle className="flex items-center gap-2 text-base">
 							<EyeIcon className="size-4" />
@@ -415,7 +415,7 @@ export default function AlertEditor({
 						automatycznie po zmianach.
 					</CardDescription>
 				</CardHeader>
-				<CardContent className="px-5 py-4">
+				<CardContent className="px-4 py-4 sm:px-5">
 					{previewState === "incomplete" && (
 						<p className="rounded-lg border border-dashed border-border/70 px-4 py-6 text-center text-sm text-muted-foreground">
 							Uzupełnij warunki, aby zobaczyć dopasowane oferty.
@@ -464,8 +464,13 @@ export default function AlertEditor({
 				</Alert>
 			)}
 
-			<div className="flex flex-wrap items-center gap-2">
-				<Button type="submit" size="lg" disabled={saving}>
+			<div className="grid gap-2 sm:flex sm:flex-wrap sm:items-center">
+				<Button
+					type="submit"
+					size="lg"
+					className="w-full sm:w-auto"
+					disabled={saving}
+				>
 					{saving ? <Spinner /> : <SaveIcon data-icon="inline-start" />}
 					{saving ? "Zapisywanie…" : rule ? "Zapisz zmiany" : "Utwórz alert"}
 				</Button>
@@ -473,6 +478,7 @@ export default function AlertEditor({
 					type="button"
 					variant="outline"
 					size="lg"
+					className="w-full sm:w-auto"
 					onClick={reset}
 					disabled={saving}
 				>
@@ -483,6 +489,7 @@ export default function AlertEditor({
 					type="button"
 					variant="ghost"
 					size="lg"
+					className="w-full sm:w-auto"
 					onClick={onCancel}
 					disabled={saving}
 				>
@@ -490,7 +497,7 @@ export default function AlertEditor({
 					Anuluj
 				</Button>
 				{lastRun && (
-					<span className="ml-auto font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
+					<span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground sm:ml-auto">
 						Ostatnie sprawdzenie: {lastRun}
 					</span>
 				)}

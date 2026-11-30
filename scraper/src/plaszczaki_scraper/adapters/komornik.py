@@ -27,7 +27,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -37,7 +37,6 @@ from plaszczaki_scraper.normalize import (
     safe_float,
     safe_int,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://licytacje.komornik.pl"
 SEARCH_PATH = "/wyszukiwarka-licytacji"
@@ -373,14 +372,10 @@ def _property_type(raw: dict[str, Any], title: str | None) -> PropertyType:
     return "other"
 
 
-class KomornikAdapter:
+class KomornikAdapter(BaseAdapter):
     """Parse licytacje.komornik.pl's server-rendered Nuxt search payloads."""
 
     id = "komornik"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

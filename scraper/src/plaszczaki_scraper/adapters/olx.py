@@ -18,7 +18,7 @@ from urllib.parse import urljoin, urlsplit
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, Market, OfferType, PriceKind, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -31,7 +31,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://www.olx.pl"
 STATE_MARKER = "window.__PRERENDERED_STATE__"
@@ -360,14 +359,10 @@ def _seller(ad: dict[str, Any]) -> tuple[str, str | None]:
     return seller_type, seller_name
 
 
-class OlxAdapter:
+class OlxAdapter(BaseAdapter):
     """Parse OLX's server-rendered listing state."""
 
     id = "olx"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

@@ -20,7 +20,7 @@ from dataclasses import replace
 from typing import Any
 from urllib.parse import urljoin
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, Market, OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -31,7 +31,6 @@ from plaszczaki_scraper.normalize import (
     safe_float,
     safe_int,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://nieruchomosciowi.pl"
 SEARCH_URL = f"{BASE_URL}/api/v1/listings?per_page=50"
@@ -142,14 +141,10 @@ def _images(value: Any) -> list[str]:
     return images[:20]
 
 
-class NieruchomosciowiAdapter:
+class NieruchomosciowiAdapter(BaseAdapter):
     """Read the documented public listings API."""
 
     id = "nieruchomosciowi"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         # One nationwide feed; the region scope is resolved per listing.
@@ -165,9 +160,6 @@ class NieruchomosciowiAdapter:
                 property_type="other",
             ),
         ]
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def detail_url(self, summary: Listing) -> str:
         """Fetch the JSON detail endpoint, not the public HTML page."""

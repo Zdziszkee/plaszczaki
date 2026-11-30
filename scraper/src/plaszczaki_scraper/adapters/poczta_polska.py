@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -20,7 +20,6 @@ from plaszczaki_scraper.normalize import (
     parse_price,
     safe_int,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 SITE_ROOT = "https://nieruchomosci.poczta-polska.pl"
 BASE_URL = f"{SITE_ROOT}/oferty"
@@ -212,14 +211,10 @@ def _drop_page_param(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, "&".join(query), parts.fragment))
 
 
-class PocztaPolskaAdapter:
+class PocztaPolskaAdapter(BaseAdapter):
     """Parse Poczta Polska's sale/lease lists and detail pages."""
 
     id = "poczta-polska"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         # The site filters server-side by voivodeship, so ask it for each

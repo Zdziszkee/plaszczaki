@@ -19,7 +19,7 @@ from urllib.parse import urljoin
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.normalize import (
     parse_area,
@@ -28,7 +28,6 @@ from plaszczaki_scraper.normalize import (
     safe_float,
     safe_int,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://wybierzdewelopera.pl"
 
@@ -64,14 +63,10 @@ def _product(html: str) -> dict[str, Any]:
     raise ParseError("Wybierzdewelopera detail page is missing the Product JSON-LD")
 
 
-class WybierzdeweloperaAdapter:
+class WybierzdeweloperaAdapter(BaseAdapter):
     """Parse wybierzdewelopera.pl investment listings."""
 
     id = "wybierzdewelopera"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -34,7 +34,6 @@ from plaszczaki_scraper.normalize import (
     parse_price,
     safe_float,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://mapalicytacji.pl"
 LISTING_URL = f"{BASE_URL}/wojewodztwo/{{slug}}"
@@ -392,14 +391,10 @@ def _detail_pairs(document: Any) -> dict[str, str]:
     return pairs
 
 
-class MapalicytacjiAdapter:
+class MapalicytacjiAdapter(BaseAdapter):
     """Parse Mapa Licytacji regional listings and JSON-LD detail pages."""
 
     id = "mapalicytacji"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

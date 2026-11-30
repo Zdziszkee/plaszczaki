@@ -272,7 +272,7 @@ def _claim_schedule(
     # public DB claim covers every enabled adapter.
     assert catalog_row is not None
     period = _effective_period(catalog_row, None, job.source)
-    with db._immediate():
+    with db.transaction():
         row = db.conn.execute(
             """
             SELECT c.*, s.next_run_at

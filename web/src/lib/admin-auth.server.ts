@@ -2,12 +2,12 @@ import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import { eq } from "drizzle-orm";
 import { db } from "#/db";
 import { user } from "#/db/schema";
-import { adminUserIds, auth } from "#/lib/auth";
 import {
 	type AdminSessionResult,
 	type AdminSessionUser,
 	SourceAdminError,
-} from "#/lib/source-admin-types";
+} from "#/lib/admin-types";
+import { adminUserIds, auth } from "#/lib/auth";
 
 const ADMIN_ROLE = "admin";
 

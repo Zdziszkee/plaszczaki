@@ -33,6 +33,44 @@ const compactLargeNumber = new Intl.NumberFormat("pl-PL", {
 	maximumFractionDigits: 0,
 });
 
+export type HexClusterFeature = {
+	type: "Feature";
+	id: string;
+	geometry: { type: "Point"; coordinates: [number, number] };
+	properties: {
+		cluster: true;
+		count: number;
+		countLabel: string;
+		minPrice: number | null;
+		maxPrice: number | null;
+	};
+};
+
+/** Hex-aggregate fine SQL bins into ready-to-serve map cluster features. */
+export function hexClusterFeatures(
+	rows: readonly HexAggregateInput[],
+	precision: number,
+	limit: number,
+): HexClusterFeature[] {
+	return aggregateHexagons(rows, precision)
+		.slice(0, limit)
+		.map((row) => ({
+			type: "Feature",
+			id: row.id,
+			geometry: {
+				type: "Point",
+				coordinates: [row.lng, row.lat] as [number, number],
+			},
+			properties: {
+				cluster: true,
+				count: row.count,
+				countLabel: row.countLabel,
+				minPrice: row.minPrice,
+				maxPrice: row.maxPrice,
+			},
+		}));
+}
+
 export function formatCompactCount(count: number): string {
 	return (count >= 10_000 ? compactLargeNumber : compactNumber)
 		.format(count)

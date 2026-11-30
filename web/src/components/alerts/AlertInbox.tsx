@@ -56,7 +56,7 @@ export default function AlertInbox({
 
 	return (
 		<Card className="gap-0 border-border/70 bg-card/75 py-0 backdrop-blur-sm">
-			<CardHeader className="gap-3 border-b px-5 py-5">
+			<CardHeader className="gap-3 border-b px-4 py-4 sm:px-5 sm:py-5">
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<CardTitle className="flex items-center gap-2 text-xl">
 						<InboxIcon className="size-5" />
@@ -150,14 +150,24 @@ export default function AlertInbox({
 								listing={notification.listing}
 								className="border-0 bg-transparent p-0 hover:bg-transparent"
 							/>
-							<div className="flex flex-wrap items-center gap-2">
-								<Button asChild size="sm" variant="outline">
+							<div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+								<Button
+									asChild
+									size="sm"
+									variant="outline"
+									className="w-full sm:w-auto"
+								>
 									<Link to="/map" search={{ listing: notification.listingId }}>
 										<MapIcon data-icon="inline-start" />
 										Pokaż na mapie
 									</Link>
 								</Button>
-								<Button asChild size="sm" variant="ghost">
+								<Button
+									asChild
+									size="sm"
+									variant="ghost"
+									className="w-full sm:w-auto"
+								>
 									<a
 										href={notification.listing.url}
 										target="_blank"
@@ -173,7 +183,7 @@ export default function AlertInbox({
 									variant="ghost"
 									onClick={() => onMarkRead(notification)}
 									disabled={busy}
-									className="ml-auto"
+									className="w-full sm:ml-auto sm:w-auto"
 								>
 									{unread ? (
 										<CheckIcon data-icon="inline-start" />

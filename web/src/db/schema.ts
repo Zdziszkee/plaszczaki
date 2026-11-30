@@ -8,19 +8,9 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type { SourceScheduleJsonObject } from "#/lib/admin-types";
 import type { AlertDefinition } from "#/lib/alert-types";
 import type { ListingFacts, ListingPreview } from "#/lib/listing-types";
-import type { SourceScheduleJsonObject } from "#/lib/source-admin-types";
-
-export const todos = sqliteTable("todos", {
-	id: integer({ mode: "number" }).primaryKey({
-		autoIncrement: true,
-	}),
-	title: text().notNull(),
-	createdAt: integer("created_at", { mode: "timestamp" }).default(
-		sql`(unixepoch())`,
-	),
-});
 
 export const user = sqliteTable("user", {
 	id: text("id").primaryKey(),

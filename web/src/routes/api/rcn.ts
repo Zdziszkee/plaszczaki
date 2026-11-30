@@ -2,17 +2,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { and, between, count, desc, eq, gte, max, min, sql } from "drizzle-orm";
 import { db } from "#/db";
 import { rcnImport, rcnTransaction, rcnTransactionObject } from "#/db/schema";
-import { aggregateHexagons } from "#/lib/hex-aggregation";
+import { hexClusterFeatures } from "#/lib/hex-aggregation";
 import { parseBbox } from "#/lib/listing-filter-types";
+import { numberParam } from "#/lib/queries/params";
 import { RCN_ATTRIBUTION, RCN_GRID_DEGREES } from "#/lib/rcn-comparables";
 import { monthsCutoff, parseRcnFilters } from "#/lib/rcn-filters";
 import type { RcnFeatureCollection } from "#/lib/rcn-types";
-
-function numberParam(value: string | null): number | undefined {
-	if (!value) return undefined;
-	const parsed = Number(value);
-	return Number.isFinite(parsed) ? parsed : undefined;
-}
 
 export const Route = createFileRoute("/api/rcn")({
 	server: {
@@ -95,7 +90,7 @@ export const Route = createFileRoute("/api/rcn")({
 						)
 						.where(where)
 						.groupBy(latBin, lngBin);
-					const aggregates = aggregateHexagons(
+					const aggregates = hexClusterFeatures(
 						rows.flatMap((row) =>
 							row.lat === null || row.lng === null
 								? []
@@ -110,24 +105,11 @@ export const Route = createFileRoute("/api/rcn")({
 									],
 						),
 						precision,
-					).slice(0, limit);
+						limit,
+					);
 					const payload: RcnFeatureCollection = {
 						type: "FeatureCollection",
-						features: aggregates.map((row) => ({
-							type: "Feature",
-							id: row.id,
-							geometry: {
-								type: "Point",
-								coordinates: [row.lng, row.lat],
-							},
-							properties: {
-								cluster: true,
-								count: row.count,
-								countLabel: row.countLabel,
-								minPrice: row.minPrice,
-								maxPrice: row.maxPrice,
-							},
-						})),
+						features: aggregates,
 						meta: {
 							mode: "clusters",
 							total: totalRow?.total ?? 0,

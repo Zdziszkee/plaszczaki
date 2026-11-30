@@ -23,7 +23,7 @@ from urllib.parse import urljoin
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage, rotated
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage, rotated
 from plaszczaki_scraper.models import Listing, Market, OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -36,7 +36,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://www.okolica.pl"
 
@@ -114,14 +113,10 @@ def _split_address(value: str | None) -> tuple[str | None, str | None, str | Non
     return city, district, street
 
 
-class OkolicaAdapter:
+class OkolicaAdapter(BaseAdapter):
     """Parse Okolica search and offer pages."""
 
     id = "okolica"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

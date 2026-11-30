@@ -16,7 +16,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, OfferType
 from plaszczaki_scraper.normalize import (
     parse_area,
@@ -26,7 +26,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://szybkokomercyjne.pl"
 SEARCH_PATH = "/oferty/{offer}/nieruchomosci-komercyjne/{region}"
@@ -116,14 +115,10 @@ def _offer(node: dict[str, Any] | None) -> dict[str, Any]:
     return {}
 
 
-class SzybkokomercyjneAdapter:
+class SzybkokomercyjneAdapter(BaseAdapter):
     """Parse Szybko Komercyjne search and detail pages."""
 
     id = "szybkokomercyjne"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

@@ -13,13 +13,8 @@ import {
 	postedAtExpression,
 	postedWithinCutoff,
 } from "#/lib/listing-filters";
+import { publicSourceConditions } from "#/lib/queries/public-sources";
 import { sourceColor } from "#/lib/source-colors";
-
-const publicSourceConditions = [
-	eq(sourceCatalog.catalogPresent, true),
-	eq(sourceCatalog.configEnabled, true),
-	eq(sourceCatalog.catalogStatus, "implemented"),
-];
 
 type PeriodCounts = Record<PostedWithin | "all", number>;
 

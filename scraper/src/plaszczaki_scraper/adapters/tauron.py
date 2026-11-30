@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -19,7 +19,6 @@ from plaszczaki_scraper.normalize import (
     parse_price,
     safe_float,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://nieruchomosci.tauron.pl/lista"
 SITE_ROOT = "https://nieruchomosci.tauron.pl"
@@ -114,14 +113,10 @@ def _tree(html: str) -> lxml_html.HtmlElement:
         raise ParseError(f"Tauron page is not valid HTML: {exc}") from exc
 
 
-class TauronAdapter:
+class TauronAdapter(BaseAdapter):
     """Parse TAURON's regional sale/lease listing and detail pages."""
 
     id = "tauron"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

@@ -15,7 +15,7 @@ from typing import Any
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, Market, OfferType, PriceKind, PropertyType
 from plaszczaki_scraper.normalize import (
     parse_area,
@@ -27,7 +27,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://luksusowemieszkania.pl"
 PAGE_LINK_RE = re.compile(r"[?&]page=(\d+)")
@@ -198,14 +197,10 @@ def _max_page(html: str) -> int | None:
     return max(pages) if pages else None
 
 
-class LuksusoweMieszkaniaAdapter:
+class LuksusoweMieszkaniaAdapter(BaseAdapter):
     """Parse LuksusoweMieszkania.pl server-rendered schema.org payloads."""
 
     id = "luksusowemieszkania"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []
@@ -221,9 +216,6 @@ class LuksusoweMieszkaniaAdapter:
                     ),
                 )
         return queries
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         payload = _product(html)

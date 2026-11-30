@@ -10,7 +10,7 @@ from html import unescape
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -18,7 +18,6 @@ from plaszczaki_scraper.normalize import (
     parse_price,
     safe_float,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://www.pkp.pl/pl/sprzedaz"
 SITE_ROOT = "https://www.pkp.pl"
@@ -128,14 +127,10 @@ def _coordinates(feature: dict[str, object]) -> tuple[float | None, float | None
     return lat, lng
 
 
-class PkpAdapter:
+class PkpAdapter(BaseAdapter):
     """Parse PKP's single sale page with its embedded offer GeoJSON."""
 
     id = "pkp"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

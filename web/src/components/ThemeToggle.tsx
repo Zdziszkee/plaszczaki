@@ -80,7 +80,11 @@ export default function ThemeToggle() {
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
-				<Button variant="outline" size="sm" className="gap-2">
+				<Button
+					variant="outline"
+					size="sm"
+					className="size-10 gap-2 px-0 sm:w-auto sm:px-3"
+				>
 					{mode === "dark" ? (
 						<MoonIcon data-icon="inline-start" />
 					) : mode === "light" ? (

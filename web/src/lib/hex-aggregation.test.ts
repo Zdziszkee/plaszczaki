@@ -3,6 +3,7 @@ import {
 	aggregateHexagons,
 	formatCompactCount,
 	type HexAggregateInput,
+	hexClusterFeatures,
 } from "./hex-aggregation";
 
 function row(overrides: Partial<HexAggregateInput> = {}): HexAggregateInput {
@@ -95,5 +96,36 @@ describe("hexagonal aggregation", () => {
 		expect(formatCompactCount(1_200)).toBe("1,2 tys.");
 		expect(formatCompactCount(12_886)).toBe("13 tys.");
 		expect(formatCompactCount(2_000_000)).toBe("2 mln");
+	});
+});
+
+describe("hex cluster features", () => {
+	it("returns GeoJSON features ordered by count and capped by limit", () => {
+		const features = hexClusterFeatures(
+			[
+				row({ lat: 50.06, lng: 19.94, count: 2 }),
+				row({ lat: 50.2, lng: 20.1, count: 8, minPrice: null }),
+			],
+			0.1,
+			1,
+		);
+
+		expect(features).toHaveLength(1);
+		const [feature] = features;
+		expect(feature.type).toBe("Feature");
+		expect(feature.geometry.type).toBe("Point");
+		expect(feature.geometry.coordinates[0]).toBeCloseTo(20.1, 6);
+		expect(feature.properties).toEqual({
+			cluster: true,
+			count: 8,
+			countLabel: "8",
+			minPrice: null,
+			maxPrice: 400_000,
+		});
+	});
+
+	it("carries the aggregate id into the feature", () => {
+		const [feature] = hexClusterFeatures([row()], 0.25, 10);
+		expect(feature.id).toStartWith("hex:0.25:");
 	});
 });

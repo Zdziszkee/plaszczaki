@@ -18,7 +18,7 @@ from urllib.parse import urljoin
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.normalize import (
     parse_price,
@@ -27,7 +27,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://tabelaofert.pl"
 
@@ -210,14 +209,10 @@ def _price_per_m2(html: str) -> int | None:
     return parse_price(match.group(1))
 
 
-class TabelaofertAdapter:
+class TabelaofertAdapter(BaseAdapter):
     """Parse tabelaofert.pl investment listings."""
 
     id = "tabelaofert"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []
@@ -235,9 +230,6 @@ class TabelaofertAdapter:
                 ),
             )
         return queries
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         buffer = _flight_payload(html)

@@ -7,6 +7,11 @@ import {
 	scraperWorker,
 	sourceCatalog,
 } from "#/db/schema";
+import {
+	type AdminSessionUser,
+	SourceAdminError,
+	type SourceScheduleJsonObject,
+} from "#/lib/admin-types";
 import type {
 	PauseSourceInput,
 	ResumeSourceInput,
@@ -28,11 +33,6 @@ import type {
 	ScraperWorkerDto,
 	UpdateRecrawlInput,
 } from "#/lib/scraper-monitor-types";
-import {
-	type AdminSessionUser,
-	SourceAdminError,
-	type SourceScheduleJsonObject,
-} from "#/lib/source-admin-types";
 
 const DEFAULT_RECRAWL_MINUTES = 60;
 const STALE_WORKER_MS = 15 * 60 * 1000;

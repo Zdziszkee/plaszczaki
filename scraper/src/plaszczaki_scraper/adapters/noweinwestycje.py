@@ -19,7 +19,7 @@ from typing import Any
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, PropertyType
 from plaszczaki_scraper.normalize import (
     parse_area,
@@ -30,7 +30,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://noweinwestycje.pl"
 
@@ -92,14 +91,10 @@ def _json_blob(html: str, name: str) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-class NoweinwestycjeAdapter:
+class NoweinwestycjeAdapter(BaseAdapter):
     """Parse noweinwestycje.pl investment listings."""
 
     id = "noweinwestycje"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

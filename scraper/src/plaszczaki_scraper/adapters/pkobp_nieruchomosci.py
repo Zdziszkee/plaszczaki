@@ -9,7 +9,7 @@ from dataclasses import replace
 from html import unescape
 from urllib.parse import quote
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -19,7 +19,6 @@ from plaszczaki_scraper.normalize import (
     safe_float,
     safe_int,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://nieruchomosci.pkobp.pl"
 SEARCH_URL = f"{BASE_URL}/api/modules/property/search"
@@ -129,14 +128,10 @@ def _walk(node: object) -> list[dict[str, object]]:
     return found
 
 
-class PkobpNieruchomosciAdapter:
+class PkobpNieruchomosciAdapter(BaseAdapter):
     """Parse PKO BP's property search API and offer pages."""
 
     id = "pkobp-nieruchomosci"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []
@@ -156,9 +151,6 @@ class PkobpNieruchomosciAdapter:
                     ),
                 )
         return queries
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         payload = _json_document(html)

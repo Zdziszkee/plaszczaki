@@ -25,10 +25,9 @@ from urllib.parse import urljoin
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, OfferType, PropertyType
 from plaszczaki_scraper.normalize import normalize_text, safe_float
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://alertyprzetargowe.pl"
 SEARCH_PATH = "/nieruchomosci"
@@ -187,14 +186,10 @@ def _parse_polish_date(day: str, month: str, year: str) -> int | None:
     return int(parsed.timestamp() * 1000)
 
 
-class AlertyPrzetargoweAdapter:
+class AlertyPrzetargoweAdapter(BaseAdapter):
     """Parse the Otoprzetargi announcement register."""
 
     id = "alertyprzetargowe"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []
@@ -226,9 +221,6 @@ class AlertyPrzetargoweAdapter:
     def newest(self, query: Query) -> Query:
         """The portal's default list is already newest-first."""
         return query
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         tree = lxml_html.fromstring(html)

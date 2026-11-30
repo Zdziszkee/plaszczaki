@@ -18,10 +18,9 @@ from zoneinfo import ZoneInfo
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, OfferType, PropertyType
 from plaszczaki_scraper.normalize import normalize_text, parse_area, parse_price
-from plaszczaki_scraper.regions import RegionRegistry
 
 SITE_ROOT = "https://amw.com.pl"
 BASE_PATH = "/pl/nieruchomosci/przetargi-nieruchomosci"
@@ -138,14 +137,10 @@ def _street_name(street_line: str | None) -> str | None:
     return _text(cleaned)
 
 
-class AmwAdapter:
+class AmwAdapter(BaseAdapter):
     """Parse AMW's national tender list and detail pages."""
 
     id = "amw-nieruchomosci"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         # The site filter is a POST form and the client is GET-only. One

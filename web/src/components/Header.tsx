@@ -1,17 +1,60 @@
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
-import { BellRingIcon, LogOutIcon, MapIcon } from "lucide-react";
+import {
+	BellRingIcon,
+	CircleUserRoundIcon,
+	HomeIcon,
+	LogOutIcon,
+	MapIcon,
+	ShieldCheckIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { Button } from "#/components/ui/button";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuLabel,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu";
 import { Spinner } from "#/components/ui/spinner";
 import { authClient } from "#/lib/auth-client";
 import ScraperStatusPill from "./ScraperStatusPill";
 import ThemeToggle from "./ThemeToggle";
 
 const NAV_LINKS = [
-	{ to: "/", label: "Start", exact: true },
-	{ to: "/map", label: "Mapa", exact: false },
-	{ to: "/alerty", label: "Alerty ofert", exact: false },
+	{ to: "/", label: "Start", exact: true, icon: HomeIcon },
+	{ to: "/map", label: "Mapa", exact: false, icon: MapIcon },
+	{ to: "/alerty", label: "Alerty", exact: false, icon: BellRingIcon },
 ] as const;
+
+function NavLinks({ className }: { className?: string }) {
+	return (
+		<div className={className}>
+			{NAV_LINKS.map((link) => {
+				const Icon = link.icon;
+				return (
+					<Button
+						key={link.to}
+						asChild
+						variant="ghost"
+						size="sm"
+						className="w-full justify-center md:w-auto"
+					>
+						<Link
+							to={link.to}
+							activeOptions={{ exact: link.exact }}
+							activeProps={{ className: "bg-accent text-accent-foreground" }}
+						>
+							<Icon data-icon="inline-start" />
+							{link.label}
+						</Link>
+					</Button>
+				);
+			})}
+		</div>
+	);
+}
 
 export default function Header() {
 	const { data: session } = authClient.useSession();
@@ -19,11 +62,10 @@ export default function Header() {
 	const navigate = useNavigate();
 	const [signingOut, setSigningOut] = useState(false);
 	const role = (session?.user as { role?: string | null } | undefined)?.role;
-	const isAdmin =
-		(role ?? "")
-			.split(",")
-			.map((value) => value.trim())
-			.includes("admin") ?? false;
+	const isAdmin = (role ?? "")
+		.split(",")
+		.map((value) => value.trim())
+		.includes("admin");
 
 	const signOut = async () => {
 		setSigningOut(true);
@@ -37,53 +79,93 @@ export default function Header() {
 	};
 
 	return (
-		<header className="sticky top-0 z-50 border-b bg-background/80 px-4 backdrop-blur-lg">
-			<nav className="mx-auto flex w-full max-w-5xl items-center gap-2 py-3">
-				<Button asChild variant="ghost" className="gap-2 px-2 font-semibold">
-					<Link to="/">
-						<span className="size-2 rounded-full bg-primary" />
-						Plaszczaki
-					</Link>
-				</Button>
-				<div className="flex items-center gap-1">
-					{NAV_LINKS.map((link) => (
-						<Button key={link.to} asChild variant="ghost" size="sm">
-							<Link
-								to={link.to}
-								activeOptions={{ exact: link.exact }}
-								activeProps={{ className: "bg-accent text-accent-foreground" }}
-							>
-								{link.to === "/map" && <MapIcon data-icon="inline-start" />}
-								{link.to === "/alerty" && (
-									<BellRingIcon data-icon="inline-start" />
-								)}
-								{link.label}
-							</Link>
-						</Button>
-					))}
-				</div>
-				<div className="ml-auto flex items-center gap-2">
-					{session?.user && <ScraperStatusPill isAdmin={isAdmin} />}
-					{session?.user && (
-						<>
-							<span className="hidden max-w-44 truncate text-xs text-muted-foreground sm:inline">
+		<header className="sticky top-0 z-50 border-b bg-background/80 backdrop-blur-lg">
+			<div className="mx-auto w-full max-w-5xl px-4 pt-[env(safe-area-inset-top)]">
+				<nav className="flex items-center gap-2 py-2.5 md:py-3">
+					<Button asChild variant="ghost" className="gap-2 px-2 font-semibold">
+						<Link to="/">
+							<span className="size-2 rounded-full bg-primary" />
+							Plaszczaki
+						</Link>
+					</Button>
+					<NavLinks className="hidden items-center gap-1 md:flex" />
+					<div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+						{session?.user && (
+							<div className="hidden md:block">
+								<ScraperStatusPill isAdmin={isAdmin} />
+							</div>
+						)}
+						{session?.user && (
+							<span className="hidden max-w-44 truncate text-xs text-muted-foreground lg:inline">
 								{session.user.email}
 							</span>
+						)}
+						{session?.user && (
 							<Button
 								type="button"
 								variant="ghost"
 								size="icon-sm"
 								aria-label="Wyloguj"
+								className="hidden md:inline-flex"
 								onClick={signOut}
 								disabled={signingOut}
 							>
 								{signingOut ? <Spinner /> : <LogOutIcon />}
 							</Button>
-						</>
-					)}
-					<ThemeToggle />
-				</div>
-			</nav>
+						)}
+						{session?.user && (
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild>
+									<Button
+										variant="outline"
+										size="icon-sm"
+										className="size-10 md:hidden"
+										aria-label="Menu konta"
+									>
+										<CircleUserRoundIcon />
+									</Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="end" className="w-64">
+									<DropdownMenuLabel>
+										<span className="block truncate text-sm font-medium">
+											{session.user.email}
+										</span>
+										<span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+											{isAdmin ? "Administrator" : "Twoje konto"}
+										</span>
+									</DropdownMenuLabel>
+									<DropdownMenuSeparator />
+									{isAdmin && (
+										<DropdownMenuItem asChild>
+											<Link to="/admin/scraper">
+												<ShieldCheckIcon />
+												Panel administracyjny
+											</Link>
+										</DropdownMenuItem>
+									)}
+									<DropdownMenuItem asChild>
+										<Link to="/alerty">
+											<BellRingIcon />
+											Alerty ofert
+										</Link>
+									</DropdownMenuItem>
+									<DropdownMenuSeparator />
+									<DropdownMenuItem
+										variant="destructive"
+										disabled={signingOut}
+										onSelect={() => void signOut()}
+									>
+										{signingOut ? <Spinner /> : <LogOutIcon />}
+										Wyloguj
+									</DropdownMenuItem>
+								</DropdownMenuContent>
+							</DropdownMenu>
+						)}
+						<ThemeToggle />
+					</div>
+				</nav>
+				<NavLinks className="grid grid-cols-3 gap-1 pb-2 md:hidden" />
+			</div>
 		</header>
 	);
 }

@@ -17,7 +17,7 @@ from urllib.parse import urljoin, urlsplit
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import (
     Listing,
     OfferType,
@@ -33,7 +33,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://www.axiimmo.com"
 
@@ -245,14 +244,10 @@ def _parse_search_location(value: str) -> tuple[str | None, str | None, str | No
     return None, county, city, district
 
 
-class AxiImmoAdapter:
+class AxiImmoAdapter(BaseAdapter):
     """Parse AXI IMMO's JSON-LD backed offer pages."""
 
     id = "axiimmo"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []

@@ -22,7 +22,7 @@ from typing import Any
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, Market, OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -32,7 +32,6 @@ from plaszczaki_scraper.normalize import (
     parse_rooms,
     safe_int,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://allegrolokalnie.pl"
 SEARCH_PATH = "/oferty/nieruchomosci"
@@ -173,14 +172,10 @@ def _seller_type(value: str | None) -> str | None:
     return None
 
 
-class AllegrolokalnieAdapter:
+class AllegrolokalnieAdapter(BaseAdapter):
     """Parse Allegro Lokalnie's server-rendered search and detail pages."""
 
     id = "allegrolokalnie"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []
@@ -204,9 +199,6 @@ class AllegrolokalnieAdapter:
 
     def newest(self, query: Query) -> Query:
         return query.with_param("sort", SORT_NEWEST)
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         tree = lxml_html.fromstring(html)

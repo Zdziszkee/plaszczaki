@@ -11,7 +11,7 @@ from urllib.parse import urljoin
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage, rotated
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage, rotated
 from plaszczaki_scraper.models import Listing, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -23,7 +23,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "https://rentola.pl"
 
@@ -48,14 +47,10 @@ _RENT_RE = re.compile(
 _DEPOSIT_RE = re.compile(r"Kaucja[^\d]{0,40}([\d\s\u00a0.,]+)\s*z[łl]", re.IGNORECASE)
 
 
-class RentolaAdapter:
+class RentolaAdapter(BaseAdapter):
     """Parse Rentola's schema.org search and detail payloads."""
 
     id = "rentola"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         # Rentola has no voivodeship-level search URL, so cover every city in
@@ -79,9 +74,6 @@ class RentolaAdapter:
                         ),
                     )
         return queries
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         payload = _search_payload(html)

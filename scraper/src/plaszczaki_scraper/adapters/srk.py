@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, OfferType, PriceKind, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -34,7 +34,6 @@ from plaszczaki_scraper.normalize import (
     parse_price,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 SITE_ROOT = "https://srk.com.pl"
 OFFER_PATH = "/oferta"
@@ -287,14 +286,10 @@ def _title_city(value: str | None) -> str | None:
     return city
 
 
-class SrkAdapter:
+class SrkAdapter(BaseAdapter):
     """Parse SRK's Śląskie tender tables, sale cards and detail pages."""
 
     id = "srk"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         # SRK only publishes Śląskie assets, so other requested regions are

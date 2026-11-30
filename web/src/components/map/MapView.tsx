@@ -334,6 +334,7 @@ export default function MapView({
 			minZoom: POLAND_MIN_ZOOM,
 			maxZoom: 19,
 			maxBounds: POLAND_MAX_BOUNDS,
+			touchPitch: false,
 			attributionControl: true,
 			config: {
 				basemap: {
@@ -352,15 +353,22 @@ export default function MapView({
 		// Debug hook for browser-console inspection.
 		(window as unknown as { __map?: mapboxgl.Map }).__map = map;
 
+		const isMobile = window.matchMedia("(max-width: 767px)").matches;
 		map.addControl(
 			new mapboxgl.NavigationControl({ visualizePitch: true }),
-			"top-right",
+			isMobile ? "bottom-right" : "top-right",
 		);
-		map.addControl(new mapboxgl.FullscreenControl(), "top-right");
+		if (!isMobile) {
+			map.addControl(new mapboxgl.FullscreenControl(), "top-right");
+		}
 		map.addControl(
 			new mapboxgl.ScaleControl({ unit: "metric", maxWidth: 140 }),
 			"bottom-left",
 		);
+		if (isMobile) {
+			// Two-finger rotation is too easy to trigger accidentally while panning.
+			map.touchZoomRotate.disableRotation();
+		}
 
 		const updateAggregateHover = (feature: unknown, source: string) => {
 			const id =
@@ -954,7 +962,7 @@ export default function MapView({
 			{selectionError && (
 				<Card
 					role="status"
-					className="absolute top-20 left-1/2 z-30 w-[min(90vw,360px)] -translate-x-1/2 gap-0 bg-card/95 py-2 shadow-lg backdrop-blur"
+					className="absolute top-[calc(5.5rem+env(safe-area-inset-top))] left-1/2 z-30 w-[min(90vw,360px)] -translate-x-1/2 gap-0 bg-card/95 py-2 shadow-lg backdrop-blur md:top-20"
 				>
 					<CardContent className="px-3 text-sm text-muted-foreground">
 						{selectionError}
@@ -972,7 +980,7 @@ export default function MapView({
 				onRefresh={listings.refresh}
 			/>
 			{toggles.elevation && (
-				<Card className="pointer-events-none absolute right-4 bottom-16 z-20 min-w-36 gap-0 bg-card/90 py-2 shadow-lg backdrop-blur">
+				<Card className="pointer-events-none absolute top-[calc(4.5rem+env(safe-area-inset-top))] right-3 z-20 min-w-36 gap-0 bg-card/90 py-2 shadow-lg backdrop-blur md:top-auto md:right-4 md:bottom-16">
 					<CardContent className="px-3">
 						<div className="text-xs text-muted-foreground">
 							Wysokość (n.p.m.)

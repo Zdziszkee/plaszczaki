@@ -2,13 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { and, count, eq, max } from "drizzle-orm";
 import { db } from "#/db";
 import { listing, source, sourceCatalog } from "#/db/schema";
+import { publicSourceConditions } from "#/lib/queries/public-sources";
 import { sourceColor } from "#/lib/source-colors";
-
-const publicSourceConditions = [
-	eq(sourceCatalog.catalogPresent, true),
-	eq(sourceCatalog.configEnabled, true),
-	eq(sourceCatalog.catalogStatus, "implemented"),
-];
 
 export const Route = createFileRoute("/api/sources")({
 	server: {

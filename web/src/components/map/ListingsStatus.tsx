@@ -28,7 +28,7 @@ export default function ListingsStatus({
 	const showTotalAll = !(totalAll === 0 && loading);
 
 	return (
-		<div className="pointer-events-auto absolute bottom-16 left-4 z-20 flex items-center gap-2 rounded-md border bg-card/90 px-3 py-2 text-xs shadow-lg backdrop-blur">
+		<div className="pointer-events-auto absolute bottom-[calc(4rem+env(safe-area-inset-bottom))] left-3 z-20 flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 rounded-md border bg-card/90 px-3 py-2 text-xs shadow-lg backdrop-blur md:bottom-16 md:left-4">
 			{loading ? (
 				<Spinner className="size-3.5" />
 			) : (

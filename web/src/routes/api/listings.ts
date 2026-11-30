@@ -7,19 +7,9 @@ import {
 	buildListingConditions,
 	combineConditions,
 } from "#/lib/listing-filters";
+import { parseLimit } from "#/lib/queries/params";
+import { publicSourceConditions } from "#/lib/queries/public-sources";
 import { sourceColor } from "#/lib/source-colors";
-
-const publicSourceConditions = [
-	eq(sourceCatalog.catalogPresent, true),
-	eq(sourceCatalog.configEnabled, true),
-	eq(sourceCatalog.catalogStatus, "implemented"),
-];
-
-function numberParam(value: string | null): number | undefined {
-	if (!value) return undefined;
-	const parsed = Number(value);
-	return Number.isFinite(parsed) ? parsed : undefined;
-}
 
 export const Route = createFileRoute("/api/listings")({
 	server: {
@@ -41,8 +31,7 @@ export const Route = createFileRoute("/api/listings")({
 				];
 				const where = combineConditions(conditions);
 
-				const requestedLimit = numberParam(search.get("limit")) ?? 2000;
-				const limit = Math.min(Math.max(Math.trunc(requestedLimit), 1), 5000);
+				const limit = parseLimit(search);
 
 				const [totalRow] = await db
 					.select({ total: count() })

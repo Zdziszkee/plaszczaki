@@ -13,8 +13,8 @@ import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
+import { getAdminSession } from "#/lib/admin.functions";
 import { authClient } from "#/lib/auth-client";
-import { getAdminSession } from "#/lib/source-admin.functions";
 
 export const Route = createFileRoute("/admin")({
 	beforeLoad: async ({ location }) => {

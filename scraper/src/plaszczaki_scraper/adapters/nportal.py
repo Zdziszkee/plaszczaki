@@ -19,7 +19,7 @@ from urllib.parse import unquote, urlsplit
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.models import Listing, Market, OfferType, PropertyType
 from plaszczaki_scraper.normalize import (
     normalize_text,
@@ -32,7 +32,6 @@ from plaszczaki_scraper.normalize import (
     safe_int,
     strip_html,
 )
-from plaszczaki_scraper.regions import RegionRegistry
 
 BASE_URL = "http://nportal.pl"
 
@@ -120,14 +119,10 @@ def _parse_pl_date(value: str | None) -> int | None:
         return None
 
 
-class NportalAdapter:
+class NportalAdapter(BaseAdapter):
     """Parse Nportal's server-rendered HTML."""
 
     id = "nportal"
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     def queries(self, regions: Sequence[str]) -> list[Query]:
         queries: list[Query] = []
@@ -151,9 +146,6 @@ class NportalAdapter:
     def newest(self, query: Query) -> Query:
         """Nportal mirrors Domy.pl's bracket sort parameters."""
         return query.with_param("ps[sort_order]", "date").with_param("ps[sort_asc]", "0")
-
-    def with_page(self, query: Query, page: int) -> Query:
-        return query.with_page(page)
 
     def parse_search(self, html: str, query: Query) -> SearchPage:
         tree = lxml_html.fromstring(html)

@@ -137,7 +137,7 @@ function App() {
 						</Badge>
 						<h1
 							id="hero-heading"
-							className="max-w-3xl text-5xl leading-[0.98] font-semibold tracking-[-0.045em] text-balance sm:text-6xl lg:text-7xl"
+							className="max-w-3xl text-4xl leading-[0.98] font-semibold tracking-[-0.045em] text-balance sm:text-6xl lg:text-7xl"
 						>
 							Dom, mieszkanie czy działka?
 							<span className="block text-muted-foreground">
@@ -149,20 +149,30 @@ function App() {
 							lokalizację, dojazd i otoczenie — bez przeskakiwania między
 							serwisami.
 						</p>
-						<div className="flex flex-wrap gap-3">
-							<Button asChild size="lg">
+						<div className="grid w-full gap-3 sm:flex sm:w-auto sm:flex-wrap">
+							<Button asChild size="lg" className="w-full sm:w-auto">
 								<Link to="/map">
 									<MapIcon data-icon="inline-start" />
 									Szukaj na mapie
 								</Link>
 							</Button>
-							<Button asChild variant="outline" size="lg">
+							<Button
+								asChild
+								variant="outline"
+								size="lg"
+								className="w-full sm:w-auto"
+							>
 								<Link to="/alerty">
 									<BellRingIcon data-icon="inline-start" />
 									Alerty ofert
 								</Link>
 							</Button>
-							<Button asChild variant="outline" size="lg">
+							<Button
+								asChild
+								variant="outline"
+								size="lg"
+								className="w-full sm:w-auto"
+							>
 								<a href="#jak-szukac">
 									Jak szukać
 									<ArrowDownIcon data-icon="inline-end" />
