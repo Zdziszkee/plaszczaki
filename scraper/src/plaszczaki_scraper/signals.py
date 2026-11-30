@@ -906,7 +906,9 @@ class GeoSignals:
     station_gate: bool | None = None
     station_data_available: bool | None = None
     rail_station_km: float | None = None
+    rail_station_name: str | None = None
     tram_stop_km: float | None = None
+    tram_stop_name: str | None = None
     planned_factor: float = 0.0
     planned_label: str | None = None
     forest_km: float | None = None
@@ -971,19 +973,23 @@ def _geo_signals(row: sqlite3.Row, config: dict[str, Any], geo: GeoContext) -> G
 
     rail_radius = float(config["rail"]["distance_zero_km"])
     rail_station = geo.nearest_station(lat, lng, radius_km=rail_radius)
+    nearest_rail_distance = rail_station[1] if rail_station is not None else None
     if rail_station is not None:
         result.rail_station_km = round(rail_station[1], 2)
+        result.rail_station_name = rail_station[0].get("name")
     rail_poi = geo.nearest_poi(lat, lng, rail_radius, categories=("rail_station",))
     if rail_poi is not None and (
-        result.rail_station_km is None or rail_poi[1] < result.rail_station_km
+        nearest_rail_distance is None or rail_poi[1] < nearest_rail_distance
     ):
         result.rail_station_km = round(rail_poi[1], 2)
+        result.rail_station_name = rail_poi[0].get("name")
 
     tram = config["tram"]
     tram_radius = float(tram["distance_zero_km"])
     tram_stop = geo.nearest_poi(lat, lng, tram_radius, categories=("tram_stop",))
     if tram_stop is not None:
         result.tram_stop_km = round(tram_stop[1], 2)
+        result.tram_stop_name = tram_stop[0].get("name")
 
     if property_type in {"house", "plot"}:
         nature = config["nature"]
@@ -1355,7 +1361,9 @@ def extract_signals_row(
             "profiles": profiles,
             "geo": {
                 "rail_station_km": None,
+                "rail_station_name": None,
                 "tram_stop_km": None,
+                "tram_stop_name": None,
                 "lake_km": None,
                 "river_km": None,
                 "forest_km": None,
@@ -1691,7 +1699,9 @@ def extract_signals_row(
         "profiles": profiles,
         "geo": {
             "rail_station_km": geo_signals.rail_station_km,
+            "rail_station_name": geo_signals.rail_station_name,
             "tram_stop_km": geo_signals.tram_stop_km,
+            "tram_stop_name": geo_signals.tram_stop_name,
             "lake_km": geo_signals.lake_km,
             "river_km": geo_signals.river_km,
             "forest_km": geo_signals.forest_km,

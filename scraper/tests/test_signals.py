@@ -140,7 +140,9 @@ def test_payload_has_all_profiles_and_only_bounded_normalized_factors() -> None:
     assert "winner" not in payload
     assert payload["geo"] == {
         "rail_station_km": None,
+        "rail_station_name": None,
         "tram_stop_km": None,
+        "tram_stop_name": None,
         "lake_km": None,
         "river_km": None,
         "forest_km": None,
@@ -400,7 +402,7 @@ def test_flat_walkability_and_commute_are_normalized_geo_signals() -> None:
         pois=[
             {"lat": 50.061, "lng": 19.936, "cat": "grocery"},
             {"lat": 50.0611, "lng": 19.9361, "cat": "transit"},
-            {"lat": 50.0612, "lng": 19.9362, "cat": "tram_stop"},
+            {"lat": 50.0612, "lng": 19.9362, "cat": "tram_stop", "name": "Dworzec Główny"},
         ],
         stations=[
             {
@@ -422,7 +424,9 @@ def test_flat_walkability_and_commute_are_normalized_geo_signals() -> None:
     assert _profile(nearby, "nowe_mieszkanie")["signals"]["walkability"] > 0
     assert _profile(nearby, "nowe_mieszkanie")["signals"]["commute"] == 1.0
     assert nearby["geo"]["rail_station_km"] == pytest.approx(0.13, abs=0.01)
+    assert nearby["geo"]["rail_station_name"] == "Kraków Główny"
     assert nearby["geo"]["tram_stop_km"] == pytest.approx(0.02, abs=0.01)
+    assert nearby["geo"]["tram_stop_name"] == "Dworzec Główny"
 
 
 def test_house_rail_signals_include_distance_frequency_gate_near_and_planned_rail() -> None:

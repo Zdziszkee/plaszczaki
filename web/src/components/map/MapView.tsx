@@ -18,6 +18,7 @@ import type {
 	RcnFeatureCollection,
 	RcnMapFilters,
 } from "#/lib/rcn-types";
+import { sourceColor } from "#/lib/source-colors";
 import {
 	LAYER_IDS,
 	type LayerToggles,
@@ -231,15 +232,22 @@ export default function MapView({
 	filters,
 	rcnFilters,
 	totalAll,
+	selectedListingId,
 }: {
 	toggles: LayerToggles;
 	filters: ListingFilters;
 	rcnFilters: RcnMapFilters;
 	totalAll: number;
+	selectedListingId?: number;
 }) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const mapRef = useRef<mapboxgl.Map | null>(null);
+	const initialLoadRef = useRef(false);
 	const popupRef = useRef<mapboxgl.Popup | null>(null);
+	const showListingPopupRef = useRef<
+		| ((properties: Record<string, unknown>, center: [number, number]) => void)
+		| null
+	>(null);
 	const detailsRequestRef = useRef<AbortController | null>(null);
 	const rcnRequestRef = useRef<AbortController | null>(null);
 	const detailsCacheRef = useRef(
@@ -253,6 +261,7 @@ export default function MapView({
 	const rcnModeRef = useRef<ListingsMode>("clusters");
 	const [map, setMap] = useState<mapboxgl.Map | null>(null);
 	const [elevation, setElevation] = useState<number | null>(null);
+	const [selectionError, setSelectionError] = useState<string | null>(null);
 	const listings = useListingsLayer({
 		map,
 		enabled: toggles.listings,
@@ -401,6 +410,7 @@ export default function MapView({
 		});
 
 		map.on("load", () => {
+			initialLoadRef.current = true;
 			// Fit once the style is ready: before `load` the transform still
 			// uses the pre-resize canvas and fitBounds lands at town zoom.
 			try {
@@ -594,6 +604,7 @@ export default function MapView({
 			popup.setLngLat(center).addTo(map);
 			loadDetails();
 		};
+		showListingPopupRef.current = showListingPopup;
 
 		let pending: mapboxgl.LngLat | null = null;
 		let pendingPoint: mapboxgl.Point | null = null;
@@ -845,12 +856,80 @@ export default function MapView({
 			map.off("sourcedata", onSourceData);
 			closePopup();
 			popupRef.current = null;
+			showListingPopupRef.current = null;
 			(window as unknown as { __map?: mapboxgl.Map }).__map = undefined;
 			map.remove();
 			mapRef.current = null;
 			setMap(null);
 		};
 	}, []);
+
+	useEffect(() => {
+		setSelectionError(null);
+		if (!map) return;
+		detailsRequestRef.current?.abort();
+		detailsRequestRef.current = null;
+		rcnRequestRef.current?.abort();
+		rcnRequestRef.current = null;
+		popupRef.current?.remove();
+		popupRef.current = null;
+		if (!selectedListingId) return;
+		const controller = new AbortController();
+		let focus: (() => void) | null = null;
+		fetch(`/api/listings/${selectedListingId}`, {
+			signal: controller.signal,
+			headers: { Accept: "application/json" },
+		})
+			.then(async (response) => {
+				if (!response.ok) throw new Error(`HTTP ${response.status}`);
+				return (await response.json()) as ListingDetails;
+			})
+			.then((details) => {
+				if (controller.signal.aborted) return;
+				if (details.lat === null || details.lng === null) {
+					setSelectionError("Brak lokalizacji dla wybranej oferty.");
+					return;
+				}
+				focus = () => {
+					if (controller.signal.aborted || !showListingPopupRef.current) return;
+					const reducedMotion = window.matchMedia(
+						"(prefers-reduced-motion: reduce)",
+					).matches;
+					map.flyTo({
+						center: [details.lng as number, details.lat as number],
+						zoom: 15.5,
+						duration: reducedMotion ? 0 : 1200,
+						essential: true,
+					});
+					detailsCacheRef.current.set(details.id, {
+						details,
+						cachedAt: Date.now(),
+					});
+					showListingPopupRef.current(
+						{
+							...details,
+							source: details.sourceId,
+							color: sourceColor(details.sourceId),
+						},
+						[details.lng as number, details.lat as number],
+					);
+				};
+				if (initialLoadRef.current) focus();
+				else map.once("load", focus);
+			})
+			.catch((error: unknown) => {
+				if (controller.signal.aborted) return;
+				setSelectionError(
+					error instanceof Error && error.message === "HTTP 404"
+						? "Nie znaleziono wybranej oferty."
+						: "Nie udało się otworzyć wybranej oferty.",
+				);
+			});
+		return () => {
+			controller.abort();
+			if (focus) map.off("load", focus);
+		};
+	}, [map, selectedListingId]);
 
 	useEffect(() => {
 		if (!map) return;
@@ -876,6 +955,16 @@ export default function MapView({
 	return (
 		<div className="relative h-full w-full">
 			<div ref={containerRef} className="h-full w-full" />
+			{selectionError && (
+				<Card
+					role="status"
+					className="absolute top-20 left-1/2 z-30 w-[min(90vw,360px)] -translate-x-1/2 gap-0 bg-card/95 py-2 shadow-lg backdrop-blur"
+				>
+					<CardContent className="px-3 text-sm text-muted-foreground">
+						{selectionError}
+					</CardContent>
+				</Card>
+			)}
 			<ListingsStatus
 				enabled={toggles.listings}
 				loading={listings.loading}

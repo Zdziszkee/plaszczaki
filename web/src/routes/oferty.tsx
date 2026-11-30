@@ -18,6 +18,7 @@ import {
 	UploadIcon,
 } from "lucide-react";
 import { type ChangeEvent, useRef, useState } from "react";
+import ListingFacts from "#/components/ListingFacts";
 import RankingBreakdownView from "#/components/RankingBreakdown";
 import RankingControls from "#/components/RankingControls";
 import { Badge } from "#/components/ui/badge";
@@ -31,6 +32,7 @@ import {
 import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Spinner } from "#/components/ui/spinner";
+import { OFFER_LABELS } from "#/lib/listing-labels";
 import {
 	activateRankingPreset,
 	deleteRankingPreset,
@@ -44,7 +46,7 @@ import {
 	type RankingResult,
 	sanitizeRankingConfig,
 } from "#/lib/ranking-engine";
-import { CITY_CENTERS, SCORE_PROFILE_LABELS } from "#/lib/ranking-spec";
+import { SCORE_PROFILE_LABELS } from "#/lib/ranking-spec";
 import type { RankedListing } from "#/lib/ranking-types";
 
 type RankingSearch = {
@@ -87,25 +89,32 @@ function ResultCard({ item, rank }: { item: RankedListing; rank: number }) {
 	const area =
 		listing.propertyType === "plot" ? listing.landAreaM2 : listing.areaM2;
 	const location = [listing.district, listing.city].filter(Boolean).join(" · ");
-	const ceiling =
-		listing.scoreSignals?.metrics?.ceiling_height_m ?? listing.ceilingHeightM;
 	const pricePerM2 = item.pricePerM2Pln ?? listing.pricePerM2Pln;
+	const price = listing.pricePln ?? listing.rentPln ?? null;
+	const mapSearch = { listing: listing.id };
 	return (
 		<Card className="group gap-0 overflow-hidden border-border/70 bg-card/75 py-0 backdrop-blur-sm transition-colors hover:border-primary/40">
 			<CardContent className="relative h-36 overflow-hidden bg-muted p-0">
-				{listing.images?.[0] ? (
-					<img
-						src={listing.images[0]}
-						alt=""
-						loading="lazy"
-						className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none"
-					/>
-				) : (
-					<div className="flex size-full items-center justify-center text-muted-foreground">
-						<PropertyIcon type={listing.propertyType} />
-					</div>
-				)}
-				<div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3">
+				<Link
+					to="/map"
+					search={mapSearch}
+					aria-label={`Pokaż ofertę „${listing.title ?? "nieruchomość"}” na mapie`}
+					className="block size-full"
+				>
+					{listing.images?.[0] ? (
+						<img
+							src={listing.images[0]}
+							alt=""
+							loading="lazy"
+							className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none"
+						/>
+					) : (
+						<div className="flex size-full items-center justify-center text-muted-foreground">
+							<PropertyIcon type={listing.propertyType} />
+						</div>
+					)}
+				</Link>
+				<div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3">
 					<Badge className="bg-background/85 font-mono text-[10px] backdrop-blur">
 						#{String(rank).padStart(2, "0")}
 					</Badge>
@@ -117,37 +126,19 @@ function ResultCard({ item, rank }: { item: RankedListing; rank: number }) {
 			<CardHeader className="gap-2 px-4 pt-4">
 				<div className="flex flex-wrap gap-1.5">
 					<Badge variant="secondary">{SCORE_PROFILE_LABELS.universal}</Badge>
-					{listing.buildingType && (
-						<Badge variant="outline">{listing.buildingType}</Badge>
-					)}
-					{ceiling !== null && ceiling !== undefined && (
+					{listing.offerType && (
 						<Badge variant="outline">
-							sufit {ceiling.toLocaleString("pl-PL")} m
-						</Badge>
-					)}
-					{listing.scoreSignals?.metrics?.large_windows === true && (
-						<Badge variant="outline">duże okna</Badge>
-					)}
-					{item.distanceKm !== null && (
-						<Badge variant="outline">
-							{item.distanceKm.toLocaleString("pl-PL", {
-								maximumFractionDigits: 1,
-							})}{" "}
-							km od centrum
-							{item.centerCity
-								? ` · ${CITY_CENTERS[item.centerCity].city}`
-								: ""}
+							{OFFER_LABELS[listing.offerType] ?? listing.offerType}
 						</Badge>
 					)}
 				</div>
-				<a
-					href={listing.url}
-					target="_blank"
-					rel="noreferrer"
+				<Link
+					to="/map"
+					search={mapSearch}
 					className="line-clamp-2 text-sm leading-5 font-semibold hover:underline"
 				>
 					{listing.title ?? "Oferta nieruchomości"}
-				</a>
+				</Link>
 				{location && (
 					<p className="text-xs text-muted-foreground">{location}</p>
 				)}
@@ -156,7 +147,13 @@ function ResultCard({ item, rank }: { item: RankedListing; rank: number }) {
 				<div className="flex items-end justify-between gap-3">
 					<div>
 						<div className="text-lg font-semibold tracking-tight">
-							{formatPln(listing.pricePln)}
+							{formatPln(price)}
+							{listing.offerType === "rent" ? (
+								<span className="text-xs font-normal text-muted-foreground">
+									{" "}
+									/ mies.
+								</span>
+							) : null}
 						</div>
 						{pricePerM2 !== null && (
 							<div className="text-xs text-muted-foreground">
@@ -167,9 +164,13 @@ function ResultCard({ item, rank }: { item: RankedListing; rank: number }) {
 					<div className="text-right text-xs text-muted-foreground">
 						<div>{formatNumber(area, " m²")}</div>
 						{listing.rooms !== null && <div>{listing.rooms} pok.</div>}
-						{listing.buildYear !== null && <div>rok {listing.buildYear}</div>}
 					</div>
 				</div>
+				<ListingFacts
+					listing={listing}
+					distanceKm={item.distanceKm}
+					centerCity={item.centerCity}
+				/>
 				<RankingBreakdownView
 					breakdown={item.breakdown}
 					score={item.score}
@@ -180,12 +181,20 @@ function ResultCard({ item, rank }: { item: RankedListing; rank: number }) {
 				<span className="font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
 					{listing.sourceLabel}
 				</span>
-				<Button asChild variant="outline" size="sm">
-					<a href={listing.url} target="_blank" rel="noreferrer">
-						Otwórz ofertę
-						<ArrowRightIcon data-icon="inline-end" />
-					</a>
-				</Button>
+				<div className="flex flex-wrap gap-2">
+					<Button asChild size="sm">
+						<Link to="/map" search={mapSearch}>
+							<MapIcon data-icon="inline-start" />
+							Pokaż na mapie
+						</Link>
+					</Button>
+					<Button asChild variant="outline" size="sm">
+						<a href={listing.url} target="_blank" rel="noreferrer">
+							Otwórz na portalu
+							<ArrowRightIcon data-icon="inline-end" />
+						</a>
+					</Button>
+				</div>
 			</CardFooter>
 		</Card>
 	);

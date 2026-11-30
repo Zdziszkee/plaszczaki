@@ -17,6 +17,7 @@ import {
 	type ListingFilters,
 	sanitizeListingFilters,
 } from "#/lib/listing-filter-types";
+import { type MapSearch, parseMapSearch } from "#/lib/map-search";
 import { sanitizeRcnFilters } from "#/lib/rcn-filters";
 import { DEFAULT_RCN_FILTERS, type RcnMapFilters } from "#/lib/rcn-types";
 
@@ -25,6 +26,8 @@ import { DEFAULT_RCN_FILTERS, type RcnMapFilters } from "#/lib/rcn-types";
 const MapView = lazy(() => import("#/components/map/MapView"));
 
 export const Route = createFileRoute("/map")({
+	validateSearch: (search: Record<string, unknown>): MapSearch =>
+		parseMapSearch(search),
 	head: () => ({
 		meta: [{ title: "Mapa Polski — Plaszczaki" }],
 	}),
@@ -55,6 +58,7 @@ function MapFallback() {
 }
 
 function MapPage() {
+	const { listing: selectedListingId } = Route.useSearch();
 	const [mounted, setMounted] = useState(false);
 	const [toggles, setToggles] = useState<LayerToggles>(DEFAULT_TOGGLES);
 	const [filters, setFilters] = useState<ListingFilters>({});
@@ -149,6 +153,7 @@ function MapPage() {
 						filters={filters}
 						rcnFilters={rcnFilters}
 						totalAll={stats?.total ?? 0}
+						selectedListingId={selectedListingId}
 					/>
 				</Suspense>
 			) : (

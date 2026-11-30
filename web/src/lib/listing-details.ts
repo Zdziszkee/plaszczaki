@@ -59,6 +59,8 @@ export type ListingDetails = {
 	district: string | null;
 	street: string | null;
 	addressText: string | null;
+	lat: number | null;
+	lng: number | null;
 	images: string[];
 	sellerType: string | null;
 	sellerName: string | null;

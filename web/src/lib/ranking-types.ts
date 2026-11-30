@@ -84,6 +84,9 @@ export type RankingGeoSignals = {
 	lake: number | null;
 	river: number | null;
 	forest: number | null;
+	/** Optional for signals-v2 rows produced before station names were stored. */
+	rail_station_name?: string | null;
+	tram_stop_name?: string | null;
 };
 
 /** JSON payload written by the scraper. v1 remains readable during migration. */

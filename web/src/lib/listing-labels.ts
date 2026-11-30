@@ -92,9 +92,10 @@ export const OWNERSHIP_LABELS: Record<string, string> = {
 	full_ownership: "pełna własność",
 	limited_ownership: "ograniczona własność",
 	share: "udział",
-	usufruct: "użytek wieczysty",
+	usufruct: "użytkowanie",
 	wieczyste_uzytkowanie: "użytek wieczysty",
 	uzytkowanie_wieczyste: "użytek wieczysty",
+	cooperative: "spółdzielcze",
 	spoldzielcze_wlasnosciowe: "spółdzielcze własnościowe",
 	spoldzielcze_wlasnosciowe_z_kw: "spółdzielcze własnościowe z KW",
 	wlasnosc_z_kw: "własność z KW",
@@ -121,6 +122,7 @@ export const SECURITY_LABELS: Record<string, string> = {
 	security_doors: "drzwi ochronne",
 	security_guard: "ochrona",
 	security_shutters: "role ochronne",
+	window_grilles: "kraty w oknach",
 	"24_7": "całodobowa ochrona",
 };
 

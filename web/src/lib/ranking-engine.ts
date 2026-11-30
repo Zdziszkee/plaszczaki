@@ -527,7 +527,7 @@ function mergedLegacySignals(
 	return result;
 }
 
-function listingSignalValue(
+export function getListingSignalValue(
 	listing: RankingListing,
 	code: string,
 ): number | null {
@@ -544,8 +544,24 @@ function listingSignalValue(
 	return candidates.length > 0 ? Math.max(...candidates) : null;
 }
 
+export function getListingPenaltyValue(
+	listing: RankingListing,
+	code: string,
+): number | null {
+	const penalties = mergedLegacySignals(
+		listing.scoreSignals,
+		listing.propertyType,
+	).penalties;
+	return signalValue(penalties, code);
+}
+
+type RankingGeoDistanceCode = Exclude<
+	keyof RankingGeoSignals,
+	"rail_station_name" | "tram_stop_name"
+>;
+
 const LEGACY_DISTANCE_FALLBACKS: Readonly<
-	Record<keyof RankingGeoSignals, readonly [string, number, number]>
+	Record<RankingGeoDistanceCode, readonly [string, number, number]>
 > = {
 	rail_station: ["station", 3, 7],
 	tram_stop: ["commute", 0.3, 2.7],
@@ -556,7 +572,7 @@ const LEGACY_DISTANCE_FALLBACKS: Readonly<
 
 function listingGeoDistance(
 	listing: RankingListing,
-	code: keyof RankingGeoSignals,
+	code: RankingGeoDistanceCode,
 ): number | null {
 	const geo = listing.scoreSignals?.geo;
 	const direct = finiteNumber(geo?.[code]);
@@ -566,7 +582,7 @@ function listingGeoDistance(
 	// monotonic curve; text-only evidence cannot provide an exact distance.
 	const [signalCode, fullDistance, decayRange] =
 		LEGACY_DISTANCE_FALLBACKS[code];
-	const value = listingSignalValue(listing, signalCode);
+	const value = getListingSignalValue(listing, signalCode);
 	return value === null || value >= 1
 		? null
 		: fullDistance + (1 - value) * decayRange;
@@ -859,7 +875,7 @@ function ruleValue(
 	>,
 ): number | boolean | string | null {
 	if ("signal" in condition) {
-		return listingSignalValue(listing, condition.signal);
+		return getListingSignalValue(listing, condition.signal);
 	}
 	return signalValue(profileSignals?.penalties, condition.penalty);
 }
@@ -995,7 +1011,7 @@ function scoreListingWithConfig(
 						: listingGeoDistance(listing, distanceCode),
 					distanceCode,
 				)
-			: listingSignalValue(listing, signal.code);
+			: getListingSignalValue(listing, signal.code);
 		if (rawValue === null && weight > 0 && budget > 0)
 			missing.push(signal.label);
 		const points = roundPoints(

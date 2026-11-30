@@ -148,8 +148,12 @@ attributes and the beginning of its description.
 sliders cover railway stations, tram stops, lakes/reservoirs, rivers/streams, forests
 and the selected Kraków or Katowice city centre. Category weights and distance weights
 are redistributed live and always total 100%. Hard filters and detailed attribute
-weights remain available in collapsible sections. Presets are stored in SQLite and
-can be activated, exported or imported; legacy profile presets are migrated on read.
+weights remain available in collapsible sections. Each result card also shows the raw
+distance facts behind the sliders, station/tram names where available, and structured
+or text-evidenced property attributes. Clicking a card image/title or “Pokaż na mapie”
+opens `/map?listing=<id>`, flies to the listing and opens its popup; the source portal
+link remains secondary. Presets are stored in SQLite and can be activated, exported or
+imported; legacy profile presets are migrated on read.
 
 The Python sidecar only extracts versioned `listing.score_signals`. The TanStack Start
 app owns the universal ranking specification, score calculation, presets and live
@@ -161,8 +165,9 @@ uv run --directory scraper python -m plaszczaki_scraper geodata --part nature --
 uv run --directory scraper python -m plaszczaki_scraper signals
 ```
 
-`signals-v2` stores raw geo distances shared by all property types. Existing
-`signals-v1` rows remain scoreable while the backfill runs.
+`signals-v2` stores raw geo distances and optional nearest railway/tram names shared
+by all property types. Existing `signals-v1` rows remain scoreable while the backfill
+runs; exact geo facts show as unavailable until raw `signals-v2` data is present.
 
 ### Database
 
