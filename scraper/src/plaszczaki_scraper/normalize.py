@@ -106,32 +106,62 @@ def _clean_number(raw: str) -> tuple[str, str]:
     return number.group(0).strip(), multiplier
 
 
+def _number_amount(raw: str) -> float | None:
+    """Read a (possibly decimal) amount, distinguishing separators from grouping.
+
+    Sources mix ``4 232 933,69 zł`` with JSON-LD numbers such as ``4232933.69``.
+    A lone dot/comma followed by one or two digits is a decimal separator;
+    anything else (``1.200.000``, ``1,200,000``) is thousands grouping.
+    """
+    compact = raw.replace(" ", "").replace("\u00a0", "")
+    if not compact:
+        return None
+
+    dot = compact.rfind(".")
+    comma = compact.rfind(",")
+    decimal = ""
+    if dot != -1 and comma != -1:
+        decimal = "." if dot > comma else ","
+    elif comma != -1 and compact.count(",") == 1 and 1 <= len(compact) - comma - 1 <= 2:
+        decimal = ","
+    elif dot != -1 and compact.count(".") == 1 and 1 <= len(compact) - dot - 1 <= 2:
+        decimal = "."
+
+    if decimal == ".":
+        compact = compact.replace(",", "")
+    elif decimal == ",":
+        compact = compact.replace(".", "").replace(",", ".")
+    else:
+        compact = re.sub(r"[^0-9]", "", compact)
+
+    try:
+        return float(compact)
+    except ValueError:
+        return None
+
+
 def parse_price(value: Any) -> int | None:
-    """Parse a Polish price string into whole PLN."""
+    """Parse a Polish price string into whole PLN, keeping decimal fractions."""
     if value is None:
         return None
     if isinstance(value, int):
         return value if value > 0 else None
     if isinstance(value, float):
-        return int(value) if value > 0 else None
+        return int(value + 0.5) if value > 0 else None
 
     raw, multiplier = _clean_number(str(value))
     if not raw:
         return None
 
+    amount = _number_amount(raw)
+    if amount is None:
+        return None
     if multiplier == "mln":
-        normalized = raw.replace(" ", "").replace(".", "").replace(",", ".")
-        try:
-            amount = float(normalized) * 1_000_000
-        except ValueError:
-            return None
-    else:
-        normalized = re.sub(r"[^0-9]", "", raw)
-        if not normalized:
-            return None
-        amount = int(normalized) * (1000 if multiplier == "tys" else 1)
+        amount *= 1_000_000
+    elif multiplier == "tys":
+        amount *= 1_000
 
-    result = round(amount)
+    result = int(amount + 0.5)
     return result if result > 0 else None
 
 

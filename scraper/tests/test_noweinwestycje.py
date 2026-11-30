@@ -80,7 +80,7 @@ def test_parse_detail_fixture() -> None:
     assert detail.market == "primary"
     assert detail.price_kind == "starting"
     assert detail.price_pln == 423864
-    assert detail.price_per_m2_pln == 14259
+    assert detail.price_per_m2_pln == 14260
     assert detail.area_m2 == 25.23
     assert detail.build_year == 2027
     assert detail.voivodeship == "malopolskie"

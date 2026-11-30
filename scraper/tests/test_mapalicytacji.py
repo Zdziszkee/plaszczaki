@@ -224,6 +224,41 @@ def test_detail_handles_json_ld_list_and_main_entity_nesting() -> None:
     )
 
 
+def test_detail_keeps_grosze_out_of_the_zloty_digits() -> None:
+    """The portal prints grosze after a comma; they must not become new digits."""
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {"@type": "RealEstateListing", "name": "działki", "description": "Opis",
+       "offers": {"@type": "Offer", "price": 4232933.69},
+       "about": {"@type": "LandParcel",
+         "address": {"postalCode": "32-020", "addressLocality": "Wieliczka",
+                     "addressRegion": "małopolskie"},
+         "geo": {"latitude": 49.989, "longitude": 20.052}}}
+      </script>
+    </head><body>
+      <h1>Działki ewidencyjne</h1>
+      <div class="detail"><div class="info"><table>
+        <tr><td>Cena wywołania</td><td>4 232 933,69 zł — 100 zł/m²</td></tr>
+        <tr><td>Suma oszacowania</td><td>5 643 911,58 zł</td></tr>
+      </table></div></div>
+    </body></html>
+    """
+    summary = Listing(
+        source_id="mapalicytacji",
+        external_id="93066",
+        url="https://mapalicytacji.pl/licytacja/93066/dzialki",
+        title=None,
+        offer_type="auction",
+    )
+
+    detail = _adapter().parse_detail(html, summary)
+
+    assert detail.price_pln == 4_232_934
+    assert detail.extra["mapalicytacji"]["estimated_price_pln"] == 5_643_912
+    assert detail.extra["mapalicytacji"]["starting_price_text"].startswith("4 232 933,69")
+
+
 def test_detail_keeps_out_of_scope_listing_with_its_own_voivodeship() -> None:
     html = """
     <html><head>

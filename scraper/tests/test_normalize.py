@@ -21,6 +21,13 @@ from plaszczaki_scraper.normalize import (
         ("1,2 mln zł", 1_200_000),
         ("120 tys. zł", 120_000),
         ("12 300 zł/m²", 12_300),
+        # grosze must not be folded into the złoty digits
+        ("4 232 933,69 zł", 4_232_934),
+        ("5 643 911,58 zł", 5_643_912),
+        ("1.234.567,89 zł", 1_234_568),
+        ("4232933.69", 4_232_934),
+        ("4,00 zł", 4),
+        ("120,5 tys. zł", 120_500),
         (854727, 854727),
         ("Zapytaj o cenę", None),
         ("do negocjacji", None),
