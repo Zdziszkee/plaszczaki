@@ -55,6 +55,7 @@ type LatestRunRow = {
 	finished_at: number | null;
 	status: string;
 	error: string | null;
+	stats: string | null;
 	trace: string | null;
 	worker_id: string | null;
 	heartbeat_at: number | null;
@@ -165,7 +166,7 @@ function latestRuns(): LatestRunRow[] {
 			FROM scraper_run AS r
 		)
 		SELECT source_id, mode, lane, region_ids, offer_types, started_at,
-		       finished_at, status, error, worker_id, heartbeat_at,
+		       finished_at, status, error, stats, worker_id, heartbeat_at,
 		       substr(trace, 1, 6000) AS trace
 		FROM ranked
 		WHERE latest_rank = 1
@@ -228,6 +229,50 @@ function emptyAggregate(): ScraperSourceRunAggregate {
 	};
 }
 
+const BLOCKER_PROBLEMS: Record<string, string> = {
+	spa: "Strona działa jako aplikacja SPA — ogłoszenia nie są w HTML i nie ma publicznego API.",
+	waf: "Źródło blokuje automatyczny dostęp (WAF / anty-bot).",
+	duplicate:
+		"Źródło nie jest samodzielnym zbiorem ogłoszeń (duplikat lub feed informacyjny).",
+	robots: "Dostęp blokuje robots.txt.",
+};
+
+function catalogProblem(catalog: CatalogRow): string | null {
+	if (catalog.catalogStatus === "blocked")
+		return (
+			BLOCKER_PROBLEMS[catalog.blocker] ??
+			"Źródło jest zablokowane przez adapter lub robots.txt."
+		);
+	if (catalog.catalogStatus === "excluded")
+		return (
+			BLOCKER_PROBLEMS[catalog.blocker] ??
+			"Źródło jest poza zakresem scrapowania."
+		);
+	if (catalog.catalogStatus === "planned")
+		return "Źródło jest zaplanowane — adapter nie jest jeszcze gotowy.";
+	return null;
+}
+
+function runReason(run: LatestRunRow): string | null {
+	const error = run.error?.trim();
+	if (error) return error;
+	const stats = statsValue(run.stats);
+	const parts: string[] = [];
+	if (stats.details_failed) {
+		const attempted = stats.details_attempted || stats.details_failed;
+		parts.push(`${stats.details_failed}/${attempted} szczegółów nie pobrano`);
+	}
+	if (stats.search_http_errors)
+		parts.push(`${stats.search_http_errors} błędów HTTP wyszukiwania`);
+	if (stats.search_parse_errors)
+		parts.push(`${stats.search_parse_errors} błędów parsowania wyszukiwania`);
+	if (stats.skipped_robots)
+		parts.push(`${stats.skipped_robots} adresów pominiętych przez robots.txt`);
+	if (stats.blocked_requests)
+		parts.push(`${stats.blocked_requests} zablokowanych żądań`);
+	return parts.length > 0 ? parts.join("; ") : null;
+}
+
 function sourceStatus(
 	catalog: CatalogRow,
 	state: StateRow | undefined,
@@ -240,12 +285,12 @@ function sourceStatus(
 		catalog.configEnabled &&
 		catalog.catalogStatus === "implemented";
 	if (!catalog.catalogPresent) problems.push("Źródło zniknęło z katalogu.");
-	if (!catalog.configEnabled)
+	const parked = catalogProblem(catalog);
+	if (parked) {
+		problems.push(parked);
+	} else if (!catalog.configEnabled) {
 		problems.push("Źródło jest wyłączone w konfiguracji.");
-	if (catalog.catalogStatus === "blocked")
-		problems.push("Źródło jest zablokowane przez adapter lub robots.txt.");
-	if (catalog.catalogStatus === "excluded")
-		problems.push("Źródło jest poza zakresem scrapowania.");
+	}
 	if (!enabled) return { status: "disabled", problems };
 
 	const running = latestRunsByMode.filter((run) => run.status === "running");
@@ -272,13 +317,13 @@ function sourceStatus(
 		.sort((a, b) => b.started_at - a.started_at)[0];
 	if (latest?.status === "failed" || latest?.status === "blocked") {
 		problems.push(
-			latest.error?.trim() || "Ostatnie uruchomienie zakończyło się błędem.",
+			runReason(latest) ?? "Ostatnie uruchomienie zakończyło się błędem.",
 		);
 		return { status: "error", problems };
 	}
 	if (latest?.status === "partial") {
 		problems.push(
-			latest.error?.trim() || "Ostatnie uruchomienie zakończyło się częściowo.",
+			runReason(latest) ?? "Ostatnie uruchomienie zakończyło się częściowo.",
 		);
 	}
 

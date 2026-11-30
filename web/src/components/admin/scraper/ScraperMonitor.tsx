@@ -136,6 +136,8 @@ function matchesQuery(source: ScraperSourceMonitor, query: string): boolean {
 		source.status,
 		source.lastError ?? "",
 		source.lastTrace ?? "",
+		source.blocker,
+		source.notes,
 		...source.problems,
 	]
 		.join(" ")
@@ -776,6 +778,11 @@ function SourceRow({
 									<pre className="mt-2 max-h-48 overflow-auto rounded-md border border-border bg-background/60 p-2 text-[10px] whitespace-pre-wrap break-words">
 										{source.lastError}
 									</pre>
+								)}
+								{source.notes && source.catalogStatus !== "implemented" && (
+									<p className="mt-2 text-[10px] text-muted-foreground">
+										<span className="font-medium">Notatka:</span> {source.notes}
+									</p>
 								)}
 								{source.lastTrace && (
 									<details open className="mt-2">
