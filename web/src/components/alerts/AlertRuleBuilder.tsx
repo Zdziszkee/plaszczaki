@@ -1,29 +1,19 @@
-import {
-	BracesIcon,
-	CircleAlertIcon,
-	CornerDownRightIcon,
-	MapPinIcon,
-	PlusIcon,
-	Trash2Icon,
-} from "lucide-react";
+import { MapPinIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { NativeSelect } from "#/components/alerts/native-select";
 import {
-	appendNode,
+	appendCondition,
 	applyConditionField,
 	applyConditionOperator,
 	CITY_CENTRES,
 	countConditions,
 	createConditionNode,
-	createGroupNode,
 	DEFAULT_RADIUS,
-	GROUP_OPERATOR_LABELS,
 	OPERATOR_LABELS,
 	pluralPl,
 	RELATIVE_DATE_UNIT_LABELS,
-	removeNode,
+	removeCondition,
 	toNumber,
 	updateCondition,
-	updateGroup,
 } from "#/components/alerts/rule-utils";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -36,7 +26,6 @@ import type {
 	AlertCondition,
 	AlertDefinition,
 	AlertFieldDefinition,
-	AlertGroup,
 	AlertOperator,
 	AlertRadiusValue,
 	AlertRelativeDateValue,
@@ -46,17 +35,6 @@ import { cn } from "#/lib/utils";
 type RuleBuilderProps = {
 	definition: AlertDefinition;
 	onChange: (definition: AlertDefinition) => void;
-};
-
-type GroupViewProps = {
-	group: AlertGroup;
-	isRoot: boolean;
-	depth: number;
-	onAddCondition: (groupId: string) => void;
-	onAddGroup: (groupId: string, operator: AlertGroup["operator"]) => void;
-	onRemove: (nodeId: string) => void;
-	onGroupChange: (group: AlertGroup) => void;
-	onConditionChange: (condition: AlertCondition) => void;
 };
 
 const INPUT_GRID =
@@ -542,90 +520,6 @@ function ConditionValueEditor({
 	);
 }
 
-function GroupHeader({
-	group,
-	isRoot,
-	onChange,
-	onAddCondition,
-	onAddGroup,
-	onRemove,
-}: {
-	group: AlertGroup;
-	isRoot: boolean;
-	onChange: (operator: AlertGroup["operator"]) => void;
-	onAddCondition: () => void;
-	onAddGroup: () => void;
-	onRemove: () => void;
-}) {
-	const notFull = group.operator === "not" && group.children.length >= 1;
-	return (
-		<div className="flex flex-col gap-2">
-			<div className="flex flex-wrap items-center gap-2">
-				<Badge variant="outline" className="font-mono text-[10px]">
-					{isRoot ? "REGUŁA" : "GRUPA"}
-				</Badge>
-				<NativeSelect
-					value={group.operator}
-					onChange={(event) =>
-						onChange(event.target.value as AlertGroup["operator"])
-					}
-					aria-label="Operator grupy"
-					className="h-8 w-auto min-w-44 text-xs"
-				>
-					<option value="and">{GROUP_OPERATOR_LABELS.and}</option>
-					<option value="or">{GROUP_OPERATOR_LABELS.or}</option>
-					<option value="not">{GROUP_OPERATOR_LABELS.not}</option>
-				</NativeSelect>
-				<span className="text-xs text-muted-foreground">
-					{group.children.length === 0
-						? "brak elementów"
-						: `${group.children.length} ${pluralPl(group.children.length, "element", "elementy", "elementów")}`}
-				</span>
-				<div className="ml-auto flex flex-wrap items-center gap-1.5">
-					<Button
-						type="button"
-						variant="outline"
-						size="xs"
-						onClick={onAddCondition}
-						disabled={notFull}
-					>
-						<PlusIcon data-icon="inline-start" />
-						Warunek
-					</Button>
-					<Button
-						type="button"
-						variant="outline"
-						size="xs"
-						onClick={onAddGroup}
-						disabled={notFull}
-					>
-						<BracesIcon data-icon="inline-start" />
-						Grupa
-					</Button>
-					{!isRoot && (
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon-xs"
-							onClick={onRemove}
-							aria-label="Usuń grupę"
-							title="Usuń grupę"
-						>
-							<Trash2Icon />
-						</Button>
-					)}
-				</div>
-			</div>
-			{group.operator === "not" && group.children.length !== 1 && (
-				<p className="flex items-center gap-1.5 text-xs text-destructive">
-					<CircleAlertIcon className="size-3.5" />
-					Grupa NIE wymaga dokładnie jednego elementu.
-				</p>
-			)}
-		</div>
-	);
-}
-
 function ConditionRow({
 	condition,
 	onChange,
@@ -701,137 +595,72 @@ function ConditionRow({
 	);
 }
 
-function GroupView({
-	group,
-	isRoot,
-	depth,
-	onAddCondition,
-	onAddGroup,
-	onRemove,
-	onGroupChange,
-	onConditionChange,
-}: GroupViewProps) {
-	return (
-		<div
-			className={cn(
-				"flex flex-col gap-3",
-				!isRoot && "rounded-lg border border-border/70 bg-muted/20 p-3",
-			)}
-		>
-			<GroupHeader
-				group={group}
-				isRoot={isRoot}
-				onChange={(operator) => onGroupChange({ ...group, operator })}
-				onAddCondition={() => onAddCondition(group.id)}
-				onAddGroup={() => onAddGroup(group.id, "and")}
-				onRemove={() => onRemove(group.id)}
-			/>
-			{group.children.length > 0 && <Separator />}
-			<div className="flex flex-col gap-3">
-				{group.children.map((child) => (
-					<div key={child.id} className="flex gap-2">
-						<CornerDownRightIcon className="mt-2.5 size-4 shrink-0 text-muted-foreground/70" />
-						<div className="min-w-0 flex-1">
-							{child.type === "condition" ? (
-								<ConditionRow
-									condition={child}
-									onChange={(condition) => onConditionChange(condition)}
-									onRemove={() => onRemove(child.id)}
-								/>
-							) : (
-								<GroupView
-									group={child}
-									isRoot={false}
-									depth={depth + 1}
-									onAddCondition={onAddCondition}
-									onAddGroup={onAddGroup}
-									onRemove={onRemove}
-									onGroupChange={onGroupChange}
-									onConditionChange={onConditionChange}
-								/>
-							)}
-						</div>
-					</div>
-				))}
-				{group.children.length === 0 && (
-					<div className="rounded-md border border-dashed border-border/70 px-4 py-6 text-center">
-						<p className="text-sm text-muted-foreground">
-							Ten poziom nie ma jeszcze warunków.
-						</p>
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							className="mt-3"
-							onClick={() => onAddCondition(group.id)}
-						>
-							<PlusIcon data-icon="inline-start" />
-							Dodaj pierwszy warunek
-						</Button>
-					</div>
-				)}
-			</div>
-		</div>
-	);
-}
-
 export default function AlertRuleBuilder({
 	definition,
 	onChange,
 }: RuleBuilderProps) {
-	const totalConditions = countConditions(definition.root);
-	const updateRoot = (root: AlertGroup) => onChange({ ...definition, root });
+	const totalConditions = countConditions(definition);
 
-	const handleAddCondition = (groupId: string) => {
-		updateRoot(appendNode(definition.root, groupId, createConditionNode()));
-	};
-
-	const handleAddGroup = (
-		groupId: string,
-		operator: AlertGroup["operator"],
-	) => {
-		updateRoot(appendNode(definition.root, groupId, createGroupNode(operator)));
-	};
-
-	const handleRemove = (nodeId: string) => {
-		updateRoot(removeNode(definition.root, nodeId));
-	};
-
-	const handleGroupChange = (group: AlertGroup) => {
-		if (group.operator === "not" && group.children.length === 0) {
-			updateRoot(
-				updateGroup(definition.root, group.id, (current) => ({
-					...current,
-					operator: "not",
-					children: [createConditionNode()],
-				})),
-			);
-			return;
-		}
-		updateRoot(
-			updateGroup(definition.root, group.id, () => ({
-				...group,
-				id: group.id,
-			})),
-		);
+	const handleAddCondition = () => {
+		onChange(appendCondition(definition, createConditionNode()));
 	};
 
 	const handleConditionChange = (condition: AlertCondition) => {
-		updateRoot(updateCondition(definition.root, condition.id, () => condition));
+		onChange(updateCondition(definition, condition.id, () => condition));
+	};
+
+	const handleRemoveCondition = (conditionId: string) => {
+		onChange(removeCondition(definition, conditionId));
 	};
 
 	return (
 		<div className="flex flex-col gap-3">
-			<GroupView
-				group={definition.root}
-				isRoot
-				depth={1}
-				onAddCondition={handleAddCondition}
-				onAddGroup={handleAddGroup}
-				onRemove={handleRemove}
-				onGroupChange={handleGroupChange}
-				onConditionChange={handleConditionChange}
-			/>
+			<div className="flex flex-wrap items-center gap-2">
+				<Badge variant="outline" className="font-mono text-[10px]">
+					REGUŁA
+				</Badge>
+				<span className="text-xs text-muted-foreground">
+					Wszystkie warunki muszą być spełnione.
+				</span>
+				<Button
+					type="button"
+					variant="outline"
+					size="xs"
+					className="ml-auto"
+					onClick={handleAddCondition}
+				>
+					<PlusIcon data-icon="inline-start" />
+					Warunek
+				</Button>
+			</div>
+			{definition.conditions.length > 0 && <Separator />}
+			<div className="flex flex-col gap-3">
+				{definition.conditions.map((condition) => (
+					<ConditionRow
+						key={condition.id}
+						condition={condition}
+						onChange={handleConditionChange}
+						onRemove={() => handleRemoveCondition(condition.id)}
+					/>
+				))}
+			</div>
+			{definition.conditions.length === 0 && (
+				<div className="rounded-md border border-dashed border-border/70 px-4 py-6 text-center">
+					<p className="text-sm text-muted-foreground">
+						Ta reguła nie ma jeszcze warunków.
+					</p>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						className="mt-3"
+						onClick={handleAddCondition}
+					>
+						<PlusIcon data-icon="inline-start" />
+						Dodaj pierwszy warunek
+					</Button>
+				</div>
+			)}
 			<p className="text-xs text-muted-foreground">
 				Łącznie {totalConditions}{" "}
 				{pluralPl(totalConditions, "warunek", "warunki", "warunków")}.

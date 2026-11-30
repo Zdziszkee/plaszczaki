@@ -7,7 +7,6 @@ import type {
 	AlertFieldDefinition,
 	AlertFieldKind,
 	AlertFieldOption,
-	AlertGroup,
 	AlertOperator,
 } from "#/lib/alert-types";
 import {
@@ -673,22 +672,10 @@ export function createCondition(fieldId = "offerType"): AlertCondition {
 	};
 }
 
-/** Build an empty group. NOT groups are expected to get exactly one child. */
-export function createGroup(
-	operator: "and" | "or" | "not" = "and",
-): AlertGroup {
-	return {
-		id: nextNodeId("group"),
-		type: "group",
-		operator,
-		children: [],
-	};
-}
-
-/** The default rule: version 1 with an empty AND root. */
+/** The default rule: version 1 with no conditions. */
 export function defaultAlertDefinition(): AlertDefinition {
 	return {
 		version: 1,
-		root: createGroup("and"),
+		conditions: [],
 	};
 }

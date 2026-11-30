@@ -10,15 +10,12 @@ import {
 	ALERT_FIELD_GROUPS,
 	ALERT_FIELDS,
 	createCondition,
-	createGroup,
 	defaultAlertDefinition,
 	getAlertField,
 } from "./alert-fields";
 import type {
 	AlertCondition,
 	AlertDefinition,
-	AlertGroup,
-	AlertNode,
 	AlertOperator,
 	AlertValue,
 } from "./alert-types";
@@ -158,30 +155,15 @@ function condition(
 	};
 }
 
-let groupSequence = 0;
-
-function group(
-	operator: "and" | "or" | "not",
-	children: AlertNode[] = [],
-): AlertGroup {
-	groupSequence += 1;
-	return { id: `g-${groupSequence}`, type: "group", operator, children };
+/** A rule is a flat conjunction: every condition must match. */
+function rule(
+	...nodes: Array<AlertCondition | AlertCondition[]>
+): AlertDefinition {
+	return { version: 1, conditions: nodes.flat() };
 }
 
-function rule(root: AlertGroup): AlertDefinition {
-	return { version: 1, root };
-}
-
-function and(...children: AlertNode[]): AlertGroup {
-	return group("and", children);
-}
-
-function or(...children: AlertNode[]): AlertGroup {
-	return group("or", children);
-}
-
-function not(child: AlertNode): AlertGroup {
-	return group("not", [child]);
+function and(...children: AlertCondition[]): AlertCondition[] {
+	return children;
 }
 
 describe("alert field catalog", () => {
@@ -258,20 +240,14 @@ describe("alert field catalog", () => {
 		expect(createCondition("parking").operator).toBe("contains");
 		expect(createCondition("distanceFromPoint").operator).toBe("withinRadius");
 
-		const empty = createGroup();
-		expect(empty.operator).toBe("and");
-		expect(empty.children).toEqual([]);
-		expect(createGroup("not").operator).toBe("not");
-
 		const definition = defaultAlertDefinition();
 		expect(definition.version).toBe(1);
-		expect(definition.root.operator).toBe("and");
-		expect(definition.root.children).toEqual([]);
+		expect(definition.conditions).toEqual([]);
 	});
 });
 
 describe("alert matching semantics", () => {
-	it("combines AND, OR and NOT groups", () => {
+	it("requires every condition to match", () => {
 		expect(
 			matchesAlert(
 				rule(
@@ -297,26 +273,18 @@ describe("alert matching semantics", () => {
 		expect(
 			matchesAlert(
 				rule(
-					or(
-						condition("offerType", "eq", "rent"),
-						condition("city", "eq", "Kraków"),
-					),
+					condition("offerType", "eq", "sale"),
+					condition("city", "eq", "Kraków"),
 				),
 				listing(),
 			),
 		).toBe(true);
-		expect(
-			matchesAlert(rule(not(condition("offerType", "eq", "rent"))), listing()),
-		).toBe(true);
-		expect(
-			matchesAlert(rule(not(condition("offerType", "eq", "sale"))), listing()),
-		).toBe(false);
 	});
 
-	it("treats empty AND/OR groups as false", () => {
+	it("treats a rule without conditions as false", () => {
 		expect(matchesAlert(rule(and()), listing())).toBe(false);
-		expect(matchesAlert(rule(or()), listing())).toBe(false);
-		expect(defaultAlertDefinition().root.children).toEqual([]);
+		expect(matchesAlert(rule(), listing())).toBe(false);
+		expect(defaultAlertDefinition().conditions).toEqual([]);
 		expect(matchesAlert(defaultAlertDefinition(), listing())).toBe(false);
 	});
 
@@ -724,24 +692,21 @@ describe("alert description and field extraction", () => {
 		expect(summarizeAlert(definition)).toBe(description);
 	});
 
-	it("describes nested OR/NOT and relative/radius conditions", () => {
+	it("describes conjunction with relative/radius conditions", () => {
 		const definition = rule(
-			or(
-				not(condition("offerType", "eq", "rent")),
-				condition("publishedAt", "inLast", { amount: 3, unit: "days" }),
-				condition("distanceFromPoint", "withinRadius", {
-					lat: 50.0614,
-					lng: 19.9366,
-					radiusKm: 2,
-					label: "Kraków",
-				}),
-			),
+			condition("offerType", "neq", "rent"),
+			condition("publishedAt", "inLast", { amount: 3, unit: "days" }),
+			condition("distanceFromPoint", "withinRadius", {
+				lat: 50.0614,
+				lng: 19.9366,
+				radiusKm: 2,
+				label: "Kraków",
+			}),
 		);
 		const description = describeAlert(definition);
-		expect(description).toContain("nie (");
 		expect(description).toContain("w ostatnich 3 dni");
 		expect(description).toContain("2 km");
-		expect(description).toContain(" lub ");
+		expect(description).toContain(" i ");
 	});
 
 	it("truncates long descriptions", () => {

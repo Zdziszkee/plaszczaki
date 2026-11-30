@@ -1,6 +1,5 @@
 import {
 	createCondition,
-	createGroup,
 	defaultAlertDefinition,
 	getAlertField,
 } from "#/lib/alert-fields";
@@ -8,20 +7,10 @@ import type {
 	AlertCondition,
 	AlertDefinition,
 	AlertFieldDefinition,
-	AlertGroup,
-	AlertNode,
 	AlertOperator,
 	AlertRadiusValue,
 	AlertRelativeDateValue,
 } from "#/lib/alert-types";
-
-export type AlertGroupOperator = AlertGroup["operator"];
-
-export const GROUP_OPERATOR_LABELS: Record<AlertGroupOperator, string> = {
-	and: "WSZYSTKIE (I)",
-	or: "DOWOLNY (LUB)",
-	not: "NIE (NEGACJA)",
-};
 
 export const OPERATOR_LABELS: Record<AlertOperator, string> = {
 	eq: "jest równe",
@@ -131,12 +120,6 @@ export function createConditionNode(fieldId = "pricePln"): AlertCondition {
 	return field
 		? { ...condition, ...defaultConditionValue(field, condition.operator) }
 		: condition;
-}
-
-export function createGroupNode(
-	operator: AlertGroupOperator = "and",
-): AlertGroup {
-	return createGroup(operator);
 }
 
 export function createDefaultDefinition(): AlertDefinition {
@@ -269,91 +252,53 @@ export function applyConditionOperator(
 	};
 }
 
-function mapNode(
-	node: AlertNode,
-	id: string,
-	update: (node: AlertNode) => AlertNode,
-): AlertNode {
-	if (node.id === id) return update(node);
-	if (node.type === "group") {
-		return {
-			...node,
-			children: node.children.map((child) => mapNode(child, id, update)),
-		};
-	}
-	return node;
-}
-
-export function updateNode(
-	root: AlertGroup,
-	id: string,
-	update: (node: AlertNode) => AlertNode,
-): AlertGroup {
-	return mapNode(root, id, update) as AlertGroup;
-}
-
-export function updateGroup(
-	root: AlertGroup,
-	id: string,
-	update: (group: AlertGroup) => AlertGroup,
-): AlertGroup {
-	return updateNode(root, id, (node) =>
-		node.type === "group" ? update(node) : node,
-	) as AlertGroup;
-}
-
 export function updateCondition(
-	root: AlertGroup,
+	definition: AlertDefinition,
 	id: string,
 	update: (condition: AlertCondition) => AlertCondition,
-): AlertGroup {
-	return updateNode(root, id, (node) =>
-		node.type === "condition" ? update(node) : node,
-	) as AlertGroup;
-}
-
-export function appendNode(
-	root: AlertGroup,
-	groupId: string,
-	node: AlertNode,
-): AlertGroup {
-	return updateGroup(root, groupId, (group) => ({
-		...group,
-		children: [...group.children, node],
-	}));
-}
-
-export function removeNode(root: AlertGroup, nodeId: string): AlertGroup {
+): AlertDefinition {
 	return {
-		...root,
-		children: root.children
-			.filter((child) => child.id !== nodeId)
-			.map((child) =>
-				child.type === "group" ? removeNode(child, nodeId) : child,
-			),
+		...definition,
+		conditions: definition.conditions.map((condition) =>
+			condition.id === id ? update(condition) : condition,
+		),
 	};
 }
 
-export function countConditions(node: AlertNode): number {
-	if (node.type === "condition") return 1;
-	return node.children.reduce(
-		(total, child) => total + countConditions(child),
-		0,
-	);
+export function appendCondition(
+	definition: AlertDefinition,
+	condition: AlertCondition,
+): AlertDefinition {
+	return {
+		...definition,
+		conditions: [...definition.conditions, condition],
+	};
 }
 
-function cloneNode(node: AlertNode): AlertNode {
-	if (node.type === "condition") {
-		return { ...node, id: createCondition(node.field).id };
-	}
+export function removeCondition(
+	definition: AlertDefinition,
+	conditionId: string,
+): AlertDefinition {
 	return {
-		...createGroup(node.operator),
-		children: node.children.map(cloneNode),
+		...definition,
+		conditions: definition.conditions.filter(
+			(condition) => condition.id !== conditionId,
+		),
 	};
+}
+
+export function countConditions(definition: AlertDefinition): number {
+	return definition.conditions.length;
 }
 
 export function cloneDefinition(definition: AlertDefinition): AlertDefinition {
-	return { version: 1, root: cloneNode(definition.root) as AlertGroup };
+	return {
+		version: 1,
+		conditions: definition.conditions.map((condition) => ({
+			...condition,
+			id: createCondition(condition.field).id,
+		})),
+	};
 }
 
 export function isConditionComplete(
@@ -406,23 +351,12 @@ export function isConditionComplete(
 }
 
 export function isDefinitionComplete(definition: AlertDefinition): boolean {
-	let complete = true;
-	const visit = (node: AlertNode) => {
-		if (!complete) return;
-		if (node.type === "condition") {
-			if (!isConditionComplete(node, getAlertField(node.field))) {
-				complete = false;
-			}
-			return;
-		}
-		if (node.operator === "not" && node.children.length !== 1) {
-			complete = false;
-			return;
-		}
-		for (const child of node.children) visit(child);
-	};
-	visit(definition.root);
-	return complete && countConditions(definition.root) > 0;
+	return (
+		definition.conditions.length > 0 &&
+		definition.conditions.every((condition) =>
+			isConditionComplete(condition, getAlertField(condition.field)),
+		)
+	);
 }
 
 export function toNumber(value: string): number | undefined {

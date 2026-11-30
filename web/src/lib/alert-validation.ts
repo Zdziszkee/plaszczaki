@@ -4,15 +4,12 @@ import { getAlertField } from "#/lib/alert-fields";
 import type {
 	AlertCondition,
 	AlertDefinition,
-	AlertGroup,
-	AlertNode,
 	AlertOperator,
 	AlertRadiusValue,
 	AlertRelativeDateValue,
 	AlertValue,
 } from "#/lib/alert-types";
 
-export const ALERT_MAX_DEPTH = 6;
 export const ALERT_MAX_CONDITIONS = 80;
 export const ALERT_MAX_STRING_LENGTH = 500;
 export const ALERT_MAX_ARRAY_LENGTH = 50;
@@ -332,60 +329,6 @@ function validateCondition(
 	return condition;
 }
 
-function validateGroup(
-	value: Record<string, unknown>,
-	path: string,
-	depth: number,
-	state: { conditions: number },
-): AlertGroup {
-	assertKnownKeys(value, ["id", "type", "operator", "children"], path);
-	if (depth > ALERT_MAX_DEPTH) {
-		fail(path, `maksymalna głębokość grupy to ${ALERT_MAX_DEPTH}`);
-	}
-	if (value.type !== "group")
-		fail(`${path}.type`, "typ musi mieć wartość group");
-	if (
-		value.operator !== "and" &&
-		value.operator !== "or" &&
-		value.operator !== "not"
-	) {
-		fail(
-			`${path}.operator`,
-			"operator grupy musi mieć wartość and, or lub not",
-		);
-	}
-	if (!Array.isArray(value.children))
-		fail(`${path}.children`, "oczekiwano tablicy");
-	if (value.operator === "not" && value.children.length !== 1) {
-		fail(`${path}.children`, "grupa not musi mieć dokładnie jedno dziecko");
-	}
-	const children: AlertNode[] = value.children.map((child, index) =>
-		validateNode(child, `${path}.children[${index}]`, depth + 1, state),
-	);
-	return {
-		id: normalizeNodeId(value.id, `${path}.id`),
-		type: "group",
-		operator: value.operator,
-		children,
-	};
-}
-
-function validateNode(
-	value: unknown,
-	path: string,
-	depth: number,
-	state: { conditions: number },
-): AlertNode {
-	if (!isRecord(value)) fail(path, "oczekiwano obiektu warunku lub grupy");
-	if (value.type === "group") {
-		return validateGroup(value, path, depth, state);
-	}
-	if (value.type === "condition") {
-		return validateCondition(value, path, state);
-	}
-	fail(`${path}.type`, "typ musi mieć wartość condition lub group");
-}
-
 /**
  * Validate and normalize an untrusted alert definition.
  *
@@ -394,14 +337,18 @@ function validateNode(
  */
 export function validateAlertDefinition(value: unknown): AlertDefinition {
 	if (!isRecord(value)) fail("definition", "definicja musi być obiektem");
-	assertKnownKeys(value, ["version", "root"], "definition");
+	assertKnownKeys(value, ["version", "conditions"], "definition");
 	if (value.version !== 1)
 		fail("definition.version", "wersja musi mieć wartość 1");
-	if (!isRecord(value.root)) fail("definition.root", "oczekiwano grupy");
-	const root = validateGroup(value.root, "definition.root", 1, {
-		conditions: 0,
+	if (!Array.isArray(value.conditions))
+		fail("definition.conditions", "oczekiwano tablicy");
+	const state = { conditions: 0 };
+	const conditions = value.conditions.map((condition, index) => {
+		const path = `definition.conditions[${index}]`;
+		if (!isRecord(condition)) fail(path, "oczekiwano obiektu warunku");
+		return validateCondition(condition, path, state);
 	});
-	return { version: 1, root };
+	return { version: 1, conditions };
 }
 
 export function isValidAlertDefinition(value: unknown): boolean {

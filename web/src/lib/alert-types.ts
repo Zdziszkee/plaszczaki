@@ -50,18 +50,9 @@ export type AlertCondition = {
 	valueTo?: string | number | null;
 };
 
-export type AlertGroup = {
-	id: string;
-	type: "group";
-	operator: "and" | "or" | "not";
-	children: AlertNode[];
-};
-
-export type AlertNode = AlertCondition | AlertGroup;
-
 export type AlertDefinition = {
 	version: 1;
-	root: AlertGroup;
+	conditions: AlertCondition[];
 };
 
 export type AlertFieldKind =

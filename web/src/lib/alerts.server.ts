@@ -131,7 +131,7 @@ export async function createAlertRuleData(
 	},
 ): Promise<{ id: number }> {
 	const definition = validateAlertDefinition(input.definition);
-	if (definition.root.children.length === 0) {
+	if (definition.conditions.length === 0) {
 		throw new Error("Dodaj co najmniej jeden warunek.");
 	}
 	const baseline = await currentListingId();
@@ -162,7 +162,7 @@ export async function updateAlertRuleData(
 	},
 ): Promise<{ id: number }> {
 	const definition = validateAlertDefinition(input.definition);
-	if (definition.root.children.length === 0) {
+	if (definition.conditions.length === 0) {
 		throw new Error("Dodaj co najmniej jeden warunek.");
 	}
 	const [existing] = await db

@@ -4,7 +4,6 @@ import { getAlertField } from "#/lib/alert-fields";
 import type {
 	AlertCondition,
 	AlertDefinition,
-	AlertNode,
 	AlertOperator,
 	AlertRadiusValue,
 	AlertRelativeDateValue,
@@ -489,40 +488,25 @@ function evaluateCondition(
 	}
 }
 
-function evaluateNode(
-	node: AlertNode,
-	listing: ListingRecord,
-	nowMs: number,
-): boolean {
-	if (node.type === "condition") {
-		return evaluateCondition(node, listing, nowMs);
-	}
-	if (node.type !== "group") return false;
-
-	if (node.operator === "not") {
-		const child = node.children[0];
-		return child ? !evaluateNode(child, listing, nowMs) : false;
-	}
-	if (node.children.length === 0) return false;
-	if (node.operator === "and") {
-		return node.children.every((child) => evaluateNode(child, listing, nowMs));
-	}
-	if (node.operator === "or") {
-		return node.children.some((child) => evaluateNode(child, listing, nowMs));
-	}
-	return false;
-}
-
 /** Evaluate an alert definition against one canonical listing. */
 export function matchesAlert(
 	definition: AlertDefinition,
 	listing: ListingRecord,
 	now: Date = new Date(),
 ): boolean {
-	if (!definition || definition.version !== 1 || !definition.root) return false;
+	if (
+		!definition ||
+		definition.version !== 1 ||
+		!Array.isArray(definition.conditions) ||
+		definition.conditions.length === 0
+	) {
+		return false;
+	}
 	const time = now.getTime();
 	const nowMs = Number.isFinite(time) ? time : Date.now();
-	return evaluateNode(definition.root, listing, nowMs);
+	return definition.conditions.every((condition) =>
+		evaluateCondition(condition, listing, nowMs),
+	);
 }
 
 const OPERATOR_SYMBOLS: Record<AlertOperator, string> = {
@@ -684,45 +668,21 @@ function describeCondition(condition: AlertCondition): string {
 	}
 }
 
-function describeNode(node: AlertNode, isRoot = false): string {
-	if (node.type === "condition") return describeCondition(node);
-	if (node.type !== "group") return "";
-
-	if (node.operator === "not") {
-		const child = node.children[0];
-		return child ? `nie (${describeNode(child)})` : "nie (brak warunków)";
-	}
-
-	if (node.children.length === 0) return "brak warunków";
-
-	const joiner = node.operator === "or" ? " lub " : " i ";
-	const description = node.children
-		.map((child) => describeNode(child))
-		.join(joiner);
-	return !isRoot && node.children.length > 1 ? `(${description})` : description;
-}
-
 /** Short Polish summary suitable for a rule list or notification. */
 export function describeAlert(definition: AlertDefinition): string {
-	const description = describeNode(definition.root, true).trim();
+	const description = definition.conditions
+		.map((condition) => describeCondition(condition))
+		.join(" i ")
+		.trim();
 	const text = description || "brak warunków";
 	return text.length > 500 ? `${text.slice(0, 499)}…` : text;
 }
 
 export const summarizeAlert = describeAlert;
 
-/** Field IDs referenced by the definition, in traversal order without duplicates. */
+/** Field IDs referenced by the definition, in order without duplicates. */
 export function alertConditionFields(definition: AlertDefinition): string[] {
-	const fields = new Set<string>();
-	const visit = (node: AlertNode) => {
-		if (node.type === "condition") {
-			fields.add(node.field);
-			return;
-		}
-		if (node.type === "group") {
-			for (const child of node.children) visit(child);
-		}
-	};
-	visit(definition.root);
-	return [...fields];
+	return [
+		...new Set(definition.conditions.map((condition) => condition.field)),
+	];
 }

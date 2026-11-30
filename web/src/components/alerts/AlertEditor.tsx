@@ -158,7 +158,7 @@ export default function AlertEditor({
 		}
 	}, [definition]);
 
-	const conditionCount = countConditions(definition.root);
+	const conditionCount = countConditions(definition);
 	const complete = isDefinitionComplete(definition);
 	const lastRun = formatDateTime(rule?.lastRunAt ?? null);
 
@@ -223,7 +223,7 @@ export default function AlertEditor({
 			return;
 		}
 
-		if (normalized.root.children.length === 0) {
+		if (normalized.conditions.length === 0) {
 			setIssues(["Dodaj co najmniej jeden warunek."]);
 			return;
 		}
