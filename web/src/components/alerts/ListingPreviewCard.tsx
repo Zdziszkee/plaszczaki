@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import {
 	BuildingIcon,
+	ExternalLinkIcon,
 	HouseIcon,
 	LandPlotIcon,
 	MapPinIcon,
@@ -32,9 +33,12 @@ function PropertyIcon({ type }: { type: string }) {
 export default function ListingPreviewCard({
 	listing,
 	className,
+	showSourceLink = true,
 }: {
 	listing: ListingPreview;
 	className?: string;
+	/** The inbox renders its own source button, so it hides this inline link. */
+	showSourceLink?: boolean;
 }) {
 	const location = [listing.street, listing.district, listing.city]
 		.filter(Boolean)
@@ -44,16 +48,23 @@ export default function ListingPreviewCard({
 	const price = listing.pricePln ?? listing.rentPln;
 	const propertyLabel =
 		PROPERTY_LABELS[listing.propertyType] ?? listing.propertyType;
+	const title = listing.title ?? "Oferta nieruchomości";
 
 	return (
-		<Link
-			to="/map"
-			search={{ listing: listing.id }}
+		<div
 			className={cn(
-				"group flex gap-3 rounded-lg border border-border/70 bg-card/60 p-3 transition-colors hover:border-primary/40 hover:bg-accent/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+				"group relative flex gap-3 rounded-lg border border-border/70 bg-card/60 p-3 transition-colors hover:border-primary/40 hover:bg-accent/30 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50",
 				className,
 			)}
 		>
+			<Link
+				to="/map"
+				search={{ listing: listing.id }}
+				aria-label={`Pokaż na mapie: ${title}`}
+				className="absolute inset-0 z-10 rounded-lg focus-visible:outline-none"
+			>
+				<span className="sr-only">Pokaż na mapie</span>
+			</Link>
 			<div className="size-20 shrink-0 overflow-hidden rounded-md bg-muted">
 				{listing.image ? (
 					<img
@@ -77,9 +88,7 @@ export default function ListingPreviewCard({
 						{OFFER_LABELS[listing.offerType] ?? listing.offerType}
 					</Badge>
 				</div>
-				<p className="line-clamp-2 text-sm leading-5 font-medium">
-					{listing.title ?? "Oferta nieruchomości"}
-				</p>
+				<p className="line-clamp-2 text-sm leading-5 font-medium">{title}</p>
 				{location && (
 					<p className="flex items-center gap-1 text-xs text-muted-foreground">
 						<MapPinIcon className="size-3 shrink-0" />
@@ -102,10 +111,23 @@ export default function ListingPreviewCard({
 						{listing.rooms !== null ? `${listing.rooms} pok.` : null}
 					</span>
 				</div>
-				<span className="font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
-					{listing.sourceLabel ?? listing.sourceId}
-				</span>
+				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+					<span className="font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
+						{listing.sourceLabel ?? listing.sourceId}
+					</span>
+					{showSourceLink && (
+						<a
+							href={listing.url}
+							target="_blank"
+							rel="noreferrer"
+							className="relative z-20 inline-flex items-center gap-1 font-mono text-[9px] uppercase tracking-[0.12em] text-foreground underline-offset-4 hover:underline"
+						>
+							<ExternalLinkIcon className="size-3" aria-hidden />
+							Otwórz ofertę
+						</a>
+					)}
+				</div>
 			</div>
-		</Link>
+		</div>
 	);
 }

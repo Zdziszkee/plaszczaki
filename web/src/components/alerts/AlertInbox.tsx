@@ -82,7 +82,7 @@ export default function AlertInbox({
 				</div>
 				<CardDescription>
 					Nowe oferty dopasowane do Twoich reguł. Kliknij ofertę, aby zobaczyć
-					ją na mapie.
+					ją na mapie, albo otwórz ją bezpośrednio w źródle.
 				</CardDescription>
 				<div className="flex flex-wrap gap-2">
 					<Button
@@ -150,7 +150,8 @@ export default function AlertInbox({
 							</div>
 							<ListingPreviewCard
 								listing={notification.listing}
-								className="border-0 bg-transparent p-0 hover:bg-transparent"
+								showSourceLink={false}
+								className="border-0 bg-transparent p-0 focus-within:ring-0 hover:bg-transparent"
 							/>
 							<div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
 								<Button
@@ -167,7 +168,7 @@ export default function AlertInbox({
 								<Button
 									asChild
 									size="sm"
-									variant="ghost"
+									variant="outline"
 									className="w-full sm:w-auto"
 								>
 									<a
@@ -176,7 +177,7 @@ export default function AlertInbox({
 										rel="noreferrer"
 									>
 										<ExternalLinkIcon data-icon="inline-start" />
-										Źródło
+										Otwórz ofertę
 									</a>
 								</Button>
 								<Button

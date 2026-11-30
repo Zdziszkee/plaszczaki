@@ -411,7 +411,8 @@ export default function AlertEditor({
 						</div>
 					</div>
 					<CardDescription>
-						Oferty z bazy, które spełniają obecną regułę. Podgląd odświeża się
+						Oferty z bazy, które spełniają obecną regułę. Kliknij ofertę, aby
+						zobaczyć ją na mapie, albo otwórz ją w źródle. Podgląd odświeża się
 						automatycznie po zmianach.
 					</CardDescription>
 				</CardHeader>
