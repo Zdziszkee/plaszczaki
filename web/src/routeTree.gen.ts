@@ -12,6 +12,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as AlertyRouteImport } from './routes/alerty'
+import { Route as AnalizyRouteImport } from './routes/analizy'
+import { Route as AnalyticsRouteImport } from './routes/analytics'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MapRouteImport } from './routes/map'
 import { Route as OfertyRouteImport } from './routes/oferty'
@@ -41,6 +43,16 @@ const AdminRoute = AdminRouteImport.update({
 const AlertyRoute = AlertyRouteImport.update({
   id: '/alerty',
   path: '/alerty',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AnalizyRoute = AnalizyRouteImport.update({
+  id: '/analizy',
+  path: '/analizy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AnalyticsRoute = AnalyticsRouteImport.update({
+  id: '/analytics',
+  path: '/analytics',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -123,6 +135,8 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRouteWithChildren
   '/alerty': typeof AlertyRoute
+  '/analizy': typeof AnalizyRoute
+  '/analytics': typeof AnalyticsRoute
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
@@ -143,6 +157,8 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRouteWithChildren
   '/alerty': typeof AlertyRoute
+  '/analizy': typeof AnalizyRoute
+  '/analytics': typeof AnalyticsRoute
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
@@ -164,6 +180,8 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/admin': typeof AdminRouteWithChildren
   '/alerty': typeof AlertyRoute
+  '/analizy': typeof AnalizyRoute
+  '/analytics': typeof AnalyticsRoute
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
@@ -186,6 +204,8 @@ export interface FileRouteTypes {
     | '/'
     | '/admin'
     | '/alerty'
+    | '/analizy'
+    | '/analytics'
     | '/login'
     | '/map'
     | '/oferty'
@@ -206,6 +226,8 @@ export interface FileRouteTypes {
     | '/'
     | '/admin'
     | '/alerty'
+    | '/analizy'
+    | '/analytics'
     | '/login'
     | '/map'
     | '/oferty'
@@ -226,6 +248,8 @@ export interface FileRouteTypes {
     | '/'
     | '/admin'
     | '/alerty'
+    | '/analizy'
+    | '/analytics'
     | '/login'
     | '/map'
     | '/oferty'
@@ -247,6 +271,8 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRouteWithChildren
   AlertyRoute: typeof AlertyRoute
+  AnalizyRoute: typeof AnalizyRoute
+  AnalyticsRoute: typeof AnalyticsRoute
   LoginRoute: typeof LoginRoute
   MapRoute: typeof MapRoute
   OfertyRoute: typeof OfertyRoute
@@ -278,6 +304,20 @@ declare module '@tanstack/react-router' {
       path: '/alerty'
       fullPath: '/alerty'
       preLoaderRoute: typeof AlertyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/analizy': {
+      id: '/analizy'
+      path: '/analizy'
+      fullPath: '/analizy'
+      preLoaderRoute: typeof AnalizyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/analytics': {
+      id: '/analytics'
+      path: '/analytics'
+      fullPath: '/analytics'
+      preLoaderRoute: typeof AnalyticsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -443,6 +483,8 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRouteWithChildren,
   AlertyRoute: AlertyRoute,
+  AnalizyRoute: AnalizyRoute,
+  AnalyticsRoute: AnalyticsRoute,
   LoginRoute: LoginRoute,
   MapRoute: MapRoute,
   OfertyRoute: OfertyRoute,

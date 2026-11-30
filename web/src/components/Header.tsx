@@ -1,5 +1,6 @@
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import {
+	BarChart3Icon,
 	BellRingIcon,
 	CircleUserRoundIcon,
 	HomeIcon,
@@ -25,6 +26,7 @@ import ThemeToggle from "./ThemeToggle";
 const NAV_LINKS = [
 	{ to: "/", label: "Start", exact: true, icon: HomeIcon },
 	{ to: "/map", label: "Mapa", exact: false, icon: MapIcon },
+	{ to: "/analizy", label: "Analizy", exact: false, icon: BarChart3Icon },
 	{ to: "/alerty", label: "Alerty", exact: false, icon: BellRingIcon },
 ] as const;
 

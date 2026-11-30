@@ -181,6 +181,29 @@ email delivery is recorded as skipped. Configure `SMTP_HOST`, `SMTP_PORT`,
 `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` and optionally
 `APP_URL` in `~/.config/plaszczaki/web.env`.
 
+### Analizy rynku
+
+`/analizy` (alias `/analytics`) to strona analityczna: mediany cen ofertowych z
+ogłoszeń (mieszkania, domy, działki, lokale, garaże; sprzedaż, najem, aukcje i
+dzierżawa), mediany transakcyjne i wolumeny z RCN, rozkłady, luka ofertowa oraz
+otoczenie makro (stopa NBP, WIBOR 3M, POLSTR, rentowność 10-latek, CPI, realna
+stopa, stres kredytowy, rentowność najmu). Filtry siedzą w URL, więc każdy widok
+można udostępnić. Każdy wykres ma krótką notkę „jak czytać” i tabelę danych.
+
+Ceny transakcyjne można przełączać między nominalnymi a **realnymi (CPI)**.
+Indeks CPI liczony jest z miesięcznych odczytów GUS i zapisany w
+`analytics_cpi_month`; tabela `analytics_rcn_point` przechowuje poziom CPI dla
+miesiąca transakcji, więc deflacja odbywa się w SQL, a nie w JS. Agregaty RCN
+czytają z tej tabeli, budowanej automatycznie po nowym imporcie RCN lub zmianie
+odczytu CPI (pełny przebieg ~5 s, potem pojedyncze zapytania to milisekundy).
+Po wdrożeniu tej wersji uruchom `bun run db:push`, aby dodać tabele
+`analytics_*`.
+
+Makro pochodzi z publicznego API finwire.pl (CC BY 4.0) z fallbackiem do FRED;
+WIBOR 3M i POLSTR są dociągane z publicznych stron finwire (GPW Benchmark nie
+udostępnia ich w darmowym API). Wszystko jest cache'owane w
+`data/cache/analytics-macro.json`; `bun run data:macro` odświeża ten cache ręcznie.
+
 ### Database
 
 SQLite via `bun:sqlite` and Drizzle ORM.

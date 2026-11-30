@@ -714,6 +714,72 @@ export const rcnTransactionObject = sqliteTable(
 	],
 );
 
+/**
+ * Denormalized, guardrailed RCN observations used by /analizy.
+ *
+ * Aggregating the 2.9M-row RCN object table on every chart request costs
+ * seconds because each filter re-reads the source join. This table holds only
+ * market-plausible rows (whole shares, ordinary areas, sane zł/m²) and is
+ * rebuilt whenever a new RCN import finishes.
+ */
+export const analyticsRcnPoint = sqliteTable(
+	"analytics_rcn_point",
+	{
+		id: integer("id").primaryKey({ autoIncrement: true }),
+		objectKind: text("object_kind").notNull(),
+		market: text("market"),
+		documentDate: text("document_date").notNull(),
+		documentMonth: text("document_month").notNull(),
+		documentQuarter: text("document_quarter").notNull(),
+		countyTeryt: text("county_teryt"),
+		city: text("city"),
+		rooms: integer("rooms"),
+		pricePerM2Pln: real("price_per_m2_pln"),
+		totalPricePln: real("total_price_pln"),
+		areaM2: real("area_m2"),
+		/** CPI level for the transaction month, used to deflate to today's PLN. */
+		cpiIndex: real("cpi_index"),
+	},
+	(table) => [
+		index("analytics_rcn_kind_market_date_idx").on(
+			table.objectKind,
+			table.market,
+			table.documentDate,
+		),
+		index("analytics_rcn_kind_date_idx").on(
+			table.objectKind,
+			table.documentDate,
+		),
+		index("analytics_rcn_kind_city_idx").on(table.objectKind, table.city),
+	],
+);
+
+/** Monthly transaction volume per object kind, for the mix chart. */
+export const analyticsRcnVolume = sqliteTable(
+	"analytics_rcn_volume",
+	{
+		month: text("month").notNull(),
+		objectKind: text("object_kind").notNull(),
+		total: integer("total").notNull(),
+	},
+	(table) => [primaryKey({ columns: [table.month, table.objectKind] })],
+);
+
+/** Small key/value state, e.g. which RCN import the rollup reflects. */
+export const analyticsMeta = sqliteTable("analytics_meta", {
+	key: text("key").primaryKey(),
+	value: text("value").notNull(),
+	updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+/** Monthly GUS CPI used to express historical RCN prices in today's PLN. */
+export const analyticsCpiMonth = sqliteTable("analytics_cpi_month", {
+	month: text("month").primaryKey(),
+	yoy: real("yoy").notNull(),
+	indexLevel: real("index_level").notNull(),
+	updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 export const userRelations = relations(user, ({ many }) => ({
 	sessions: many(session),
 	accounts: many(account),

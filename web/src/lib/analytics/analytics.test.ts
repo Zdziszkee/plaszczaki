@@ -1,0 +1,118 @@
+import { describe, expect, test } from "bun:test";
+import { monthLabel, quarterLabel, signedPercent } from "./format";
+import {
+	analyticsQueryKey,
+	analyticsSearchParams,
+	parseAnalyticsInput,
+	parseAnalyticsSearch,
+} from "./params";
+import {
+	analyticsUpperBoundIso,
+	countyLabel,
+	foldCity,
+	isQuarterComplete,
+	monthsCutoffIso,
+} from "./sql";
+import { DEFAULT_ANALYTICS_SEARCH } from "./types";
+
+describe("analytics search parsing", () => {
+	test("fills defaults for an empty search", () => {
+		expect(parseAnalyticsSearch({})).toEqual(DEFAULT_ANALYTICS_SEARCH);
+	});
+
+	test("rejects unknown enum values but keeps valid ones", () => {
+		const parsed = parseAnalyticsSearch({
+			offerType: "lease",
+			propertyType: "castle",
+			prices: "nominal",
+			rooms: "9",
+			rcnKind: "plot",
+			rcnMarket: "primary",
+			months: "36",
+			city: "  Kraków  ",
+		});
+		expect(parsed.offerType).toBe("lease");
+		expect(parsed.propertyType).toBe("flat");
+		expect(parsed.prices).toBe("nominal");
+		expect(parsed.rooms).toBeUndefined();
+		expect(parsed.rcnKind).toBe("plot");
+		expect(parsed.rcnMarket).toBe("primary");
+		expect(parsed.months).toBe(36);
+		expect(parsed.city).toBe("Kraków");
+	});
+
+	test("accepts loose server-function input", () => {
+		expect(parseAnalyticsInput(null)).toEqual(DEFAULT_ANALYTICS_SEARCH);
+		expect(parseAnalyticsInput({ months: 60 }).months).toBe(60);
+	});
+
+	test("omits default values from shareable URLs", () => {
+		const params = analyticsSearchParams(DEFAULT_ANALYTICS_SEARCH);
+		expect(params.toString()).toBe("");
+		const custom = analyticsSearchParams({
+			...DEFAULT_ANALYTICS_SEARCH,
+			city: "Kraków",
+			months: 12,
+			rcnKind: "plot",
+			propertyType: "house",
+			prices: "nominal",
+		});
+		expect(custom.get("city")).toBe("Kraków");
+		expect(custom.get("months")).toBe("12");
+		expect(custom.get("rcnKind")).toBe("plot");
+		expect(custom.get("propertyType")).toBe("house");
+		expect(custom.get("prices")).toBe("nominal");
+		expect(custom.get("offerType")).toBeNull();
+	});
+
+	test("query keys include the whole filter object", () => {
+		expect(analyticsQueryKey("offers", DEFAULT_ANALYTICS_SEARCH)[0]).toBe(
+			"analytics",
+		);
+	});
+});
+
+describe("city folding", () => {
+	test("folds case, diacritics and spacing", () => {
+		expect(foldCity("Kraków")).toBe("KRAKOW");
+		expect(foldCity("KRAKÓW")).toBe("KRAKOW");
+		expect(foldCity("KOśCIELISKO")).toBe("KOSCIELISKO");
+		expect(foldCity("Kościelisko")).toBe("KOSCIELISKO");
+		expect(foldCity("  Nowy   Sącz ")).toBe("NOWY SACZ");
+		expect(foldCity("Łódź")).toBe("LODZ");
+		expect(foldCity("")).toBe("");
+	});
+
+	test("maps Małopolskie TERYT codes to labels", () => {
+		expect(countyLabel("1206")).toBe("krakowski");
+		expect(countyLabel("1261")).toBe("Kraków (miasto)");
+		expect(countyLabel("9999")).toBe("9999");
+	});
+});
+
+describe("date and format helpers", () => {
+	test("month and quarter labels are human readable", () => {
+		expect(monthLabel("2026-03")).toContain("26");
+		expect(quarterLabel("2026 Q1")).toBe("2026 · Q1");
+		expect(monthLabel("bad")).toBe("bad");
+	});
+
+	test("signed percent keeps the sign", () => {
+		expect(signedPercent(5.24)).toBe("+5,2%");
+		expect(signedPercent(-4.9)).toBe("-4,9%");
+		expect(signedPercent(null)).toBe("—");
+	});
+
+	test("date bounds are valid ISO dates", () => {
+		expect(monthsCutoffIso(24)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+		expect(
+			analyticsUpperBoundIso() > new Date().toISOString().slice(0, 10),
+		).toBe(true);
+	});
+
+	test("detects incomplete quarters against the newest transaction", () => {
+		expect(isQuarterComplete("2026 Q3", "2026-11-10")).toBe(true);
+		expect(isQuarterComplete("2026 Q4", "2026-11-10")).toBe(false);
+		expect(isQuarterComplete("2025 Q1", "2026-11-10")).toBe(true);
+	});
+});
