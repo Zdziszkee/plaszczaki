@@ -2,7 +2,10 @@
 
 FROM ghcr.io/astral-sh/uv:0.13 AS uv
 
-FROM docker.io/library/python:3.15-slim
+# Python 3.14, not 3.15: duckdb publishes cp314 wheels but has no cp315
+# wheels yet, so 3.15 would compile duckdb from source on every deploy (several
+# minutes of C++ on a small VPS). The scraper only needs 3.14 syntax (PEP 758).
+FROM docker.io/library/python:3.14-slim
 
 COPY --from=uv /uv /uvx /bin/
 
@@ -11,11 +14,6 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never
 
 WORKDIR /app
-
-# duckdb 1.5 currently builds from source on Python 3.15 and needs a C++ compiler.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential \
-    && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --locked --no-dev --no-install-project

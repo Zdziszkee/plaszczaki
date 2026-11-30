@@ -51,7 +51,7 @@ separate in `scraper/config/regions.json`, and the web app does not read any of 
 ## Requirements
 
 - Bun >= 1.4 (developed on 1.4.0) — use `bun`, `bun run`, `bunx` only
-- Python 3.15 + uv 0.13+ (scraper)
+- Python 3.14 + uv 0.13+ (scraper)
 - Podman + systemd/Quadlet (deployment, optional)
 
 ## Setup
@@ -310,8 +310,12 @@ geodezyjnego i kartograficznego.**
 
 ## Deploy (Podman + Quadlet)
 
-One command stops the running containers, rebuilds both images, installs the
-Quadlets and starts `plaszczaki-web` + `plaszczaki-scraper` again:
+One command rebuilds both images first, then stops the running containers,
+installs the Quadlets and starts `plaszczaki-web` + `plaszczaki-scraper` again.
+Building before stopping means a failed build leaves the previous deployment
+serving traffic. The script also strips shell quoting from values in
+`~/.config/plaszczaki/*.env`, because Quadlet hands those files to
+`podman --env-file`, which does not remove quotes.
 
 ```bash
 bun run deploy            # or: ./deploy/plaszczaki.sh

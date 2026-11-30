@@ -28,7 +28,7 @@ added one portal at a time; `run-all` runs every enabled adapter.
 
 ## Toolchain
 
-- Python 3.15 (uv-managed; see `.python-version`)
+- Python 3.14 (uv-managed; see `.python-version`)
 - uv 0.13+
 - Scrapling 0.5 (`Fetcher`) for HTTP
 - Ruff for linting and formatting

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Single deploy command: stop the running plaszczaki containers, rebuild both
-# images and start web + scraper again. Also installs/enables the periodic
+# Single deploy command: rebuild both images, then stop the running plaszczaki
+# containers and start them again. Building first means a failed build leaves
+# the previous deployment serving traffic. Also installs/enables the periodic
 # postprocess, nightly non-incremental full pass, RCN and review timers.
 #
 #   bun run deploy        # or: ./deploy/plaszczaki.sh
@@ -36,6 +37,44 @@ env_local_value() {
 	sed -n -E "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*//p" "$file" |
 		tail -n1 |
 		sed -E "s/^\"(.*)\"$/\1/; s/^'(.*)'$/\1/"
+}
+
+# Quadlet passes EnvironmentFile= to `podman --env-file`, which keeps quote
+# characters literally, unlike systemd's own EnvironmentFile parser. Strip one
+# layer of matching surrounding quotes so a hand-edited `KEY="value"` does not
+# reach the app as `"value"` (which breaks BETTER_AUTH_URL).
+normalize_env_file() {
+	local file=$1 line key value first last tmp changed=0
+	[ -f "$file" ] || return 0
+	tmp=$(mktemp)
+	while IFS= read -r line || [ -n "$line" ]; do
+		if [[ $line =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+			key=${BASH_REMATCH[1]}
+			value=${BASH_REMATCH[2]}
+			first=${value:0:1}
+			last=${value: -1}
+			if [ "${#value}" -ge 2 ]; then
+				if { [ "$first" = '"' ] && [ "$last" = '"' ]; } ||
+					{ [ "$first" = "'" ] && [ "$last" = "'" ]; }; then
+					value=${value:1:${#value}-2}
+					changed=1
+				fi
+			fi
+			printf '%s=%s\n' "$key" "$value"
+		else
+			printf '%s\n' "$line"
+		fi
+	done <"$file" >"$tmp"
+	if cmp -s "$tmp" "$file"; then
+		rm -f "$tmp"
+		return 0
+	fi
+	if [ "$changed" -eq 1 ]; then
+		log "removing shell quoting from values in $file"
+	fi
+	# Rewrite in place so the file keeps its mode and owner.
+	cat "$tmp" >"$file"
+	rm -f "$tmp"
 }
 
 ensure_env() {
@@ -85,6 +124,9 @@ PLASZCZAKI_CACHE_DIR=/data/cache
 EOF
 		)
 	fi
+
+	normalize_env_file "$ENV_DIR/web.env"
+	normalize_env_file "$ENV_DIR/scraper.env"
 
 	mkdir -p "$DATA_DIR/out" "$DATA_DIR/cache"
 }
@@ -184,8 +226,8 @@ print_status() {
 }
 
 ensure_env
-stop_services
 build
+stop_services
 install_quadlets
 start_services
 print_status
