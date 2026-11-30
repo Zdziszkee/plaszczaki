@@ -7,6 +7,18 @@ const SOURCE_KEY = "rcn_rollup_source";
 const CPI_KEY = "rcn_rollup_cpi";
 let refreshing: Promise<void> | null = null;
 
+async function latestStatus(objectKind: string): Promise<string | null> {
+	const rows = await db.all(sql`
+		select status as value
+		from rcn_import
+		where object_kind = ${objectKind}
+		order by id desc
+		limit 1
+	`);
+	const row = (rows as unknown as Record<string, unknown>[])[0];
+	return row?.value === undefined ? null : String(row.value);
+}
+
 async function scalar(query: SQL): Promise<string | null> {
 	const rows = await db.all(query);
 	const row = (rows as unknown as Record<string, unknown>[])[0];
@@ -45,10 +57,17 @@ async function builtMeta(): Promise<{
 }
 
 async function rebuild(): Promise<void> {
-	const [source, cpiMonth] = await Promise.all([
+	const [source, cpiMonth, lokale, dzialki, budynki] = await Promise.all([
 		currentSource(),
 		currentCpiMonth(),
+		latestStatus("lokale"),
+		latestStatus("dzialki"),
+		latestStatus("budynki"),
 	]);
+	/** Never analyze a layer whose latest import failed or is incomplete. */
+	const flatReady = lokale === "ok";
+	const plotReady = dzialki === "ok";
+	const buildingReady = budynki === "ok";
 	const volumeCutoff = monthsCutoffIso(120);
 	const upperBound = analyticsUpperBoundIso();
 
@@ -81,6 +100,10 @@ async function rebuild(): Promise<void> {
 			where o.exclusion_reason is null
 				and t.document_date between '2000-01-01' and ${upperBound}
 				and (
+					(${flatReady ? 1 : 0} = 1 and o.object_kind = 'flat')
+					or (${plotReady ? 1 : 0} = 1 and o.object_kind = 'plot')
+				)
+				and (
 					(o.object_kind = 'flat'
 						and o.price_per_m2_pln between 1000 and 60000
 						and o.usable_area_m2 between 10 and 300)
@@ -102,6 +125,11 @@ async function rebuild(): Promise<void> {
 			from rcn_transaction t
 			join rcn_transaction_object o on o.transaction_id = t.id
 			where t.document_date between ${volumeCutoff} and ${upperBound}
+				and (
+					(${flatReady ? 1 : 0} = 1 and o.object_kind in ('flat', 'premises'))
+					or (${plotReady ? 1 : 0} = 1 and o.object_kind = 'plot')
+					or (${buildingReady ? 1 : 0} = 1 and o.object_kind = 'building')
+				)
 			group by month, o.object_kind
 		`);
 
