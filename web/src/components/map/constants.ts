@@ -116,8 +116,11 @@ export const DEFAULT_TOGGLES: LayerToggles = {
 export const TOGGLES_STORAGE_KEY = "plaszczaki:map:toggles";
 export const LISTINGS_FILTERS_STORAGE_KEY = "plaszczaki:map:listings-filters";
 export const RCN_FILTERS_STORAGE_KEY = "plaszczaki:map:rcn-filters";
-/** At this neighbourhood scale (about 1 km on the scale bar), show every offer. */
-export const LISTINGS_POINTS_MIN_ZOOM = 14;
+/**
+ * From city scale on (Kraków-sized viewport, about 1.7 km on the scale bar),
+ * swap aggregate bubbles for individual offers so they stop hiding the map.
+ */
+export const LISTINGS_POINTS_MIN_ZOOM = 12;
 export const RCN_POINTS_MIN_ZOOM = 10;
 
 export const LAYER_IDS = {
