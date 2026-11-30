@@ -6,24 +6,108 @@ import {
 	listingPrimaryFacts,
 	listingSecondaryFacts,
 } from "./listing-facts";
-import type { RankingListing } from "./ranking-types";
+import type { ListingFacts, ListingRecord } from "./listing-types";
 
-function listing(overrides: Partial<RankingListing> = {}): RankingListing {
+function listing(overrides: Partial<ListingRecord> = {}): ListingRecord {
 	return {
 		id: 1,
-		sourceId: "test",
-		sourceLabel: "Test",
+		externalId: "test-1",
+		canonicalKey: null,
+		url: "https://example.com/1",
+		title: "Oferta",
+		description: null,
 		offerType: "sale",
 		propertyType: "flat",
+		market: "secondary",
+		priceKind: "total",
+		priceUnit: "pln",
 		pricePln: 800_000,
+		rentPln: null,
+		depositPln: null,
 		pricePerM2Pln: null,
 		areaM2: 40,
 		landAreaM2: null,
 		rooms: 2,
+		floor: 1,
+		floorLabel: null,
 		buildYear: 1925,
+		condition: null,
+		buildingType: null,
+		buildingMaterial: null,
+		heating: null,
+		windowsType: null,
+		ownership: null,
+		energyCertificate: null,
+		ceilingHeightM: null,
+		buildingFloors: null,
+		elevator: null,
+		parking: null,
+		parkingSpaces: null,
+		balcony: null,
+		terrace: null,
+		garden: null,
+		furnished: null,
+		petsAllowed: null,
+		airConditioning: null,
+		security: null,
+		internet: null,
+		fenced: null,
+		administrativeRentPln: null,
+		estimatePln: null,
+		availableFrom: null,
+		voivodeship: null,
+		county: null,
+		commune: null,
+		city: null,
+		district: null,
+		street: null,
+		addressText: null,
+		lat: null,
+		lng: null,
+		geoSource: null,
+		images: [],
+		sourceId: "test",
+		sourceLabel: "Test",
+		sellerType: null,
+		sellerName: null,
 		publishedAt: 0,
+		modifiedAt: null,
 		firstSeenAt: 0,
-		scoreSignals: null,
+		lastSeenAt: 0,
+		auctionDate: null,
+		auctionRound: null,
+		caseNumber: null,
+		extractionMethod: "deterministic",
+		extractionModel: null,
+		extra: {},
+		facts: null,
+		...overrides,
+	};
+}
+
+function facts(overrides: Partial<ListingFacts> = {}): ListingFacts {
+	return {
+		version: "facts-v1",
+		geo: {
+			rail_station: null,
+			rail_station_name: null,
+			tram_stop: null,
+			tram_stop_name: null,
+			lake: null,
+			river: null,
+			forest: null,
+		},
+		metrics: { ceiling_height_m: null, large_windows: null },
+		features: {
+			insulation: null,
+			new_windows: null,
+			charm: null,
+			building_plot: null,
+			utilities: null,
+			mountains: null,
+			tourist_area: null,
+		},
+		priceEvidence: null,
 		...overrides,
 	};
 }
@@ -41,96 +125,118 @@ describe("listing facts", () => {
 		expect(formatBuildYear(2027, 2026)).toBe("2027 · w budowie");
 	});
 
-	it("shows raw geo distances and names without reconstructing v1 values", () => {
-		const facts = listingDistanceFacts(
+	it("shows raw geo distances and names from listing facts", () => {
+		const factsRows = listingDistanceFacts(
 			listing({
-				scoreSignals: {
-					version: "signals-v2",
-					profiles: {},
+				facts: facts({
 					geo: {
+						rail_station: null,
 						rail_station_km: 0.42,
 						rail_station_name: "Kraków Główny",
+						tram_stop: null,
 						tram_stop_km: 0.18,
 						tram_stop_name: "Dworzec Główny",
+						lake: null,
 						lake_km: 1.2,
+						river: null,
 						river_km: null,
+						forest: null,
 						forest_km: 0.3,
 					},
-					metrics: { ceiling_height_m: null, large_windows: null },
-					priceEvidence: null,
-				},
+				}),
 			}),
 			2.14,
 			"krakow",
 		);
-		expect(facts[0]).toEqual({
+		expect(factsRows[0]).toEqual({
 			label: "Stacja kolejowa",
 			value: "420 m",
 			detail: "Kraków Główny",
 		});
-		expect(facts[1]).toEqual({
+		expect(factsRows[1]).toEqual({
 			label: "Stacja tramwajowa",
 			value: "180 m",
 			detail: "Dworzec Główny",
 		});
-		expect(facts[5].value).toBe("2,14 km · Kraków");
+		expect(factsRows[5].value).toBe("2,14 km · Kraków");
 
-		const legacy = listingDistanceFacts(
+		const missing = listingDistanceFacts(listing(), null, null);
+		expect(missing[0].value).toBe("brak danych");
+		expect(missing[5].value).toBe("nie wybrano centrum");
+	});
+
+	it("reads legacy geo distance keys with the _km suffix", () => {
+		const rows = listingDistanceFacts(
 			listing({
-				scoreSignals: {
-					version: "signals-v1",
-					profiles: {
-						kamienica: { signals: { station: 0.5 }, penalties: {} },
+				facts: facts({
+					geo: {
+						rail_station: null,
+						rail_station_km: 0.42,
+						rail_station_name: "Kraków Główny",
+						tram_stop: null,
+						tram_stop_km: 0.18,
+						tram_stop_name: "Dworzec Główny",
+						lake: null,
+						lake_km: 1.2,
+						river: null,
+						river_km: null,
+						forest: null,
+						forest_km: 0.3,
 					},
-					metrics: { ceiling_height_m: null, large_windows: null },
-					priceEvidence: null,
-				},
+				}),
 			}),
 			null,
 			null,
 		);
-		expect(legacy[0].value).toBe("brak danych");
+		expect(rows[0].value).toBe("420 m");
+		expect(rows[1].value).toBe("180 m");
+		expect(rows[2].value).toBe("1,2 km");
+		expect(rows[4].value).toBe("300 m");
 	});
 
 	it("keeps compatibility with older no-suffix geo keys", () => {
-		const facts = listingDistanceFacts(
+		const rows = listingDistanceFacts(
 			listing({
-				scoreSignals: {
-					version: "signals-v2",
-					profiles: {},
-					geo: { rail_station: 0.42, forest: 0.3 },
-					metrics: { ceiling_height_m: null, large_windows: null },
-					priceEvidence: null,
-				},
+				facts: facts({
+					geo: {
+						rail_station: 0.42,
+						rail_station_name: null,
+						tram_stop: null,
+						tram_stop_name: null,
+						lake: null,
+						river: null,
+						forest: 0.3,
+					},
+				}),
 			}),
 			null,
 			null,
 		);
-		expect(facts[0].value).toBe("420 m");
-		expect(facts[4].value).toBe("300 m");
+		expect(rows[0].value).toBe("420 m");
+		expect(rows[4].value).toBe("300 m");
 	});
 
 	it("labels text-derived insulation and window evidence", () => {
-		const facts = listingPrimaryFacts(
+		const factsRows = listingPrimaryFacts(
 			listing({
 				windowsType: "plastic",
-				scoreSignals: {
-					version: "signals-v1",
-					profiles: {
-						kamienica: {
-							signals: { insulation: 1, windows: 1 },
-							penalties: {},
-						},
+				facts: facts({
+					features: {
+						insulation: true,
+						new_windows: true,
+						charm: null,
+						building_plot: null,
+						utilities: null,
+						mountains: null,
+						tourist_area: null,
 					},
-					metrics: { ceiling_height_m: null, large_windows: null },
-					priceEvidence: null,
-				},
+				}),
 			}),
 		);
-		expect(facts.find((fact) => fact.label === "Okna")?.value).toBe(
+		expect(factsRows.find((fact) => fact.label === "Okna")?.value).toBe(
 			"plastikowe · wymienione/nowe",
 		);
-		expect(facts.find((fact) => fact.label === "Ocieplenie")?.value).toBe(
+		expect(factsRows.find((fact) => fact.label === "Ocieplenie")?.value).toBe(
 			"potwierdzone w opisie",
 		);
 	});
@@ -139,17 +245,17 @@ describe("listing facts", () => {
 		const plot = listing({
 			propertyType: "plot",
 			energyCertificate: "exempt",
-			scoreSignals: {
-				version: "signals-v1",
-				profiles: {
-					dzialka_kolej: {
-						signals: {},
-						penalties: { non_building_plot: 1 },
-					},
+			facts: facts({
+				features: {
+					insulation: null,
+					new_windows: null,
+					charm: null,
+					building_plot: false,
+					utilities: null,
+					mountains: null,
+					tourist_area: null,
 				},
-				metrics: { ceiling_height_m: null, large_windows: null },
-				priceEvidence: null,
-			},
+			}),
 		});
 		const primary = listingPrimaryFacts(plot);
 		expect(primary.map((fact) => fact.label)).toEqual([
@@ -164,5 +270,15 @@ describe("listing facts", () => {
 				(fact) => fact.label === "Certyfikat energetyczny",
 			)?.value,
 		).toBe("zwolniony");
+	});
+
+	it("shows unavailable geo facts when listing facts are missing", () => {
+		const factsRows = listingPrimaryFacts(listing());
+		expect(
+			factsRows.find((fact) => fact.label === "Wysokość sufitów")?.value,
+		).toBe("brak danych");
+		expect(factsRows.find((fact) => fact.label === "Ocieplenie")?.value).toBe(
+			"brak danych",
+		);
 	});
 });

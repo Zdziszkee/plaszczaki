@@ -146,7 +146,6 @@ export const LAYER_IDS = {
 	admin2: "admin-2",
 	poiHeat: "poi-heat",
 	listingPoint: "listing-point",
-	listingScoreLabel: "listing-score-label",
 	listingAggregateShadow: "listing-aggregate-shadow",
 	listingAggregate: "listing-aggregate",
 	listingAggregateCount: "listing-aggregate-count",

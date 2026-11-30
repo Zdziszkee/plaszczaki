@@ -41,7 +41,7 @@ export const Route = createFileRoute("/api/rcn/status")({
 						comparableObjects: Number(totals?.comparable_objects ?? 0),
 						attribution: RCN_ATTRIBUTION,
 					},
-					{ headers: { "Cache-Control": "public, max-age=30" } },
+					{ headers: { "Cache-Control": "no-store" } },
 				);
 			},
 		},

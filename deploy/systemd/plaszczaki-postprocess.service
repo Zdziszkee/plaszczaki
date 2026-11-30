@@ -1,0 +1,24 @@
+# Plain systemd VPS template (no Podman).
+[Unit]
+Description=plaszczaki bounded geocode and facts postprocessing
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=zdziszkee
+WorkingDirectory=/home/zdziszkee/plaszczaki
+EnvironmentFile=/home/zdziszkee/.config/plaszczaki/scraper.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TZ=Europe/Warsaw
+Environment=PLASZCZAKI_CONFIG_DIR=/home/zdziszkee/plaszczaki/scraper/config
+Environment=DATABASE_URL=/home/zdziszkee/plaszczaki/data/plaszczaki.db
+Environment=PLASZCZAKI_CACHE_DIR=/home/zdziszkee/plaszczaki/data/cache
+ExecStart=/home/zdziszkee/.local/bin/uv run --directory /home/zdziszkee/plaszczaki/scraper python -m plaszczaki_scraper postprocess --geocode-limit 50 --facts-limit 500
+TimeoutStartSec=3600
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=true
+PrivateTmp=true

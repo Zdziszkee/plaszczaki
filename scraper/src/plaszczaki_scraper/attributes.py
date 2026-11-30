@@ -474,52 +474,6 @@ def _olx(extra: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _txo(extra: dict[str, Any]) -> dict[str, Any]:
-    payload = _dict(extra.get("txo"))
-    characteristics = _dict(payload.get("characteristics"))
-    amenities = _dict(payload.get("amenities"))
-    fenced = None
-    for key, value in characteristics.items():
-        if key.casefold().startswith("ogrodzenie"):
-            fenced = (
-                False
-                if "brak" in key.casefold() or key.casefold().endswith(" nie")
-                else _boolean(value)
-            )
-            if fenced is None and _present(value):
-                fenced = True
-            break
-    return {
-        "condition": _first(
-            _get(characteristics, "Stan nieruchomości"), _get(characteristics, "Stan budynku")
-        ),
-        "building_type": _first(
-            _get(characteristics, "Typ budynku"), _get(characteristics, "Rodzaj domu")
-        ),
-        "building_material": _get(characteristics, "Materiał budowlany"),
-        "heating": _get(characteristics, "Ogrzewanie"),
-        "windows_type": _get(characteristics, "Stolarka okienna"),
-        "ownership": _get(characteristics, "Forma własności"),
-        "elevator": _get(amenities, "Winda"),
-        "parking": _first(_get(characteristics, "Parking"), _get(amenities, "Parking")),
-        "parking_spaces": _get(characteristics, "Liczba miejsc parkingowych"),
-        "balcony": _first(_get(characteristics, "Balkon"), _get(amenities, "Balkon")),
-        "terrace": _first(_get(characteristics, "Taras"), _get(amenities, "Taras")),
-        "garden": _first(_get(characteristics, "Ogród"), _get(amenities, "Ogród")),
-        "air_conditioning": _get(amenities, "Klimatyzacja"),
-        "security": _first(
-            _get(characteristics, "Security system"), _get(characteristics, "Security features")
-        ),
-        "internet": _get(characteristics, "Media"),
-        "fenced": fenced,
-        "administrative_rent_pln": _first(
-            _get(characteristics, "Czynsz (dodatkowo)"),
-            _get(characteristics, "Czynsz administracyjny"),
-        ),
-        "market": _get(characteristics, "Rynek pierwotny"),
-    }
-
-
 def _nieruchomosci_online(extra: dict[str, Any]) -> dict[str, Any]:
     values = _dict(_dict(extra.get("nieruchomosci-online")).get("additional_property"))
     return {
@@ -671,8 +625,6 @@ def _structured_values(listing: Listing) -> dict[str, Any]:
         return _otodom(extra)
     if source_id == "olx":
         return _olx(extra)
-    if source_id == "txo":
-        return _txo(extra)
     if source_id == "nieruchomosci-online":
         return _nieruchomosci_online(extra)
     if source_id == "adresowo":

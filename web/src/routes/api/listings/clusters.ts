@@ -1,13 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { count, max, min, sql } from "drizzle-orm";
+import { count, eq, max, min, sql } from "drizzle-orm";
 import { db } from "#/db";
-import { listing } from "#/db/schema";
+import { listing, sourceCatalog } from "#/db/schema";
 import { aggregateHexagons } from "#/lib/hex-aggregation";
 import { parseBbox, parseListingFilters } from "#/lib/listing-filter-types";
 import {
 	buildListingConditions,
 	combineConditions,
 } from "#/lib/listing-filters";
+
+const publicSourceConditions = [
+	eq(sourceCatalog.catalogPresent, true),
+	eq(sourceCatalog.configEnabled, true),
+	eq(sourceCatalog.catalogStatus, "implemented"),
+];
 
 const DEFAULT_PRECISION = 0.25;
 const MIN_PRECISION = 0.002;
@@ -28,12 +34,15 @@ export const Route = createFileRoute("/api/listings/clusters")({
 				if (!bbox) {
 					return Response.json(
 						{ error: "minLat, maxLat, minLng and maxLng are required" },
-						{ status: 400 },
+						{ status: 400, headers: { "Cache-Control": "no-store" } },
 					);
 				}
 
 				const filters = parseListingFilters(search);
-				const conditions = buildListingConditions(filters, bbox);
+				const conditions = [
+					...buildListingConditions(filters, bbox),
+					...publicSourceConditions,
+				];
 				const where = combineConditions(conditions);
 
 				const requestedPrecision =
@@ -56,6 +65,7 @@ export const Route = createFileRoute("/api/listings/clusters")({
 				const [totalRow] = await db
 					.select({ total: count() })
 					.from(listing)
+					.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
 					.where(where);
 
 				const rows = await db
@@ -67,6 +77,7 @@ export const Route = createFileRoute("/api/listings/clusters")({
 						maxPrice: max(listing.pricePln),
 					})
 					.from(listing)
+					.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
 					.where(where)
 					.groupBy(latBin, lngBin);
 
@@ -116,7 +127,7 @@ export const Route = createFileRoute("/api/listings/clusters")({
 							aggregation: "hex",
 						},
 					},
-					{ headers: { "Cache-Control": "public, max-age=30" } },
+					{ headers: { "Cache-Control": "no-store" } },
 				);
 			},
 		},

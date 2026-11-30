@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import logging
 import os
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +30,13 @@ from plaszczaki_scraper.config import (
     load_sources_config,
 )
 from plaszczaki_scraper.db import Database, SchemaError, default_database_path
+from plaszczaki_scraper.facts import extract_facts_database
 from plaszczaki_scraper.field_audit import audit_fields
 from plaszczaki_scraper.geocode import GeocodeStore, GeocodeWorker
 from plaszczaki_scraper.geodata import fetch_elevation, fetch_gtfs_stations, fetch_nature, fetch_poi
 from plaszczaki_scraper.http import FetchError, HttpClient, user_agent
 from plaszczaki_scraper.llm import LLMConfigError, check_models, models_report
-from plaszczaki_scraper.llm_features import enrich_listings, rerank_top
+from plaszczaki_scraper.llm_features import enrich_listings
 from plaszczaki_scraper.probe import probe_sources
 from plaszczaki_scraper.rcn.config import load_rcn_config
 from plaszczaki_scraper.rcn.importer import import_dataset, sync_datasets
@@ -42,8 +45,13 @@ from plaszczaki_scraper.regions import RegionRegistry
 from plaszczaki_scraper.review import review_sources
 from plaszczaki_scraper.robots import default_cache_dir
 from plaszczaki_scraper.runner import Runner, RunOptions
-from plaszczaki_scraper.signals import extract_signals_database
-from plaszczaki_scraper.watch import run_watch_lanes, run_watch_once, watch_loop
+from plaszczaki_scraper.watch import (
+    DEFAULT_DEADLINE_SECONDS,
+    ensure_source_schedules,
+    run_watch_lanes,
+    run_watch_once,
+    watch_loop,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +170,12 @@ def _parser() -> argparse.ArgumentParser:
         default=50,
         help="street-address geocoding jobs to drain after the pass (0 disables)",
     )
+    watch.add_argument(
+        "--deadline-seconds",
+        type=float,
+        default=DEFAULT_DEADLINE_SECONDS,
+        help="maximum wall-clock budget for each watch pass (capped below service timeout)",
+    )
 
     cycle = subparsers.add_parser(
         "cycle",
@@ -189,6 +203,26 @@ def _parser() -> argparse.ArgumentParser:
         default=50,
         help="street-address geocoding jobs to drain after the pass (0 disables)",
     )
+    cycle.add_argument(
+        "--deadline-seconds",
+        type=float,
+        default=DEFAULT_DEADLINE_SECONDS,
+        help="maximum wall-clock budget for the whole cycle (capped below service timeout)",
+    )
+
+    postprocess = subparsers.add_parser(
+        "postprocess",
+        help="drain a bounded geocode batch, then extract pending facts",
+    )
+    postprocess.add_argument("--geocode-limit", type=int, default=50)
+    postprocess.add_argument("--facts-limit", type=int, default=500)
+    postprocess.add_argument(
+        "--rps",
+        type=float,
+        default=None,
+        help="override geocoder requests/sec (default: the geocoder's policy-safe rate)",
+    )
+    postprocess.add_argument("--dry-run", action="store_true")
 
     audit = subparsers.add_parser("audit", help="check robots.txt for all source URLs")
     audit.add_argument("--limit", type=int)
@@ -247,19 +281,16 @@ def _parser() -> argparse.ArgumentParser:
         help="re-open rejected jobs so the improved address matcher can retry them",
     )
 
-    signals = subparsers.add_parser(
-        "signals",
-        aliases=["score"],
-        help="extract normalized ranking signals (legacy alias: score)",
+    facts = subparsers.add_parser(
+        "facts",
+        help="extract objective listing facts and local price evidence",
     )
-    signals.add_argument("--source", help="only extract signals for one source id")
-    signals.add_argument("--limit", type=int, help="maximum stored offers to process")
-    signals.add_argument("--pending", action="store_true", help="only new or changed offers")
-    signals.add_argument("--dry-run", action="store_true", help="calculate without writing")
+    facts.add_argument("--source", help="only extract facts for one source id")
+    facts.add_argument("--limit", type=int, help="maximum stored offers to process")
+    facts.add_argument("--pending", action="store_true", help="only new or changed offers")
+    facts.add_argument("--dry-run", action="store_true", help="calculate without writing")
 
-    geodata = subparsers.add_parser(
-        "geodata", help="refresh open-data inputs for signal extraction"
-    )
+    geodata = subparsers.add_parser("geodata", help="refresh open-data inputs for fact extraction")
     geodata.add_argument(
         "--part",
         choices=("all", "gtfs", "nature", "poi", "elevation"),
@@ -290,6 +321,7 @@ def _parser() -> argparse.ArgumentParser:
     rcn_sub.add_parser("status", help="show RCN import freshness and row counts")
 
     subparsers.add_parser("verify-schema", help="check the SQLite schema")
+    subparsers.add_parser("sync-sources", help="persist the source catalog and refresh schedules")
     subparsers.add_parser("list-sources", help="show configured adapters and inventory")
 
     review = subparsers.add_parser(
@@ -322,13 +354,9 @@ def _parser() -> argparse.ArgumentParser:
     check = llm_sub.add_parser("check", help="try free models with a tiny JSON request")
     check.add_argument("--limit", type=int, default=10)
     check.add_argument("--timeout", type=float, default=60.0)
-    enrich = llm_sub.add_parser("enrich", help="extract signal facts from listing descriptions")
+    enrich = llm_sub.add_parser("enrich", help="extract objective facts from listing descriptions")
     enrich.add_argument("--limit", type=int, default=50)
     enrich.add_argument("--dry-run", action="store_true")
-    rerank = llm_sub.add_parser("rerank", help="LLM re-rank recent signal-enriched offers")
-    rerank.add_argument("--limit", type=int, default=20)
-    rerank.add_argument("--candidates", type=int, default=50)
-    rerank.add_argument("--dry-run", action="store_true")
 
     return parser
 
@@ -352,6 +380,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_watch(args)
         if args.command == "cycle":
             return _cmd_cycle(args)
+        if args.command == "postprocess":
+            return _cmd_postprocess(args)
         if args.command == "audit":
             return _cmd_audit(args)
         if args.command == "field-audit":
@@ -362,8 +392,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_probe(args)
         if args.command == "geocode":
             return _cmd_geocode(args)
-        if args.command in {"signals", "score"}:
-            return _cmd_signals(args)
+        if args.command == "facts":
+            return _cmd_facts(args)
         if args.command == "geodata":
             return _cmd_geodata(args)
         if args.command == "rcn":
@@ -372,6 +402,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_verify_schema()
         if args.command == "list-sources":
             return _cmd_list_sources()
+        if args.command == "sync-sources":
+            return _cmd_sync_sources()
         if args.command == "review-sources":
             return _cmd_review_sources(args)
         if args.command == "dedupe":
@@ -390,6 +422,69 @@ def main(argv: list[str] | None = None) -> int:
     return 2
 
 
+def _catalog_hash(catalog: SourcesConfig) -> str:
+    """Stable content hash for the exact effective source configuration."""
+    payload = {
+        "defaults_rps": catalog.defaults_rps,
+        "sources": [asdict(catalog.sources[source_id]) for source_id in sorted(catalog.sources)],
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _sync_catalog(db: Database, catalog: SourcesConfig) -> str:
+    config_hash = _catalog_hash(catalog)
+    # Database hashes each source row so catalog changes are auditable per
+    # source; the aggregate hash is returned for CLI diagnostics.
+    db.sync_source_catalog(catalog)
+    return config_hash
+
+
+def _record_adapter_failure(
+    db: Database,
+    *,
+    source_id: str,
+    mode: str,
+    exc: Exception,
+) -> None:
+    """Create a failed run even when adapter construction never reached Runner."""
+    run_id = db.start_run(source_id=source_id, mode=mode)
+    if run_id is None:
+        return
+    db.finish_run(
+        run_id=run_id,
+        status="failed",
+        stats={"source_id": source_id, "mode": mode, "phase": "adapter_construction"},
+        error=f"{type(exc).__name__}: {exc}",
+    )
+
+
+def _cmd_sync_sources() -> int:
+    catalog = load_sources_config()
+    regions_config = load_regions_config()
+    registry = RegionRegistry(regions_config)
+    db = Database(default_database_path())
+    try:
+        db.verify_schema()
+        config_hash = _sync_catalog(db, catalog)
+        jobs = ensure_source_schedules(db=db, catalog=catalog, regions=registry)
+    finally:
+        db.close()
+    print(
+        json.dumps(
+            {
+                "sources": len(catalog.sources),
+                "scheduled_sources": len({job.source.id for job in jobs}),
+                "scheduled_jobs": len(jobs),
+                "config_hash": config_hash,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     catalog = load_sources_config()
     regions_config = load_regions_config()
@@ -397,7 +492,6 @@ def _cmd_run(args: argparse.Namespace) -> int:
     regions = _select_regions(regions_config, args.region)
     _warn_limit_without_region(args.limit, regions)
     registry = RegionRegistry(regions_config)
-    adapter = build_adapter(source, regions=registry)
 
     rps = args.rps if args.rps is not None else source.rps
     client = HttpClient(
@@ -443,6 +537,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
             if not acquired:
                 print("another scraper run is already active; skipping", file=sys.stderr)
                 return 0
+            try:
+                adapter = build_adapter(source, regions=registry)
+            except Exception as exc:
+                if not args.dry_run:
+                    _record_adapter_failure(db, source_id=source.id, mode=args.mode, exc=exc)
+                raise
             result = Runner(
                 options=options,
                 adapter=adapter,
@@ -453,9 +553,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 on_saved=hook,
             ).run()
             if not args.dry_run:
-                result["signals"] = extract_signals_database(
-                    db, source_id=source.id, pending_only=True
-                )
+                result["facts"] = extract_facts_database(db, source_id=source.id, pending_only=True)
     finally:
         client.close()
         store.close()
@@ -632,7 +730,7 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
     store = GeocodeStore()
     results: list[dict[str, Any]] = []
     failed = False
-    signals: dict[str, Any] | None = None
+    facts: dict[str, Any] | None = None
 
     def hook(batch: Any) -> None:
         for item in batch:
@@ -640,6 +738,8 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
 
     try:
         db.verify_schema()
+        if not args.dry_run:
+            _sync_catalog(db, catalog)
         if args.only_non_incremental:
             # A short nightly pass must not always stop at the same cheap
             # sources: run the least recently attempted first, then the cheapest
@@ -702,6 +802,8 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
                     ).run()
                 except Exception as exc:  # keep one broken adapter from stopping the batch
                     failed = True
+                    if not args.dry_run:
+                        _record_adapter_failure(db, source_id=source.id, mode=args.mode, exc=exc)
                     result = {
                         "source_id": source.id,
                         "status": "failed",
@@ -720,14 +822,14 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
                     if args.fail_fast:
                         break
             if not args.dry_run:
-                signals = extract_signals_database(db, pending_only=True)
+                facts = extract_facts_database(db, pending_only=True)
     finally:
         store.close()
         db.close()
 
     print(
         json.dumps(
-            {"sources": len(results), "results": results, "signals": signals},
+            {"sources": len(results), "results": results, "facts": facts},
             ensure_ascii=False,
             indent=2,
         ),
@@ -758,6 +860,8 @@ def _cmd_watch(args: argparse.Namespace) -> int:
 
     try:
         db.verify_schema()
+        if not args.dry_run:
+            _sync_catalog(db, catalog)
         report: dict[str, Any]
         if args.once:
             report = run_watch_once(
@@ -771,6 +875,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
                 limit=args.limit,
                 offer_types=args.offer_type,
                 region_ids=regions,
+                deadline_seconds=args.deadline_seconds,
             )
         else:
             report = {
@@ -787,6 +892,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
                     limit=args.limit,
                     offer_types=args.offer_type,
                     region_ids=regions,
+                    deadline_seconds=args.deadline_seconds,
                 ),
             }
         if args.geocode_limit > 0 and not args.dry_run:
@@ -827,6 +933,8 @@ def _cmd_cycle(args: argparse.Namespace) -> int:
 
     try:
         db.verify_schema()
+        if not args.dry_run:
+            _sync_catalog(db, catalog)
         report: dict[str, Any] = run_watch_lanes(
             db=db,
             catalog=catalog,
@@ -837,6 +945,7 @@ def _cmd_cycle(args: argparse.Namespace) -> int:
             lock_path=_lock_path(args.lock_file),
             on_saved=hook,
             region_ids=region_ids,
+            deadline_seconds=args.deadline_seconds,
         )
         if args.geocode_limit > 0 and not args.dry_run:
             report["geocode"] = GeocodeWorker(
@@ -854,6 +963,53 @@ def _cmd_cycle(args: argparse.Namespace) -> int:
         result.get("status") == "failed" for lane in report["passes"] for result in lane["results"]
     )
     return 1 if failed else 0
+
+
+def _cmd_postprocess(args: argparse.Namespace) -> int:
+    """Run bounded geocoding and fact extraction as independent stages."""
+    if args.geocode_limit < 0 or args.facts_limit < 0:
+        raise ValueError("postprocess limits must be zero or positive")
+    regions_config = load_regions_config()
+    registry = RegionRegistry(regions_config)
+    db = Database(default_database_path())
+    store = GeocodeStore()
+    report: dict[str, Any] = {"geocode": None, "facts": None, "errors": {}}
+    try:
+        db.verify_schema()
+        try:
+            if args.geocode_limit > 0:
+                geocode_options = {"rps": args.rps} if args.rps is not None else {}
+                report["geocode"] = GeocodeWorker(
+                    db=db,
+                    store=store,
+                    regions=registry,
+                    **geocode_options,
+                ).run(limit=args.geocode_limit, dry_run=args.dry_run)
+        except Exception as exc:
+            logger.exception("postprocess geocode failed")
+            report["errors"]["geocode"] = f"{type(exc).__name__}: {exc}"
+
+        # Fact extraction must never prevent the geocode stage above, and a
+        # geocode failure must not prevent pending facts from being drained.
+        try:
+            report["facts"] = extract_facts_database(
+                db,
+                limit=args.facts_limit,
+                pending_only=True,
+                dry_run=args.dry_run,
+            )
+        except Exception as exc:
+            logger.exception("postprocess facts failed")
+            report["errors"]["facts"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        store.close()
+        db.close()
+
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if report["errors"]:
+        return 1
+    geocode = report["geocode"] or {}
+    return 2 if geocode.get("failed", 0) else 0
 
 
 def _cmd_geocode(args: argparse.Namespace) -> int:
@@ -884,11 +1040,11 @@ def _cmd_geocode(args: argparse.Namespace) -> int:
     return 0 if result["failed"] == 0 else 2
 
 
-def _cmd_signals(args: argparse.Namespace) -> int:
+def _cmd_facts(args: argparse.Namespace) -> int:
     db = Database(default_database_path())
     try:
         db.verify_schema()
-        report = extract_signals_database(
+        report = extract_facts_database(
             db,
             source_id=args.source,
             limit=args.limit,
@@ -1101,20 +1257,6 @@ def _cmd_llm(args: argparse.Namespace) -> int:
             db.close()
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if report["failed"] == 0 else 2
-    if args.llm_command == "rerank":
-        db = Database(default_database_path())
-        try:
-            db.verify_schema()
-            report = rerank_top(
-                db,
-                limit=args.limit,
-                candidate_limit=args.candidates,
-                dry_run=args.dry_run,
-            )
-        finally:
-            db.close()
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0 if report.get("recommendations") or report.get("dry_run") else 2
 
     report = check_models(limit=args.limit, timeout=args.timeout)
     print(json.dumps(report, ensure_ascii=False, indent=2))

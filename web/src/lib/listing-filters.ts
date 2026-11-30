@@ -44,7 +44,7 @@ export function postedWithinCondition(window: PostedWithin, now?: Date): SQL {
 	return gte(postedAtExpression(), postedWithinCutoff(window, now));
 }
 
-/** Non-score filters applied in SQLite before dynamic ranking. */
+/** Listing filters applied directly in SQLite. */
 export function buildListingConditions(
 	filters: ListingFilters,
 	bbox: BBox | null,

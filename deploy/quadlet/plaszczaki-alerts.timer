@@ -1,0 +1,11 @@
+[Unit]
+Description=plaszczaki alert rule worker and email delivery
+
+[Timer]
+OnCalendar=*:2/5
+AccuracySec=1m
+Persistent=true
+Unit=plaszczaki-alerts.service
+
+[Install]
+WantedBy=timers.target

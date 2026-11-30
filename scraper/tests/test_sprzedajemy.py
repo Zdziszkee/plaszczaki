@@ -180,8 +180,9 @@ def test_parse_detail_plot_uses_land_area() -> None:
     assert detail.published_at == 1795542900000
 
 
-def test_newest_requests_the_date_descending_sort() -> None:
+def test_newest_keeps_the_robots_allowed_default_order() -> None:
     adapter = _adapter()
     query = adapter.queries(("malopolskie",))[0]
 
-    assert adapter.newest(query).url.endswith("?sort=inp_srt_date_d")
+    assert adapter.newest(query) == query
+    assert "inp_" not in adapter.newest(query).url

@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -33,6 +36,9 @@ from plaszczaki_scraper.robots import default_cache_dir
 logger = logging.getLogger(__name__)
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+# Regular/bulk scripts on the public service are restricted to four requests a
+# minute, which is stricter than the general one-request-per-second ceiling.
+PUBLIC_NOMINATIM_BULK_RPS = 4.0 / 60.0
 USER_AGENT = "plaszczaki-scraper/0.1 (+https://github.com/zdziszkee/plaszczaki)"
 TIMEOUT_SECONDS = 30.0
 GEO_SOURCE = "geocoded_address"
@@ -62,10 +68,29 @@ REJECTED_ADDRESS_TYPES = frozenset(
 _STREET_TOKENS = frozenset(
     {"ul", "ulica", "al", "aleja", "aleje", "os", "osiedle", "pl", "plac", "rondo"},
 )
+_STREET_DESCRIPTION_PREFIXES = frozenset(
+    {
+        "mieszkanie",
+        "mieszkania",
+        "dom",
+        "dzialka",
+        "lokal",
+        "oferta",
+        "sprzedam",
+        "wynajem",
+        "opis",
+    },
+)
 _STREET_PREFIX_PATTERN = r"(?:(?:ul\.|ulica|al\.|aleja|aleje|os\.|osiedle|pl\.|plac|rondo)\s+)?"
 POSTAL_CODE_RE = re.compile(r"(?<![\d-])\d{2}-\d{3}(?![\d-])")
 _HOUSE_SUFFIX_RE = re.compile(r"\s+(\d+[A-Za-z]?)$")
 _FLAT_SUFFIX_RE = re.compile(r"(?<=\d)\s*/\s*\d+[A-Za-z]?$")
+_STREET_JUNK_RE = re.compile(
+    r"(?:https?://|www\.|\bopis\b|\bdescription\b|\bcena\b|\bprice\b|\bpln\b|"
+    r"\bpowierzchnia\b|\bm2\b|\btelefon\b|\btel\b|\bkontakt\b|\bsprzedam\b|"
+    r"\bwynajem\b|\boferta\b|@)",
+    re.IGNORECASE,
+)
 # A fall-through variant only makes sense while the address is still incomplete.
 _FINAL_REASON_PREFIXES = ("outside", "state ", "region mismatch")
 
@@ -76,6 +101,10 @@ Candidate = tuple[int, float, float, str, dict[str, Any]]
 
 REQUEST_ATTEMPTS = 2
 RETRY_BACKOFF_SECONDS = 0.5
+RETRY_BACKOFF_MAX_SECONDS = 60.0
+NEGATIVE_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60
+NEGATIVE_CACHE_MAX_ROWS = 10_000
+MAX_SOURCE_DISTANCE_KM = 5.0
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS cache (
@@ -92,12 +121,22 @@ CREATE TABLE IF NOT EXISTS cache (
 
 CREATE INDEX IF NOT EXISTS cache_updated_idx ON cache (updated_at);
 
+CREATE TABLE IF NOT EXISTS negative_cache (
+    query TEXT PRIMARY KEY,
+    reason TEXT,
+    created_at INT,
+    updated_at INT
+);
+
+CREATE INDEX IF NOT EXISTS negative_cache_updated_idx ON negative_cache (updated_at);
+
 CREATE TABLE IF NOT EXISTS job (
     id INTEGER PRIMARY KEY,
     source_id TEXT,
     external_id TEXT,
     address TEXT,
     query TEXT,
+    query_key TEXT,
     status TEXT,
     attempts INT DEFAULT 0,
     error TEXT,
@@ -112,6 +151,9 @@ CREATE INDEX IF NOT EXISTS job_status_idx ON job (status);
 
 # Auctions are time sensitive, so pending work is drained earliest-auction first.
 _PENDING_INDEX = "CREATE INDEX IF NOT EXISTS job_pending_idx ON job (status, auction_date, id)"
+_PENDING_QUERY_INDEX = (
+    "CREATE INDEX IF NOT EXISTS job_pending_query_idx ON job (status, query_key, auction_date, id)"
+)
 
 
 def default_geocode_db_path() -> Path:
@@ -121,6 +163,36 @@ def default_geocode_db_path() -> Path:
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def normalize_query(query: str) -> str:
+    """Return the stable cache/deduplication key for a human-readable query."""
+    return normalize_text(query)
+
+
+def _valid_coordinates(lat: Any, lng: Any) -> bool:
+    return (
+        isinstance(lat, int | float)
+        and not isinstance(lat, bool)
+        and isinstance(lng, int | float)
+        and not isinstance(lng, bool)
+        and math.isfinite(lat)
+        and math.isfinite(lng)
+        and -90 <= lat <= 90
+        and -180 <= lng <= 180
+    )
+
+
+def _distance_km(lat_a: float, lng_a: float, lat_b: float, lng_b: float) -> float:
+    radius = 6371.0088
+    phi_a, phi_b = math.radians(lat_a), math.radians(lat_b)
+    delta_phi = phi_b - phi_a
+    delta_lambda = math.radians(lng_b - lng_a)
+    haversine = (
+        math.sin(delta_phi / 2) ** 2
+        + math.cos(phi_a) * math.cos(phi_b) * math.sin(delta_lambda / 2) ** 2
+    )
+    return radius * 2 * math.asin(min(1.0, math.sqrt(haversine)))
 
 
 def _clean(value: str | None) -> str | None:
@@ -134,9 +206,54 @@ def _to_float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        return float(value)
+        number = float(value)
     except TypeError, ValueError:
         return None
+    return number if math.isfinite(number) else None
+
+
+def _street_input(
+    value: str | None,
+    *,
+    city: str | None = None,
+    voivodeship: str | None = None,
+) -> str | None:
+    """Validate a dedicated street field before it reaches the geocoder.
+
+    Feed extraction sometimes puts a title, description, coordinate dump or a
+    second address line in ``street``. Collapsing whitespace first would hide
+    that contamination, so reject multi-line values and description markers
+    while the original input is still available.
+    """
+    if value is None:
+        return None
+    raw = str(value)
+    if "\n" in raw or "\r" in raw:
+        return None
+    street = _clean(raw)
+    if street is None:
+        return None
+
+    normalized = normalize_text(street)
+    if not normalized or not re.search(r"[^\W\d_]", street):
+        return None
+    if normalized in {
+        normalize_text(city or ""),
+        normalize_text(voivodeship or ""),
+    }:
+        return None
+    if POSTAL_CODE_RE.fullmatch(street) or _STREET_JUNK_RE.search(street):
+        return None
+
+    tokens = normalized.split()
+    if len(tokens) > 8:
+        return None
+    if tokens[0] in _STREET_DESCRIPTION_PREFIXES:
+        return None
+    has_prefix = bool(tokens and tokens[0] in _STREET_TOKENS)
+    if not has_prefix and len(tokens) > 4:
+        return None
+    return street
 
 
 def build_address(listing: Listing) -> str | None:
@@ -148,9 +265,10 @@ def build_address(listing: Listing) -> str | None:
     the city, and only when it looks like a street (a house number or a
     ``ul.``/``al.`` style token).
     """
-    street = _clean(listing.street)
     city = _clean(listing.city)
     voivodeship = _clean(listing.voivodeship)
+    street = _street_input(listing.street, city=city, voivodeship=voivodeship)
+    raw_address_text = str(listing.address_text) if listing.address_text else None
     address_text = _clean(listing.address_text)
 
     if street is not None:
@@ -167,7 +285,7 @@ def build_address(listing: Listing) -> str | None:
             parts.append(part)
         return ", ".join(parts)
 
-    return _street_from_address_text(address_text, city, voivodeship)
+    return _street_from_address_text(raw_address_text, city, voivodeship)
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,15 +308,16 @@ def build_address_query(
     dropped, they do not change the coordinates); the state is the human
     readable region name when the registry knows the voivodeship.
     """
-    street = _clean(listing.street)
+    raw_address_text = str(listing.address_text) if listing.address_text else None
     address_text = _clean(listing.address_text)
     city = _clean(listing.city)
     voivodeship = _clean(listing.voivodeship)
+    street = _street_input(listing.street, city=city, voivodeship=voivodeship)
 
     if street is not None:
         street_line = _without_flat(_with_house_number(street, address_text))
     else:
-        street_line = _street_from_address_text(address_text, city, voivodeship)
+        street_line = _street_from_address_text(raw_address_text, city, voivodeship)
     if street_line is None:
         return None
 
@@ -215,45 +334,47 @@ def _street_from_address_text(
     city: str | None,
     voivodeship: str | None,
 ) -> str | None:
-    """Return ``address_text`` when it looks like a street, not just a city."""
+    """Extract one street-like line, never an arbitrary description with digits."""
     if address_text is None:
         return None
 
-    normalized = normalize_text(address_text)
-    if not normalized:
-        return None
+    city_key = normalize_text(city or "")
+    voivodeship_key = normalize_text(voivodeship or "")
+    matches: list[str] = []
+    for raw_line in re.split(r"[\r\n]+", str(address_text)):
+        line = _clean(raw_line)
+        if line is None or _STREET_JUNK_RE.search(line):
+            continue
+        normalized = normalize_text(line)
+        if not normalized or normalized.split()[0] in _STREET_DESCRIPTION_PREFIXES:
+            continue
 
-    city_key = normalize_text(city) if city is not None else ""
-    if city_key and normalized == city_key:
-        return None
+        remainder = normalized
+        if city_key:
+            remainder = re.sub(rf"\b{re.escape(city_key)}\b", " ", normalized, count=1)
+            remainder = " ".join(remainder.split())
+        if not remainder or remainder == voivodeship_key:
+            continue
 
-    remainder = normalized
-    if city_key:
-        remainder = re.sub(rf"\b{re.escape(city_key)}\b", " ", normalized, count=1)
-        remainder = " ".join(remainder.split())
+        tokens = set(normalized.split())
+        looks_like_street = bool(tokens & _STREET_TOKENS) or (
+            _HOUSE_SUFFIX_RE.search(line) is not None
+        )
+        if not looks_like_street or len(normalized.split()) > 8:
+            continue
 
-    if not remainder:
-        return None
+        # A bare postcode (or a postcode plus the city) is not a street.
+        stripped = " ".join(POSTAL_CODE_RE.sub(" ", remainder).split())
+        if re.search(r"[^\W\d_]", stripped):
+            matches.append(line)
 
-    if voivodeship is not None and remainder == normalize_text(voivodeship):
-        return None
-
-    tokens = set(normalized.split())
-    looks_like_street = bool(re.search(r"\d", address_text)) or bool(tokens & _STREET_TOKENS)
-    if not looks_like_street:
-        return None
-
-    # A bare postcode (or a postcode plus the city) is not a street.
-    stripped = " ".join(POSTAL_CODE_RE.sub(" ", remainder).split())
-    if not re.search(r"[^\W\d_]", stripped):
-        return None
-    return address_text
+    return matches[0] if len(matches) == 1 else None
 
 
 def _with_house_number(street: str, address_text: str | None) -> str:
     """Append the building number kept in ``address_text`` to a bare street."""
     street = " ".join(street.split())
-    if re.search(r"\d", street) or not address_text:
+    if _split_street(street)[1] is not None or not address_text:
         return street
 
     pattern = re.compile(
@@ -319,7 +440,10 @@ def _default_registry() -> RegionRegistry | None:
     return _REGISTRY
 
 
-def _query_variants(address: AddressQuery) -> list[dict[str, Any]]:
+def _query_variants(
+    address: AddressQuery,
+    bbox: tuple[float, float, float, float] | None = None,
+) -> list[dict[str, Any]]:
     """Most specific first: house number + postcode, then road level."""
     street = _clean(address.street)
     if street is None:
@@ -343,6 +467,7 @@ def _query_variants(address: AddressQuery) -> list[dict[str, Any]]:
             city=city,
             postalcode=variant_postalcode,
             state=state,
+            bbox=bbox,
         )
         if params not in variants:
             variants.append(params)
@@ -355,6 +480,7 @@ def _nominatim_params(
     city: str | None,
     postalcode: str | None,
     state: str | None,
+    bbox: tuple[float, float, float, float] | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {
         "format": "jsonv2",
@@ -371,6 +497,10 @@ def _nominatim_params(
         params["postalcode"] = postalcode
     if state:
         params["state"] = state
+    if bbox is not None:
+        min_lon, min_lat, max_lon, max_lat = bbox
+        params["viewbox"] = f"{min_lon},{min_lat},{max_lon},{max_lat}"
+        params["bounded"] = 1
     return params
 
 
@@ -439,9 +569,32 @@ def _summarise_reasons(reasons: list[str]) -> str:
     return "; ".join(unique) or "no result"
 
 
-def _backoff(attempt: int) -> None:
-    if RETRY_BACKOFF_SECONDS > 0 and attempt < REQUEST_ATTEMPTS:
-        time.sleep(RETRY_BACKOFF_SECONDS)
+def _retry_after_seconds(response: Any) -> float | None:
+    headers = getattr(response, "headers", None) or {}
+    value = headers.get("Retry-After") or headers.get("retry-after")
+    if value is None:
+        return None
+    try:
+        return max(0.0, float(str(value).strip()))
+    except ValueError:
+        pass
+    try:
+        parsed = parsedate_to_datetime(str(value))
+    except TypeError, ValueError, OverflowError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return max(0.0, parsed.timestamp() - time.time())
+
+
+def _backoff(attempt: int, retry_after: float | None = None) -> float:
+    exponent = min(max(attempt - 1, 0), 6)
+    delay = min(RETRY_BACKOFF_MAX_SECONDS, RETRY_BACKOFF_SECONDS * (2**exponent))
+    if retry_after is not None:
+        delay = max(delay, retry_after)
+    if delay > 0:
+        time.sleep(delay)
+    return delay
 
 
 class GeocodeStore:
@@ -466,7 +619,45 @@ class GeocodeStore:
         }
         if "auction_date" not in columns:
             self.conn.execute("ALTER TABLE job ADD COLUMN auction_date INT")
+        if "query_key" not in columns:
+            self.conn.execute("ALTER TABLE job ADD COLUMN query_key TEXT")
+        self.conn.executemany(
+            "UPDATE job SET query_key = ? WHERE id = ?",
+            [
+                (normalize_query(str(row["query"] or "")), row["id"])
+                for row in self.conn.execute(
+                    "SELECT id, query FROM job WHERE query_key IS NULL OR query_key = ''"
+                ).fetchall()
+            ],
+        )
+
+        # Older caches used the display query as the key. Fold those entries in
+        # place so punctuation/diacritic variants share one positive result.
+        for row in self.conn.execute(
+            "SELECT rowid AS row_id, query, updated_at FROM cache ORDER BY updated_at"
+        ).fetchall():
+            query = str(row["query"] or "")
+            key = normalize_query(query)
+            if not key or key == query:
+                continue
+            existing = self.conn.execute(
+                "SELECT rowid AS row_id, updated_at FROM cache WHERE query = ?",
+                (key,),
+            ).fetchone()
+            if existing is not None and int(existing["updated_at"] or 0) > int(
+                row["updated_at"] or 0
+            ):
+                self.conn.execute("DELETE FROM cache WHERE rowid = ?", (row["row_id"],))
+                continue
+            if existing is not None:
+                self.conn.execute("DELETE FROM cache WHERE rowid = ?", (existing["row_id"],))
+            self.conn.execute(
+                "UPDATE cache SET query = ? WHERE rowid = ?",
+                (key, row["row_id"]),
+            )
+
         self.conn.execute(_PENDING_INDEX)
+        self.conn.execute(_PENDING_QUERY_INDEX)
 
     def close(self) -> None:
         self.conn.close()
@@ -487,19 +678,21 @@ class GeocodeStore:
             return False
 
         now = _now_ms()
+        query_key = normalize_query(address)
         with self.conn:
             cursor = self.conn.execute(
                 """
                 INSERT OR IGNORE INTO job
-                    (source_id, external_id, address, query, status, attempts,
+                    (source_id, external_id, address, query, query_key, status, attempts,
                      auction_date, created_at, updated_at)
-                VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)
                 """,
                 (
                     listing.source_id,
                     listing.external_id,
                     address,
                     address,
+                    query_key,
                     listing.auction_date,
                     now,
                     now,
@@ -520,19 +713,46 @@ class GeocodeStore:
         return inserted
 
     def pending(self, limit: int = 100) -> list[dict[str, Any]]:
-        """Return pending jobs, earliest auction first and undated ones last."""
+        """Return one pending job per normalized query, earliest auction first."""
         if limit <= 0:
             return []
         rows = self.conn.execute(
             """
-            SELECT id, source_id, external_id, address, query, status, attempts,
-                   error, auction_date
-            FROM job
-            WHERE status = 'pending'
+            WITH ranked AS (
+                SELECT id, source_id, external_id, address, query, query_key,
+                       status, attempts, error, auction_date,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY query_key
+                           ORDER BY auction_date IS NULL, auction_date, id
+                       ) AS query_rank
+                FROM job
+                WHERE status = 'pending'
+            )
+            SELECT id, source_id, external_id, address, query, query_key,
+                   status, attempts, error, auction_date
+            FROM ranked
+            WHERE query_rank = 1
             ORDER BY auction_date IS NULL, auction_date, id
             LIMIT ?
             """,
             (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def pending_for_query(
+        self, query: str, *, exclude_job_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Return every pending listing sharing a normalized query."""
+        rows = self.conn.execute(
+            """
+            SELECT id, source_id, external_id, address, query, query_key,
+                   status, attempts, error, auction_date
+            FROM job
+            WHERE status = 'pending' AND query_key = ?
+              AND (? IS NULL OR id != ?)
+            ORDER BY auction_date IS NULL, auction_date, id
+            """,
+            (normalize_query(query), exclude_job_id, exclude_job_id),
         ).fetchall()
         return [dict(row) for row in rows]
 
@@ -542,15 +762,21 @@ class GeocodeStore:
             self.conn.execute(
                 """
                 UPDATE job
-                SET address = ?, query = ?, updated_at = ?
+                SET address = ?, query = ?, query_key = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (query, query, _now_ms(), job_id),
+                (query, query, normalize_query(query), _now_ms(), job_id),
             )
 
     def requeue_rejected(self) -> int:
-        """Move every rejected job back to the pending queue."""
+        """Move every rejected job back to the pending queue and bypass its cache."""
         with self.conn:
+            keys = [
+                (str(row["query_key"]),)
+                for row in self.conn.execute(
+                    "SELECT DISTINCT query_key FROM job WHERE status = 'rejected'"
+                ).fetchall()
+            ]
             cursor = self.conn.execute(
                 """
                 UPDATE job
@@ -559,12 +785,16 @@ class GeocodeStore:
                 """,
                 (_now_ms(),),
             )
+            self.conn.executemany("DELETE FROM negative_cache WHERE query = ?", keys)
         return cursor.rowcount
 
     def cache_get(self, query: str) -> dict[str, Any] | None:
+        key = normalize_query(query)
+        if not key:
+            return None
         row = self.conn.execute(
             "SELECT * FROM cache WHERE query = ?",
-            (query,),
+            (key,),
         ).fetchone()
         if row is None:
             return None
@@ -589,6 +819,9 @@ class GeocodeStore:
         }
 
     def cache_put(self, query: str, result: dict[str, Any]) -> None:
+        key = normalize_query(query)
+        if not key:
+            raise ValueError("cache query must contain a street address")
         raw = result.get("result_json", result.get("raw", result.get("result")))
         if isinstance(raw, str):
             result_json = raw
@@ -614,7 +847,7 @@ class GeocodeStore:
                     updated_at = excluded.updated_at
                 """,
                 (
-                    query,
+                    key,
                     _to_float(result.get("lat")),
                     _to_float(result.get("lng", result.get("lon"))),
                     result.get("provider", PROVIDER),
@@ -624,6 +857,53 @@ class GeocodeStore:
                     now,
                     now,
                 ),
+            )
+
+    def cache_get_rejection(self, query: str) -> dict[str, Any] | None:
+        """Return an unexpired deterministic rejection for a normalized query."""
+        key = normalize_query(query)
+        if not key:
+            return None
+        row = self.conn.execute(
+            "SELECT query, reason, created_at, updated_at FROM negative_cache WHERE query = ?",
+            (key,),
+        ).fetchone()
+        if row is None:
+            return None
+        cutoff = _now_ms() - NEGATIVE_CACHE_TTL_SECONDS * 1000
+        if int(row["updated_at"] or 0) < cutoff:
+            return None
+        return dict(row)
+
+    def cache_put_rejection(self, query: str, reason: str) -> None:
+        """Cache a rejected address briefly and keep the table bounded."""
+        key = normalize_query(query)
+        if not key:
+            return
+        now = _now_ms()
+        cutoff = now - NEGATIVE_CACHE_TTL_SECONDS * 1000
+        with self.conn:
+            self.conn.execute("DELETE FROM negative_cache WHERE updated_at < ?", (cutoff,))
+            self.conn.execute(
+                """
+                INSERT INTO negative_cache (query, reason, created_at, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(query) DO UPDATE SET
+                    reason = excluded.reason,
+                    updated_at = excluded.updated_at
+                """,
+                (key, reason[:1000], now, now),
+            )
+            self.conn.execute(
+                """
+                DELETE FROM negative_cache
+                WHERE query NOT IN (
+                    SELECT query FROM negative_cache
+                    ORDER BY updated_at DESC, rowid DESC
+                    LIMIT ?
+                )
+                """,
+                (NEGATIVE_CACHE_MAX_ROWS,),
             )
 
     def mark_done(self, job_id: int) -> None:
@@ -692,6 +972,213 @@ class GeocodeOutcome:
     requests: int = 0
 
 
+class GeocodeResolver:
+    """Deterministically validate and choose among Nominatim candidates."""
+
+    def __init__(
+        self,
+        regions: RegionRegistry,
+        *,
+        source_lat: float | None = None,
+        source_lng: float | None = None,
+    ) -> None:
+        self.regions = regions
+        self.source_lat = source_lat
+        self.source_lng = source_lng
+
+    def evaluate(
+        self,
+        listing: Listing,
+        payload: Any,
+        address: AddressQuery | None = None,
+        *,
+        require_house_number: bool = False,
+        source_lat: float | None = None,
+        source_lng: float | None = None,
+    ) -> Evaluation:
+        """Pick one agreed street point, or explain why none is safe to use."""
+        if not isinstance(payload, list) or not payload:
+            return "no result"
+
+        candidates: list[Candidate] = []
+        reasons: list[str] = []
+        for item in payload:
+            candidate = self.candidate(
+                listing,
+                item,
+                address,
+                require_house_number=require_house_number,
+            )
+            if isinstance(candidate, str):
+                reasons.append(candidate)
+            else:
+                candidates.append(candidate)
+
+        if not candidates:
+            return _summarise_reasons(reasons)
+
+        best = max(candidate[0] for candidate in candidates)
+        winners = [candidate for candidate in candidates if candidate[0] == best]
+        # Several OSM objects for the same spot (building + road) are not ambiguous.
+        points = {(round(lat, 5), round(lng, 5)) for _, lat, lng, _, _ in winners}
+        if len(points) == 1:
+            _, lat, lng, precision, item = winners[0]
+            return lat, lng, precision, item
+
+        source = self._source_point(listing, source_lat, source_lng)
+        if source is not None:
+            source_lat_value, source_lng_value = source
+            ranked = sorted(
+                (
+                    _distance_km(source_lat_value, source_lng_value, candidate[1], candidate[2]),
+                    index,
+                    candidate,
+                )
+                for index, candidate in enumerate(winners)
+            )
+            nearest_distance = ranked[0][0]
+            uniquely_nearest = len(ranked) == 1 or (ranked[1][0] - nearest_distance > 0.05)
+            if nearest_distance <= MAX_SOURCE_DISTANCE_KM and uniquely_nearest:
+                _, _, winner = ranked[0]
+                _, lat, lng, precision, item = winner
+                return lat, lng, precision, item
+
+        return f"ambiguous: {len(winners)} similar results"
+
+    def candidate(
+        self,
+        listing: Listing,
+        item: Any,
+        address: AddressQuery | None,
+        *,
+        require_house_number: bool = False,
+    ) -> Candidate | str:
+        """Validate one result against every requested address component."""
+        if not isinstance(item, dict):
+            return "malformed result"
+
+        lat = _to_float(item.get("lat"))
+        lng = _to_float(item.get("lon", item.get("lng")))
+        if lat is None or lng is None or not _valid_coordinates(lat, lng):
+            return "result without valid coordinates"
+
+        raw_address = item.get("address")
+        details = raw_address if isinstance(raw_address, dict) else {}
+
+        country_code = str(details.get("country_code") or "").lower()
+        if country_code and country_code != "pl":
+            return f"outside Poland ({country_code})"
+
+        address_type = str(item.get("addresstype") or item.get("type") or "").lower()
+        if address_type in REJECTED_ADDRESS_TYPES:
+            return f"not street-level ({address_type})"
+
+        house_number = _clean(str(details.get("house_number") or ""))
+        road = _clean(str(details.get("road") or ""))
+        if address_type not in ACCEPTED_ADDRESS_TYPES and house_number is None and road is None:
+            return f"not street-level ({address_type or 'unknown'})"
+
+        containing = self._regions_for_point(lat, lng)
+        if not containing:
+            return "outside Małopolskie/Śląskie bbox"
+
+        state_region = self._state_region(details.get("state"))
+        if state_region is not None and state_region not in containing:
+            return f"state {state_region} outside its bbox"
+
+        expected = self.regions.canonical_voivodeship(listing.voivodeship)
+        if expected is not None:
+            if state_region is not None and state_region != expected:
+                return f"region mismatch ({state_region} != {expected})"
+            if expected not in containing:
+                return f"outside {expected} bbox"
+
+        if address is not None:
+            requested_road, requested_number = _split_street(address.street or "")
+            if requested_road:
+                if road is None:
+                    return "road missing"
+                if _road_key(road) != _road_key(requested_road):
+                    return f"road mismatch ({road} != {requested_road})"
+            if address.city:
+                result_city = _address_city(details)
+                if not result_city:
+                    return "city missing"
+                if result_city != normalize_text(address.city):
+                    return f"city mismatch ({result_city} != {normalize_text(address.city)})"
+            if requested_number is not None:
+                if house_number is None:
+                    if require_house_number:
+                        return "house number missing"
+                elif normalize_text(house_number) != normalize_text(requested_number):
+                    return f"house number mismatch ({house_number} != {requested_number})"
+
+        score = _candidate_score(address_type, house_number, road, details, address)
+        precision = "house" if house_number else (address_type or "street")
+        return score, lat, lng, precision, item
+
+    def bbox_for(
+        self,
+        listing: Listing,
+        address: AddressQuery | None = None,
+    ) -> tuple[float, float, float, float] | None:
+        region_id = self.regions.canonical_voivodeship(
+            listing.voivodeship or (address.state if address is not None else None)
+        )
+        if region_id is None or not self.regions.has_region(region_id):
+            return None
+        return self.regions.region(region_id).bbox
+
+    def _source_point(
+        self,
+        listing: Listing,
+        source_lat: float | None,
+        source_lng: float | None,
+    ) -> tuple[float, float] | None:
+        lat = _to_float(source_lat if source_lat is not None else self.source_lat)
+        lng = _to_float(source_lng if source_lng is not None else self.source_lng)
+        if lat is not None and lng is not None and _valid_coordinates(lat, lng):
+            return float(lat), float(lng)
+
+        extra = listing.extra if isinstance(listing.extra, dict) else {}
+        containers = [extra]
+        for key in ("source", "coordinates", "geo"):
+            value = extra.get(key)
+            if isinstance(value, dict):
+                containers.append(value)
+        for container in containers:
+            lat = _to_float(container.get("source_lat", container.get("lat")))
+            lng = _to_float(container.get("source_lng", container.get("lng", container.get("lon"))))
+            if lat is not None and lng is not None and _valid_coordinates(lat, lng):
+                return float(lat), float(lng)
+        if (
+            listing.lat is not None
+            and listing.lng is not None
+            and _valid_coordinates(listing.lat, listing.lng)
+        ):
+            return float(listing.lat), float(listing.lng)
+        return None
+
+    def _regions_for_point(self, lat: float, lng: float) -> set[str]:
+        matches: set[str] = set()
+        for region in self.regions.config.regions.values():
+            min_lon, min_lat, max_lon, max_lat = region.bbox
+            if min_lon <= lng <= max_lon and min_lat <= lat <= max_lat:
+                matches.add(region.id)
+        return matches
+
+    def _state_region(self, value: Any) -> str | None:
+        if not value:
+            return None
+        text = " ".join(str(value).split())
+        normalized = normalize_text(text)
+        for prefix in ("wojewodztwo ", "woj "):
+            if normalized.startswith(prefix) and " " in text:
+                text = text.split(maxsplit=1)[1]
+                break
+        return self.regions.canonical_voivodeship(text)
+
+
 class GeocodeWorker:
     """Drain the geocoding queue with Nominatim, one request per second."""
 
@@ -701,13 +1188,22 @@ class GeocodeWorker:
         store: GeocodeStore,
         regions: RegionRegistry,
         fetcher: Fetcher | None = None,
-        rps: float = 1.0,
+        rps: float | None = None,
     ) -> None:
         self.db = db
         self.store = store
         self.regions = regions
         self.fetcher: Fetcher = fetcher or _default_fetch
-        self.limiter = HostRateLimiter(rps)
+        # The CLI may still pass its historical --rps=1.0 default. Enforce the
+        # stricter public bulk policy at this boundary so postprocess and the
+        # standalone command are safe without requiring a CLI change. Injected
+        # fetchers retain their explicit rate for tests/private deployments.
+        requested_rps = PUBLIC_NOMINATIM_BULK_RPS if rps is None else rps
+        effective_rps = (
+            min(requested_rps, PUBLIC_NOMINATIM_BULK_RPS) if fetcher is None else requested_rps
+        )
+        self.limiter = HostRateLimiter(effective_rps)
+        self.resolver = GeocodeResolver(regions)
 
     def run(self, limit: int = 100, dry_run: bool = False) -> dict[str, Any]:
         """Process up to ``limit`` pending jobs and return counters."""
@@ -715,6 +1211,8 @@ class GeocodeWorker:
         counts: dict[str, Any] = {
             "jobs": len(jobs),
             "cached": 0,
+            "negative_cached": 0,
+            "duplicates": 0,
             "geocoded": 0,
             "rejected": 0,
             "failed": 0,
@@ -771,21 +1269,37 @@ class GeocodeWorker:
         if not dry_run and _clean(job.get("query")) != query:
             self.store.update_query(job_id, query)
 
-        if int(job.get("attempts") or 0) >= 3:
-            if not dry_run:
-                self.store.mark_rejected(job_id, "too many failed attempts")
-            counts["rejected"] += 1
-            return
-
         cached = self.store.cache_get(query)
-        if cached is not None and cached.get("lat") is not None and cached.get("lng") is not None:
-            if not dry_run:
-                self._apply(listing, float(cached["lat"]), float(cached["lng"]))
-                self.store.mark_done(job_id)
+        cached_lat = _to_float(cached.get("lat")) if cached is not None else None
+        cached_lng = _to_float(cached.get("lng")) if cached is not None else None
+        if (
+            cached is not None
+            and cached_lat is not None
+            and cached_lng is not None
+            and _valid_coordinates(cached_lat, cached_lng)
+        ):
             counts["cached"] += 1
+            if not dry_run:
+                self._apply(listing, float(cached_lat), float(cached_lng))
+                self.store.mark_done(job_id)
+                self._apply_to_duplicates(
+                    query, job_id, float(cached_lat), float(cached_lng), counts
+                )
             return
 
-        outcome = self._lookup(listing, query, address)
+        rejected = self.store.cache_get_rejection(query)
+        if rejected is not None:
+            reason = str(rejected.get("reason") or "rejected")
+            counts["negative_cached"] += 1
+            self._reject_query(query, job_id, reason, counts, dry_run, cache_reason=False)
+            return
+
+        outcome = self._lookup(
+            listing,
+            query,
+            address,
+            attempt_offset=int(job.get("attempts") or 0),
+        )
         counts["requests"] += outcome.requests
         if outcome.status == "failed":
             if not dry_run:
@@ -798,56 +1312,127 @@ class GeocodeWorker:
             return
 
         if outcome.status == "rejected":
-            if not dry_run:
-                self.store.mark_rejected(job_id, outcome.error or "rejected")
-            counts["rejected"] += 1
-            return
-
-        if outcome.lat is None or outcome.lng is None or outcome.item is None:
-            if not dry_run:
-                self.store.mark_rejected(job_id, "malformed result")
-            counts["rejected"] += 1
-            return
-
-        item = outcome.item
-        if not dry_run:
-            self._apply(listing, outcome.lat, outcome.lng)
-            self.store.cache_put(
+            self._reject_query(
                 query,
-                {
-                    "lat": outcome.lat,
-                    "lng": outcome.lng,
-                    "provider": PROVIDER,
-                    "precision": outcome.precision or "street",
-                    "display_name": item.get("display_name"),
-                    "raw": item,
-                },
+                job_id,
+                outcome.error or "rejected",
+                counts,
+                dry_run,
             )
-            self.store.mark_done(job_id)
+            return
+
+        if (
+            outcome.lat is None
+            or outcome.lng is None
+            or outcome.item is None
+            or not _valid_coordinates(outcome.lat, outcome.lng)
+        ):
+            self._reject_query(query, job_id, "malformed result", counts, dry_run)
+            return
+
         counts["geocoded"] += 1
+        if dry_run:
+            return
+        item = outcome.item
+        self._apply(listing, outcome.lat, outcome.lng)
+        self.store.cache_put(
+            query,
+            {
+                "lat": outcome.lat,
+                "lng": outcome.lng,
+                "provider": PROVIDER,
+                "precision": outcome.precision or "street",
+                "display_name": item.get("display_name"),
+                "raw": item,
+            },
+        )
+        self.store.mark_done(job_id)
+        self._apply_to_duplicates(query, job_id, outcome.lat, outcome.lng, counts)
+
+    def _apply_to_duplicates(
+        self,
+        query: str,
+        job_id: int,
+        lat: float,
+        lng: float,
+        counts: dict[str, Any],
+    ) -> None:
+        """Apply one resolved query to every listing that shared its pending job."""
+        for duplicate in self.store.pending_for_query(query, exclude_job_id=job_id):
+            listing = self.db.get_listing(
+                str(duplicate["source_id"]),
+                str(duplicate["external_id"]),
+            )
+            duplicate_id = int(duplicate["id"])
+            if listing is None:
+                self.store.mark_rejected(duplicate_id, "listing not found")
+                counts["missing_listing"] += 1
+            else:
+                if listing.lat is None or listing.lng is None:
+                    self._apply(listing, lat, lng)
+                else:
+                    counts["skipped_existing"] += 1
+                self.store.mark_done(duplicate_id)
+            counts["duplicates"] += 1
+
+    def _reject_query(
+        self,
+        query: str,
+        job_id: int,
+        reason: str,
+        counts: dict[str, Any],
+        dry_run: bool,
+        *,
+        cache_reason: bool = True,
+    ) -> None:
+        counts["rejected"] += 1
+        if dry_run:
+            return
+        if cache_reason:
+            self.store.cache_put_rejection(query, reason)
+        self.store.mark_rejected(job_id, reason)
+        for duplicate in self.store.pending_for_query(query, exclude_job_id=job_id):
+            listing = self.db.get_listing(
+                str(duplicate["source_id"]),
+                str(duplicate["external_id"]),
+            )
+            self.store.mark_rejected(
+                int(duplicate["id"]),
+                reason if listing is not None else "listing not found",
+            )
+            if listing is None:
+                counts["missing_listing"] += 1
+            counts["duplicates"] += 1
 
     def _lookup(
         self,
         listing: Listing,
         query: str,
         address: AddressQuery | None = None,
+        *,
+        attempt_offset: int = 0,
     ) -> GeocodeOutcome:
         """Try the structured query variants until one yields a street point."""
         if address is None:
             address = build_address_query(listing, self.regions) or AddressQuery(street=query)
-        variants = _query_variants(address)
+        variants = _query_variants(address, self.resolver.bbox_for(listing, address))
         if not variants:
             return GeocodeOutcome(status="rejected", error="no street-level address")
 
         requests = 0
         reasons: list[str] = []
         for params in variants:
-            payload, failure, attempts = self._request(params)
+            payload, failure, attempts = self._request(params, attempt_offset=attempt_offset)
             requests += attempts
             if failure is not None:
                 return replace(failure, requests=requests)
 
-            evaluation = self._evaluate(listing, payload, address)
+            evaluation = self._evaluate(
+                listing,
+                payload,
+                address,
+                require_house_number=_split_street(str(params.get("street") or ""))[1] is not None,
+            )
             if not isinstance(evaluation, str):
                 lat, lng, precision, item = evaluation
                 return GeocodeOutcome(
@@ -867,7 +1452,12 @@ class GeocodeWorker:
         logger.info("geocode rejected %r: %s", query, reason)
         return GeocodeOutcome(status="rejected", error=reason, requests=requests)
 
-    def _request(self, params: dict[str, Any]) -> tuple[Any, GeocodeOutcome | None, int]:
+    def _request(
+        self,
+        params: dict[str, Any],
+        *,
+        attempt_offset: int = 0,
+    ) -> tuple[Any, GeocodeOutcome | None, int]:
         """Fetch one variant, retrying transient transport/HTTP failures."""
         headers = {
             "User-Agent": USER_AGENT,
@@ -892,7 +1482,8 @@ class GeocodeWorker:
                     retryable=True,
                 )
                 logger.warning("geocode request failed: %s", failure.error)
-                _backoff(attempt)
+                if attempt < REQUEST_ATTEMPTS:
+                    _backoff(attempt_offset + attempt)
                 continue
 
             status = int(getattr(response, "status_code", 200) or 200)
@@ -906,7 +1497,11 @@ class GeocodeWorker:
                 logger.warning("geocode HTTP %s for %s", status, params.get("street"))
                 if not retryable:
                     return None, failure, attempt
-                _backoff(attempt)
+                if attempt < REQUEST_ATTEMPTS:
+                    _backoff(
+                        attempt_offset + attempt,
+                        _retry_after_seconds(response),
+                    )
                 continue
 
             try:
@@ -918,7 +1513,8 @@ class GeocodeWorker:
                     retryable=True,
                 )
                 logger.warning("geocode %s", failure.error)
-                _backoff(attempt)
+                if attempt < REQUEST_ATTEMPTS:
+                    _backoff(attempt_offset + attempt)
 
         return None, failure, REQUEST_ATTEMPTS
 
@@ -927,82 +1523,31 @@ class GeocodeWorker:
         listing: Listing,
         payload: Any,
         address: AddressQuery | None = None,
+        *,
+        require_house_number: bool = False,
     ) -> Evaluation:
-        """Pick the best street-level candidate, ignoring the weaker ones."""
-        if not isinstance(payload, list) or not payload:
-            return "no result"
-
-        candidates: list[Candidate] = []
-        reasons: list[str] = []
-        for item in payload:
-            candidate = self._candidate(listing, item, address)
-            if isinstance(candidate, str):
-                reasons.append(candidate)
-                continue
-            candidates.append(candidate)
-
-        if not candidates:
-            return _summarise_reasons(reasons)
-
-        best = max(candidate[0] for candidate in candidates)
-        winners = [candidate for candidate in candidates if candidate[0] == best]
-        # Several OSM objects for the same spot (building + road) are not ambiguous.
-        points = {(round(lat, 5), round(lng, 5)) for _, lat, lng, _, _ in winners}
-        if len(points) > 1:
-            return f"ambiguous: {len(winners)} similar results"
-
-        _, lat, lng, precision, item = winners[0]
-        return lat, lng, precision, item
+        """Compatibility wrapper around the deterministic resolver."""
+        return self.resolver.evaluate(
+            listing,
+            payload,
+            address,
+            require_house_number=require_house_number,
+        )
 
     def _candidate(
         self,
         listing: Listing,
         item: Any,
         address: AddressQuery | None,
+        *,
+        require_house_number: bool = False,
     ) -> Candidate | str:
-        """Score one Nominatim result, or explain why it is unusable."""
-        if not isinstance(item, dict):
-            return "malformed result"
-
-        lat = _to_float(item.get("lat"))
-        lng = _to_float(item.get("lon", item.get("lng")))
-        if lat is None or lng is None:
-            return "result without coordinates"
-
-        raw_address = item.get("address")
-        details = raw_address if isinstance(raw_address, dict) else {}
-
-        country_code = str(details.get("country_code") or "").lower()
-        if country_code and country_code != "pl":
-            return f"outside Poland ({country_code})"
-
-        address_type = str(item.get("addresstype") or item.get("type") or "").lower()
-        if address_type in REJECTED_ADDRESS_TYPES:
-            return f"not street-level ({address_type})"
-
-        house_number = _clean(str(details.get("house_number") or ""))
-        road = _clean(str(details.get("road") or ""))
-        if address_type not in ACCEPTED_ADDRESS_TYPES and house_number is None and road is None:
-            return f"not street-level ({address_type or 'unknown'})"
-
-        containing = self._regions_for_point(lat, lng)
-        if not containing:
-            return "outside Małopolskie/Śląskie bbox"
-
-        state_region = self._state_region(details.get("state"))
-        if state_region is not None and state_region not in containing:
-            return f"state {state_region} outside its bbox"
-
-        expected = self.regions.canonical_voivodeship(listing.voivodeship)
-        if expected is not None:
-            if state_region is not None and state_region != expected:
-                return f"region mismatch ({state_region} != {expected})"
-            if expected not in containing:
-                return f"outside {expected} bbox"
-
-        score = _candidate_score(address_type, house_number, road, details, address)
-        precision = "house" if house_number else (address_type or "street")
-        return score, lat, lng, precision, item
+        return self.resolver.candidate(
+            listing,
+            item,
+            address,
+            require_house_number=require_house_number,
+        )
 
     def _regions_for_point(self, lat: float, lng: float) -> set[str]:
         matches: set[str] = set()

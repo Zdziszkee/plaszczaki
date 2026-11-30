@@ -26,7 +26,7 @@ MINUTE_MS = 60_000
 
 
 def _database(tmp_path: Path) -> Database:
-    migrations = sorted((repo_root() / "web" / "drizzle").glob("000[1-9]_*.sql"))
+    migrations = sorted((repo_root() / "web" / "drizzle").glob("*.sql"))
     assert migrations, "Drizzle migrations are missing"
     sql = "\n".join(migration.read_text(encoding="utf-8") for migration in migrations)
     path = tmp_path / "watch.db"
@@ -34,9 +34,9 @@ def _database(tmp_path: Path) -> Database:
     connection.executescript(sql)
     columns = {row[1] for row in connection.execute("PRAGMA table_info(listing)").fetchall()}
     for name, declaration in (
-        ("score_signals", "text"),
-        ("score_signals_version", "text"),
-        ("score_signals_at", "integer"),
+        ("listing_facts", "text"),
+        ("listing_facts_version", "text"),
+        ("listing_facts_at", "integer"),
     ):
         if name not in columns:
             connection.execute(f"ALTER TABLE listing ADD COLUMN {name} {declaration}")
@@ -140,7 +140,7 @@ def test_is_due_uses_poll_interval() -> None:
     assert watch.is_due(source, NOW + 1, NOW) is False
 
 
-def test_due_sources_filters_and_sorts_by_id(tmp_path: Path) -> None:
+def test_due_sources_includes_full_sources_and_sorts_by_due_time(tmp_path: Path) -> None:
     with _database(tmp_path) as db:
         adapters = _catalog(
             _source("zeta-due"),
@@ -158,6 +158,7 @@ def test_due_sources_filters_and_sorts_by_id(tmp_path: Path) -> None:
 
         assert [source.id for source in due] == [
             "alpha-due",
+            "delta-full",
             "epsilon-other-mode",
             "zeta-due",
         ]
@@ -172,6 +173,7 @@ def test_run_watch_once_runs_due_source_then_skips(
 
     with _database(tmp_path) as db:
         adapters = _catalog(_source("fake", refresh_minutes=10))
+        db.sync_source_catalog(adapters, now_ms=NOW)
 
         first = watch.run_watch_once(
             db=db,
@@ -186,6 +188,8 @@ def test_run_watch_once_runs_due_source_then_skips(
         assert result["source_id"] == "fake"
         assert result["mode"] == "incremental"
         assert result["status"] == "ok"
+        assert result["query_count"] == 0
+        assert "no queries" in result["warning"]
         assert built == ["fake"]
         assert db.count_listings("fake") == 0
         source_row = db.conn.execute("SELECT adapter FROM source WHERE id = 'fake'").fetchone()
@@ -199,7 +203,7 @@ def test_run_watch_once_runs_due_source_then_skips(
             db=db,
             catalog=adapters,
             regions=_regions(),
-            now_ms=last + 9 * MINUTE_MS,
+            now_ms=NOW + 9 * MINUTE_MS,
             lock_path=lock,
         )
         assert built == ["fake"]
@@ -210,7 +214,7 @@ def test_run_watch_once_runs_due_source_then_skips(
             db=db,
             catalog=adapters,
             regions=_regions(),
-            now_ms=last + 9 * MINUTE_MS,
+            now_ms=NOW + 9 * MINUTE_MS,
             force=True,
             lock_path=lock,
         )
@@ -231,9 +235,11 @@ def test_run_watch_once_dry_run_writes_no_listings(
     built = _patch_build(monkeypatch)
 
     with _database(tmp_path) as db:
+        adapters = _catalog(_source("fake"))
+        db.sync_source_catalog(adapters, now_ms=NOW)
         report = watch.run_watch_once(
             db=db,
-            catalog=_catalog(_source("fake")),
+            catalog=adapters,
             regions=_regions(),
             dry_run=True,
             now_ms=NOW,
@@ -253,9 +259,11 @@ def test_run_watch_once_isolates_source_failures(
     built = _patch_build(monkeypatch, fail=frozenset({"broken"}))
 
     with _database(tmp_path) as db:
+        adapters = _catalog(_source("broken"), _source("fine"))
+        db.sync_source_catalog(adapters, now_ms=NOW)
         report = watch.run_watch_once(
             db=db,
-            catalog=_catalog(_source("broken"), _source("fine")),
+            catalog=adapters,
             regions=_regions(),
             now_ms=NOW,
             lock_path=tmp_path / "watch.lock",
@@ -266,7 +274,12 @@ def test_run_watch_once_isolates_source_failures(
         assert "broken" in results["broken"]["error"]
         assert results["fine"]["status"] == "ok"
         assert built == ["broken", "fine"]
-        assert db.last_run_at("broken") is None
+        failed_run = db.conn.execute(
+            "SELECT status, error FROM scraper_run WHERE source_id = 'broken'"
+        ).fetchone()
+        assert failed_run is not None
+        assert failed_run["status"] == "failed"
+        assert "adapter broken is broken" in failed_run["error"]
         assert db.last_run_at("fine") is not None
 
 
@@ -309,12 +322,12 @@ def test_run_watch_once_rejects_unknown_or_unwatchable_sources(
                 lock_path=tmp_path / "watch.lock",
             )
 
-        with pytest.raises(ConfigError, match=r"not enabled\+incremental"):
+        with pytest.raises(ConfigError, match="not enabled adapters"):
             watch.run_watch_once(
                 db=db,
-                catalog=_catalog(_source("full", incremental=False)),
+                catalog=_catalog(_source("disabled", enabled=False)),
                 regions=_regions(),
-                sources=["full"],
+                sources=["disabled"],
                 now_ms=NOW,
                 lock_path=tmp_path / "watch.lock",
             )
@@ -458,89 +471,79 @@ def test_plan_watch_lanes_splits_regions_types_and_national_feeds(
         "slaskie:sale",
         "malopolskie:rent",
         "slaskie:rent",
-        "other",
+        "other:malopolskie",
+        "other:slaskie",
         "national",
-        "stealth",
+        "stealth:malopolskie",
+        "stealth:slaskie",
     ]
     by_key = {lane["key"]: lane for lane in plan}
     assert by_key["malopolskie:sale"]["sources"] == ["regional"]
     assert by_key["slaskie:sale"]["sources"] == ["regional"]
     assert by_key["malopolskie:rent"]["sources"] == ["regional"]
-    assert by_key["other"]["sources"] == ["auction"]
-    assert by_key["other"]["offer_types"] == ("lease", "auction", "other")
+    assert by_key["other:malopolskie"]["sources"] == ["auction"]
+    assert by_key["other:malopolskie"]["region_ids"] == ("malopolskie",)
+    assert by_key["other:malopolskie"]["offer_types"] == ("lease", "auction", "other")
+    assert by_key["other:slaskie"]["region_ids"] == ("slaskie",)
     assert by_key["national"]["sources"] == ["national"]
     assert by_key["national"]["offer_types"] == ()
-    assert by_key["stealth"]["sources"] == ["stealth"]
-    assert by_key["stealth"]["offer_types"] == ()
-    assert by_key["stealth"]["mode_lane"] == "stealth"
+    assert by_key["stealth:malopolskie"]["sources"] == ["stealth"]
+    assert by_key["stealth:malopolskie"]["region_ids"] == ("malopolskie",)
+    assert by_key["stealth:malopolskie"]["offer_types"] == ()
+    assert by_key["stealth:malopolskie"]["mode_lane"] == "stealth"
 
 
-def test_run_watch_lanes_uses_one_pass_per_lane(
+def test_watch_lanes_have_independent_region_scopes_and_modes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_lane_build(monkeypatch)
-    calls: list[dict[str, Any]] = []
-
-    def fake_run_watch_once(**kwargs: Any) -> dict[str, Any]:
-        calls.append(kwargs)
-        return {"sources": len(kwargs["sources"]), "results": []}
-
-    monkeypatch.setattr(watch, "run_watch_once", fake_run_watch_once)
 
     with _database(tmp_path) as db:
-        report = watch.run_watch_lanes(
-            db=db,
-            catalog=_lane_catalog(),
-            regions=_regions(),
-            now_ms=NOW,
-        )
+        lanes = watch.plan_watch_lanes(_lane_catalog(), _regions())
+        jobs = watch._jobs_for_lanes(_lane_catalog(), db, lanes, NOW, dry_run=False)
 
-    assert report["lanes"] == 7
-    assert [call["offer_types"] for call in calls] == [
+    assert len(jobs) == 9
+    assert [job.offer_types for job in jobs] == [
         ("sale",),
         ("sale",),
         ("rent",),
         ("rent",),
         watch.SECONDARY_OFFER_TYPES,
+        watch.SECONDARY_OFFER_TYPES,
+        (),
         (),
         (),
     ]
-    assert [tuple(call["region_ids"] or ()) for call in calls] == [
+    assert [job.region_ids for job in jobs] == [
         ("malopolskie",),
         ("slaskie",),
         ("malopolskie",),
         ("slaskie",),
+        ("malopolskie",),
+        ("slaskie",),
         ("malopolskie", "slaskie"),
-        ("malopolskie", "slaskie"),
-        ("malopolskie", "slaskie"),
+        ("malopolskie",),
+        ("slaskie",),
     ]
-    assert [call.get("mode_lane", "") for call in calls] == [
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "stealth",
-    ]
-    assert {call["now_ms"] for call in calls} == {NOW}
-    assert all(call["signals_pending"] is False for call in calls)
+    assert jobs[-2].mode == "incremental:stealth:malopolskie"
+    assert jobs[-1].mode == "incremental:stealth:slaskie"
+    assert all(job.next_due_at == NOW for job in jobs)
 
 
-def test_run_watch_once_extracts_signals_only_after_all_sources(
+def test_run_watch_once_extracts_facts_only_after_all_sources(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_build(monkeypatch)
     events: list[str] = []
-    original = watch.extract_signals_database
+    original = watch.extract_facts_database
 
-    def fake_signals(db: Database, **kwargs: Any) -> dict[str, Any]:
-        events.append(f"signals:{db.count_listings()}")
+    def fake_facts(db: Database, **kwargs: Any) -> dict[str, Any]:
+        events.append(f"facts:{db.count_listings()}")
         return original(db, **kwargs)
 
-    monkeypatch.setattr(watch, "extract_signals_database", fake_signals)
+    monkeypatch.setattr(watch, "extract_facts_database", fake_facts)
     with _database(tmp_path) as db:
         report = watch.run_watch_once(
             db=db,
@@ -550,27 +553,27 @@ def test_run_watch_once_extracts_signals_only_after_all_sources(
             lock_path=tmp_path / "watch.lock",
         )
 
-    assert report["signals"] is not None
-    assert events == ["signals:0"]
+    assert report["facts"] is not None
+    assert events == ["facts:0"]
 
 
-def test_run_watch_lanes_extracts_signals_once_after_every_lane(
+def test_run_watch_lanes_extracts_facts_once_after_every_lane(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_lane_build(monkeypatch)
     events: list[str] = []
 
-    def fake_run_watch_once(**kwargs: Any) -> dict[str, Any]:
-        events.append(f"lane:{kwargs['sources']}")
-        return {"sources": len(kwargs["sources"]), "results": [], "signals": None}
+    def fake_run_jobs(jobs: list[watch.WatchJob], **_: Any) -> tuple[list[Any], bool]:
+        events.extend(f"lane:{job.lane}" for job in jobs)
+        return [(job, {"source_id": job.source.id, "status": "ok"}) for job in jobs], False
 
-    def fake_signals(db: Database, **kwargs: Any) -> dict[str, Any]:
-        events.append("signals")
+    def fake_facts(db: Database, **kwargs: Any) -> dict[str, Any]:
+        events.append("facts")
         return {"processed": 0, "updated": 0}
 
-    monkeypatch.setattr(watch, "run_watch_once", fake_run_watch_once)
-    monkeypatch.setattr(watch, "extract_signals_database", fake_signals)
+    monkeypatch.setattr(watch, "_run_jobs", fake_run_jobs)
+    monkeypatch.setattr(watch, "extract_facts_database", fake_facts)
     with _database(tmp_path) as db:
         report = watch.run_watch_lanes(
             db=db,
@@ -579,7 +582,7 @@ def test_run_watch_lanes_extracts_signals_once_after_every_lane(
             now_ms=NOW,
         )
 
-    assert report["lanes"] == 7
-    assert events[-1] == "signals"
-    assert events.count("signals") == 1
-    assert all(event != "signals" for event in events[:-1])
+    assert report["lanes"] == 9
+    assert events[-1] == "facts"
+    assert events.count("facts") == 1
+    assert all(event != "facts" for event in events[:-1])

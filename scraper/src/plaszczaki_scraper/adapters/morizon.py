@@ -424,14 +424,13 @@ class MorizonAdapter:
         return queries
 
     def newest(self, query: Query) -> Query:
-        """Morizon encodes the date-descending sort as a path segment."""
-        parts = urlsplit(query.url)
-        segments = [segment for segment in parts.path.split("/") if segment]
-        if segments and "najnowsze" not in segments:
-            segments.insert(len(segments) - 1, "najnowsze")
-        path = "/" + "/".join(segments) + "/"
-        url = urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
-        return replace(query, url=url)
+        """Keep the allowed default order; ``/najnowsze/`` is robots-disallowed.
+
+        Incremental runs already scan the bare first page and allowed page 2.
+        Returning the query unchanged also prevents the runner from applying a
+        generic sort parameter from source configuration.
+        """
+        return query
 
     def with_page(self, query: Query, page: int) -> Query:
         page = max(1, min(page, MAX_PAGES))
@@ -479,10 +478,14 @@ class MorizonAdapter:
         data = _property_data(payload)
         labels = _labels(data)
 
-        location = self._location(data.get("location"))
+        location = self._location(data.get("location"), summary.voivodeship)
         lat = location["lat"]
         lng = location["lng"]
-        voivodeship = location["voivodeship"] or self.regions.region_for_point(lat, lng)
+        voivodeship = (
+            location["voivodeship"]
+            or self.regions.region_for_point(lat, lng)
+            or summary.voivodeship
+        )
 
         offer_type = _TRANSACTION_TO_OFFER.get(
             str(data.get("transaction") or "").upper(),
@@ -589,7 +592,7 @@ class MorizonAdapter:
         if external_id is None or url is None:
             return None
 
-        location = self._location(node.get("location"))
+        location = self._location(node.get("location"), query.region)
         property_type = self._property_type(node, query)
         price = _amount(node.get("price"))
         area = parse_area(node.get("area"))
@@ -621,6 +624,11 @@ class MorizonAdapter:
             district=location["district"],
             street=location["street"],
             address_text=location["address_text"],
+            lat=location["lat"],
+            lng=location["lng"],
+            geo_source=(
+                "source" if location["lat"] is not None and location["lng"] is not None else None
+            ),
             images=self._images(node.get("photos")),
             seller_type=seller_type,
             seller_name=seller_name,
@@ -638,7 +646,32 @@ class MorizonAdapter:
         root = _dict(node.get("types")).get("primaryTypeRoot")
         return _ROOT_TYPE_TO_PROPERTY.get(str(root or "").upper(), query.property_type)
 
-    def _location(self, raw: Any) -> dict[str, Any]:
+    def _valid_coordinates(
+        self,
+        lat: float | None,
+        lng: float | None,
+        region: str | None,
+    ) -> tuple[float | None, float | None]:
+        """Drop non-finite, zero and out-of-selected-region coordinates."""
+        if lat is None or lng is None:
+            return None, None
+        if not math.isfinite(lat) or not math.isfinite(lng):
+            return None, None
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            return None, None
+        if region and self.regions.has_region(region):
+            min_lon, min_lat, max_lon, max_lat = self.regions.region(region).bbox
+            if not (min_lon <= lng <= max_lon and min_lat <= lat <= max_lat):
+                return None, None
+        elif self.regions.region_for_point(lat, lng) is None:
+            return None, None
+        return lat, lng
+
+    def _location(
+        self,
+        raw: Any,
+        fallback_voivodeship: str | None = None,
+    ) -> dict[str, Any]:
         location = _dict(raw)
         levels = [
             str(level).strip()
@@ -652,6 +685,8 @@ class MorizonAdapter:
             voivodeship = self.regions.canonical_voivodeship(levels[0])
             if voivodeship is not None:
                 remaining = levels[1:]
+        if voivodeship is None and fallback_voivodeship:
+            voivodeship = self.regions.canonical_voivodeship(fallback_voivodeship)
 
         county = _text(location.get("county"))
         if county is not None:
@@ -673,6 +708,11 @@ class MorizonAdapter:
         street = _text(location.get("street"))
         center = _dict(_dict(location.get("map")).get("center"))
         address_text = ", ".join(part for part in (street, city) if part) or None
+        lat, lng = self._valid_coordinates(
+            safe_float(center.get("latitude")),
+            safe_float(center.get("longitude")),
+            voivodeship or fallback_voivodeship,
+        )
 
         return {
             "voivodeship": voivodeship,
@@ -682,8 +722,8 @@ class MorizonAdapter:
             "district": district,
             "street": street,
             "address_text": address_text,
-            "lat": safe_float(center.get("latitude")),
-            "lng": safe_float(center.get("longitude")),
+            "lat": lat,
+            "lng": lng,
         }
 
     def _images(self, photos: Any) -> list[str]:

@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from plaszczaki_scraper.adapters.szybko import SzybkoAdapter
 from plaszczaki_scraper.config import load_regions_config
+from plaszczaki_scraper.geocode import build_address
+from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.regions import RegionRegistry
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -87,3 +91,100 @@ def test_parse_detail_fixture() -> None:
         "https://mediaproxy.szybko.pl/210x140/photo/asset/example-1.jpg",
         "https://mediaproxy.szybko.pl/210x140/photo/asset/example-2.jpg",
     ]
+
+
+def test_detail_without_property_description_uses_structured_and_location_data() -> None:
+    html = (FIXTURES / "szybko" / "detail.html").read_text(encoding="utf-8")
+    html = html.replace('class="property-description"', 'class="details"').replace(
+        '      "description": "Przykładowy opis oferty z czterema pokojami i balkonem.",\n', ""
+    )
+    summary = Listing(
+        source_id="szybko",
+        external_id="15920208",
+        url="https://szybko.pl/o/na-sprzedaz/lokal-mieszkalny/Tarn%C3%B3w/oferta-15920208",
+        voivodeship="malopolskie",
+        extra={"szybko": {"query_region": "malopolskie"}},
+    )
+
+    detail = _adapter().parse_detail(html, summary)
+
+    assert detail.title == "Mieszkanie na sprzedaż"
+    assert detail.city == "Tarnów"
+    assert detail.street == "Promienna"
+    assert detail.lat == 50.0236969
+    assert detail.description is None
+
+
+def test_structured_only_detail_without_description_is_usable() -> None:
+    html = """
+    <html><head><script type="application/ld+json">
+    {"@graph":[{"@type":["Product","Residence"],"name":"Kraków, Fatimska",
+    "offers":{"price":"365000"},"address":{"addressRegion":"małopolskie",
+    "addressLocality":"Kraków","streetAddress":"ul. Fatimska"},
+    "geo":{"latitude":50.085,"longitude":20.032}}]}
+    </script></head><body></body></html>
+    """
+    summary = Listing(
+        source_id="szybko",
+        external_id="123",
+        url="https://szybko.pl/o/oferta-123",
+        voivodeship="malopolskie",
+    )
+
+    detail = _adapter().parse_detail(html, summary)
+
+    assert detail.title == "Kraków, Fatimska"
+    assert detail.city == "Kraków"
+    assert detail.street == "Fatimska"
+    assert detail.price_pln == 365000
+    assert detail.lat == 50.085
+
+
+def test_out_of_scope_province_rejects_selected_region_coordinates() -> None:
+    html = (FIXTURES / "szybko" / "detail.html").read_text(encoding="utf-8")
+    html = html.replace("Małopolskie, Tarnów", "Śląskie, Tarnów").replace(
+        "50.0236969,21.0082745", "50.2649,19.0238"
+    )
+    summary = Listing(
+        source_id="szybko",
+        external_id="15920208",
+        url="https://szybko.pl/o/oferta-15920208",
+        voivodeship="malopolskie",
+        extra={"szybko": {"query_region": "malopolskie"}},
+    )
+
+    detail = _adapter().parse_detail(html, summary)
+
+    assert detail.voivodeship == "slaskie"
+    assert detail.lat is None and detail.lng is None
+
+
+@pytest.mark.parametrize(("lat", "lng"), [("0", "0"), ("52.2297", "21.0122")])
+def test_invalid_coordinates_are_dropped_but_address_remains_geocodable(lat: str, lng: str) -> None:
+    html = (FIXTURES / "szybko" / "detail.html").read_text(encoding="utf-8")
+    html = html.replace("50.0236969,21.0082745", f"{lat},{lng}")
+    summary = Listing(
+        source_id="szybko",
+        external_id="15920208",
+        url="https://szybko.pl/o/oferta-15920208",
+        voivodeship="malopolskie",
+        extra={"szybko": {"query_region": "malopolskie"}},
+    )
+
+    detail = _adapter().parse_detail(html, summary)
+
+    assert detail.lat is None and detail.lng is None
+    assert detail.geo_source is None
+    assert detail.address_text == "Promienna, Tarnów"
+    assert build_address(detail) == "Promienna, Tarnów, malopolskie"
+
+
+def test_search_coordinates_are_validated_against_selected_region() -> None:
+    html = (FIXTURES / "szybko" / "search.html").read_text(encoding="utf-8")
+    query = _adapter().queries(("slaskie",))[0]
+
+    page = _adapter().parse_search(html, query)
+
+    assert [item.voivodeship for item in page.items] == ["malopolskie", "malopolskie"]
+    assert all(item.lat is None and item.lng is None for item in page.items)
+    assert all(item.geo_source is None for item in page.items)

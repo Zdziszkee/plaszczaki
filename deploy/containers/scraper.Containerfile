@@ -27,6 +27,7 @@ RUN uv sync --locked --no-dev --no-editable
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     DATABASE_URL=/data/plaszczaki.db \
+    PLASZCZAKI_CONFIG_DIR=/app/config \
     PLASZCZAKI_CACHE_DIR=/data/cache
 
 # Scrapling's stealth fetcher is Patchright Chromium, not Playwright's Chromium.

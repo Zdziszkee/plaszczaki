@@ -7,9 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from plaszczaki_scraper.config import repo_root
-
-DEFAULT_CONFIG_PATH = repo_root() / "scraper" / "config" / "rcn.json"
+from plaszczaki_scraper.config import RCN_RELATIVE_PATH, find_config_path
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +26,7 @@ class RcnConfig:
 
 
 def load_rcn_config(path: Path | None = None) -> RcnConfig:
-    config_path = path or DEFAULT_CONFIG_PATH
+    config_path = path or find_config_path(RCN_RELATIVE_PATH)
     payload = json.loads(config_path.read_text(encoding="utf-8"))
     object_kinds = tuple(str(value) for value in payload["object_kinds"])
     if not object_kinds or any(

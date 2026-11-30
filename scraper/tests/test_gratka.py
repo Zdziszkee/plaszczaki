@@ -240,8 +240,9 @@ def test_parse_detail_rent_fixture() -> None:
     assert detail.description
 
 
-def test_newest_requests_the_date_descending_sort() -> None:
+def test_newest_keeps_the_robots_allowed_default_order() -> None:
     adapter = _adapter()
     query = adapter.queries(("malopolskie",))[0]
 
-    assert adapter.newest(query).url.endswith("?sort=newest")
+    assert adapter.newest(query) == query
+    assert "sort=" not in adapter.newest(query).url

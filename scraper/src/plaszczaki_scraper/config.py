@@ -18,6 +18,8 @@ CONFIG_ENV_VAR = "PLASZCZAKI_SOURCES_CONFIG"
 CONFIG_DIR_ENV_VAR = "PLASZCZAKI_CONFIG_DIR"
 CONFIG_RELATIVE_PATH = Path("config") / "sources.json"
 REGIONS_RELATIVE_PATH = Path("config") / "regions.json"
+FACTS_RELATIVE_PATH = Path("config") / "facts.json"
+RCN_RELATIVE_PATH = Path("config") / "rcn.json"
 
 SOURCE_KINDS = {
     "portal",
@@ -206,6 +208,24 @@ def _read_json(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ConfigError(f"Config must be a JSON object: {path}")
     return payload
+
+
+def load_json_config(relative_path: Path, *, root: Path | None = None) -> dict[str, Any]:
+    """Load JSON config through the container-safe resolver.
+
+    ``root`` remains an explicit escape hatch for tests and local tooling. It may
+    name either the repository root or the config directory itself. Without it,
+    ``PLASZCZAKI_CONFIG_DIR`` and the packaged/CWD config search are used instead
+    of deriving a checkout path from the installed module location.
+    """
+    if root is None:
+        config_path = find_config_path(relative_path)
+    else:
+        candidates = (root / relative_path, root / relative_path.name)
+        config_path = next((path for path in candidates if path.is_file()), None)
+        if config_path is None:
+            raise ConfigError(f"Config not found under {root} (looked for {relative_path})")
+    return _read_json(config_path)
 
 
 def normalize_url(url: str) -> str:

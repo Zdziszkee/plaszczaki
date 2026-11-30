@@ -1,9 +1,9 @@
-"""Deterministic signal extraction for stored listings.
+"""Objective listing fact extraction for stored listings.
 
-The Python side extracts normalized evidence only. It does not assign profile
-weights, choose a winning profile, calculate final scores, or persist the legacy
-score columns. The web application owns ranking and score calculation from the
-``listing.score_signals`` JSON payload.
+The scraper extracts neutral, verifiable facts and local price evidence. It does
+not assign profile weights, penalties, eligibility or ordering, and it never
+persists normalized scoring factors. The web application owns any presentation
+or ordering built on top of ``listing.listing_facts``.
 """
 
 from __future__ import annotations
@@ -23,82 +23,13 @@ from datetime import date
 from pathlib import Path
 from typing import Any, ClassVar
 
-from plaszczaki_scraper.config import repo_root
+from plaszczaki_scraper.config import FACTS_RELATIVE_PATH, load_json_config
 from plaszczaki_scraper.geodata import GeoContext, haversine_km
 from plaszczaki_scraper.normalize import normalize_text
 
 logger = logging.getLogger(__name__)
 
-SIGNALS_VERSION = "signals-v2"
-
-PROFILE_NAMES = (
-    "kamienica",
-    "nowe_mieszkanie",
-    "dom_airbnb",
-    "dom_kolej",
-    "dzialka_kolej",
-    "dzialka_airbnb",
-)
-
-SIGNAL_CODES = (
-    "price_quantile",
-    "comparable_discount",
-    "walkability",
-    "commute",
-    "station",
-    "station_frequency",
-    "planned_rail",
-    "station_gate",
-    "station_data_available",
-    "rail_station",
-    "tram_stop",
-    "forest",
-    "water",
-    "lake",
-    "river",
-    "mountains",
-    "tourist_area",
-    "elevation",
-    "building_character",
-    "building_age",
-    "charm",
-    "district_heating",
-    "insulation",
-    "windows",
-    "ceiling",
-    "large_windows",
-    "outdoor",
-    "condition",
-    "primary_market",
-    "parking",
-    "elevator",
-    "air_conditioning",
-    "internet",
-    "old_house",
-    "traditional_material",
-    "airbnb",
-    "house_condition",
-    "building_plot",
-    "utilities",
-    "fenced",
-    "auction_discount",
-    "market_time",
-    "price_cut",
-    "rental_yield",
-)
-
-PENALTY_CODES = (
-    "prefab_penalty",
-    "newer_building",
-    "old_building_penalty",
-    "modern_house",
-    "no_charm",
-    "non_building_plot",
-    "build_unconfirmed",
-    "overpriced",
-)
-
-Factor = float | None
+FACTS_VERSION = "facts-v1"
 
 
 # ---------------------------------------------------------------------------
@@ -174,14 +105,6 @@ def _building_type(row: sqlite3.Row) -> str:
     return aliases.get(normalized, value or normalized)
 
 
-def _heating(row: sqlite3.Row) -> str:
-    raw = _text(row, "heating")
-    value = normalize_text(raw)
-    return {"co miejskie": "district", "miejskie": "district", "siec miejska": "district"}.get(
-        value, raw or value
-    )
-
-
 def _windows(row: sqlite3.Row) -> str:
     raw = _text(row, "windows_type")
     value = normalize_text(raw)
@@ -189,16 +112,6 @@ def _windows(row: sqlite3.Row) -> str:
         "nowe wymienione": "new",
         "czesciowo wymienione": "partially_new",
         "nowe": "new",
-    }.get(value, raw or value)
-
-
-def _material(row: sqlite3.Row) -> str:
-    raw = _text(row, "building_material")
-    value = normalize_text(raw)
-    return {
-        "cegla": "brick",
-        "wielka plyta": "prefabricated_concrete",
-        "prefabrykowan": "prefabricated_concrete",
     }.get(value, raw or value)
 
 
@@ -228,46 +141,8 @@ def _extra_features(row: sqlite3.Row) -> dict[str, Any]:
     extra = _json(row, "extra") or {}
     if not isinstance(extra, dict):
         return {}
-    features = extra.get("scoring_features")
+    features = extra.get("extracted_facts")
     return features if isinstance(features, dict) else {}
-
-
-def _clamp(value: float) -> float:
-    return max(0.0, min(1.0, value))
-
-
-def _factor(value: float) -> float:
-    return round(_clamp(value), 6)
-
-
-def _boolean_factor(value: Any) -> Factor:
-    if value is None or value == "":
-        return None
-    return 1.0 if bool(value) else 0.0
-
-
-def _outdoor_factor(*values: Any) -> Factor:
-    if any(value is True or value == 1 for value in values if value is not None):
-        return 1.0
-    if any(value is None or value == "" for value in values):
-        return None
-    return 0.0
-
-
-def _distance_factor(distance: float, full: float, zero: float) -> float:
-    if distance <= full:
-        return 1.0
-    if zero <= full or distance >= zero:
-        return 0.0
-    return _factor(1.0 - (distance - full) / (zero - full))
-
-
-def _ramp_factor(value: float, zero: float, full: float) -> float:
-    if value <= zero:
-        return 0.0
-    if full <= zero or value >= full:
-        return 1.0
-    return _factor((value - zero) / (full - zero))
 
 
 # ---------------------------------------------------------------------------
@@ -329,7 +204,6 @@ class PriceEvidence:
     effective_discount: float | None
     confidence: str | None
     overpriced: bool
-    top_eligible: bool
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -352,7 +226,6 @@ class PriceEvidence:
             "effectiveDiscount": self.effective_discount,
             "confidence": self.confidence,
             "overpriced": self.overpriced,
-            "topEligible": self.top_eligible,
         }
 
 
@@ -816,12 +689,6 @@ class PriceModel:
         overpriced = effective_discount is not None and effective_discount < -float(
             value_config["overpriced_threshold"]
         )
-        top_eligible = (
-            listing is not None
-            and effective_discount is not None
-            and effective_discount >= float(value_config["top_min_discount"])
-            and not overpriced
-        )
         evidence = PriceEvidence(
             listing,
             rcn,
@@ -832,144 +699,37 @@ class PriceModel:
             effective_discount,
             confidence,
             overpriced,
-            top_eligible,
         )
         self._evidence_cache[cache_key] = evidence
         return evidence
 
 
-def _price_factor(value: float, baseline: PriceBaseline) -> float:
-    if value <= baseline.low:
-        return 1.0
-    if value <= baseline.median:
-        span = max(baseline.median - baseline.low, 1.0)
-        return _factor(1.0 - 0.4 * (value - baseline.low) / span)
-    if value <= baseline.high:
-        span = max(baseline.high - baseline.median, 1.0)
-        return _factor(0.6 - 0.5 * (value - baseline.median) / span)
-    return 0.0
-
-
-def _price_quantile_factor(row: sqlite3.Row, evidence: PriceEvidence) -> Factor:
-    value = _ppm(row)
-    if value is None or evidence.baseline is None:
-        return None
-    return _price_factor(value, evidence.baseline)
-
-
-def _comparable_discount_factor(evidence: PriceEvidence, config: dict[str, Any]) -> Factor:
-    if evidence.effective_discount is None:
-        return None
-    zero = float(config["value"]["zero_discount"])
-    full = float(config["value"]["full_discount"])
-    if full <= zero:
-        return 1.0 if evidence.effective_discount >= full else 0.0
-    return _factor((evidence.effective_discount - zero) / (full - zero))
-
-
-def _median_sorted(values: list[float]) -> float:
-    middle = len(values) // 2
-    if len(values) % 2:
-        return values[middle]
-    return (values[middle - 1] + values[middle]) / 2
-
-
-def _rent_yield(row: sqlite3.Row, rent_ppm: dict[tuple[str, str], list[float]]) -> float | None:
-    if not _sale(row) or _text(row, "property_type") not in {"flat", "house"}:
-        return None
-    price, area = _price(row), _area(row)
-    if price is None or area is None:
-        return None
-    property_type = _text(row, "property_type")
-    samples = rent_ppm.get((property_type, normalize_text(_city(row))))
-    if not samples or len(samples) < 10:
-        samples = rent_ppm.get((property_type, normalize_text(_text(row, "county"))))
-    if not samples or len(samples) < 6:
-        samples = rent_ppm.get((property_type, normalize_text(_text(row, "voivodeship"))))
-    if not samples:
-        return None
-    monthly_per_m2 = _median_sorted(samples)
-    return monthly_per_m2 * area * 12 / price * 100
-
-
 # ---------------------------------------------------------------------------
-# Geo signals
+# Geo facts
 # ---------------------------------------------------------------------------
 
 
 @dataclass(slots=True)
-class GeoSignals:
-    station_name: str | None = None
-    station_km: float | None = None
-    station_destinations: tuple[str, ...] = ()
-    weekly_trips: float = 0.0
-    station_gate: bool | None = None
-    station_data_available: bool | None = None
+class GeoFacts:
     rail_station_km: float | None = None
     rail_station_name: str | None = None
     tram_stop_km: float | None = None
     tram_stop_name: str | None = None
-    planned_factor: float = 0.0
-    planned_label: str | None = None
     forest_km: float | None = None
     lake_km: float | None = None
     river_km: float | None = None
-    water_km: float | None = None
-    forest_data_available: bool = False
-    lake_data_available: bool = False
-    river_data_available: bool = False
-    water_data_available: bool = False
     mountain: str | None = None
     tourist: bool | None = None
-    walkability: float | None = None
-    commute_km: float | None = None
-    commute_label: str | None = None
-    commute_data_available: bool | None = None
-    elevation_m: float | None = None
 
 
-def _geo_signals(row: sqlite3.Row, config: dict[str, Any], geo: GeoContext) -> GeoSignals:
-    result = GeoSignals()
+def _geo_facts(row: sqlite3.Row, config: dict[str, Any], geo: GeoContext) -> GeoFacts:
+    result = GeoFacts()
     property_type = _text(row, "property_type")
     if property_type not in {"flat", "house", "plot"}:
         return result
     lat, lng = _number(row, "lat"), _number(row, "lng")
-
-    if property_type in {"house", "plot"}:
-        result.station_data_available = bool(geo.stations)
-        result.forest_data_available = bool(geo.forest)
-        result.lake_data_available = bool(geo.lake)
-        result.river_data_available = bool(geo.river)
-        result.water_data_available = bool(geo.water)
-
-    if property_type in {"flat", "house"}:
-        result.commute_data_available = bool(geo.stations) or any(
-            poi.get("cat") in {"transit", "rail_station", "tram_stop"} for poi in geo.pois
-        )
-
     if lat is None or lng is None:
         return result
-
-    if property_type in {"house", "plot"}:
-        rail = config["rail"]
-        nearest = geo.nearest_station(lat, lng, destinations=set(rail["destinations"]))
-        if nearest is not None:
-            station, distance = nearest
-            destinations = tuple(
-                city
-                for city in rail["destinations"]
-                if float(station.get("destinations", {}).get(city, 0.0)) > 0
-            )
-            result.station_name = station.get("name")
-            result.station_km = round(distance, 2)
-            result.station_destinations = destinations
-            result.weekly_trips = float(station.get("weekly_trips", 0.0))
-            result.station_gate = distance <= float(rail["gate_km"]) and bool(destinations)
-        elif result.station_data_available:
-            result.station_gate = False
-        result.planned_factor, result.planned_label = geo.planned_rail_signal(
-            lat, lng, config["planned_rail"]
-        )
 
     rail_radius = float(config["rail"]["distance_zero_km"])
     rail_station = geo.nearest_station(lat, lng, radius_km=rail_radius)
@@ -984,8 +744,7 @@ def _geo_signals(row: sqlite3.Row, config: dict[str, Any], geo: GeoContext) -> G
         result.rail_station_km = round(rail_poi[1], 2)
         result.rail_station_name = rail_poi[0].get("name")
 
-    tram = config["tram"]
-    tram_radius = float(tram["distance_zero_km"])
+    tram_radius = float(config["tram"]["distance_zero_km"])
     tram_stop = geo.nearest_poi(lat, lng, tram_radius, categories=("tram_stop",))
     if tram_stop is not None:
         result.tram_stop_km = round(tram_stop[1], 2)
@@ -999,10 +758,6 @@ def _geo_signals(row: sqlite3.Row, config: dict[str, Any], geo: GeoContext) -> G
                 lat, lng, kind, radius_km=float(settings["zero_m"]) / 1000
             )
             setattr(result, f"{kind}_km", round(distance, 2) if distance is not None else None)
-        water_distances = [
-            distance for distance in (result.lake_km, result.river_km) if distance is not None
-        ]
-        result.water_km = min(water_distances) if water_distances else None
 
         for region in config["mountain_regions"]:
             min_lng, min_lat, max_lng, max_lat = region["bbox"]
@@ -1015,55 +770,11 @@ def _geo_signals(row: sqlite3.Row, config: dict[str, Any], geo: GeoContext) -> G
             if location
             else None
         )
-        result.elevation_m = geo.elevation_m(lat, lng)
-
-    if property_type in {"flat", "house"}:
-        if property_type == "flat" and geo.pois:
-            result.walkability = geo.walkability(lat, lng)
-        commute = config["new_flat"]
-        station = geo.nearest_station(lat, lng, radius_km=float(commute["commute_zero_km"]))
-        transit = geo.nearest_transit(
-            lat,
-            lng,
-            radius_km=float(commute["commute_zero_km"]),
-            categories=("transit", "rail_station", "tram_stop"),
-        )
-        candidates: list[tuple[float, str]] = []
-        if station is not None:
-            candidates.append((station[1], f"stacja {station[0].get('name') or 'kolejowa'}"))
-        if transit is not None:
-            candidates.append((transit[1], "przystanek komunikacji publicznej"))
-        if candidates:
-            distance, label = min(candidates, key=lambda item: item[0])
-            result.commute_km = round(distance, 2)
-            result.commute_label = label
     return result
 
 
-def _nature_factor(
-    distance: float | None,
-    available: bool | None,
-    text: bool,
-    settings: dict[str, Any],
-) -> Factor:
-    geo_factor = (
-        _distance_factor(
-            distance,
-            float(settings["full_m"]) / 1000,
-            float(settings["zero_m"]) / 1000,
-        )
-        if distance is not None
-        else 0.0
-        if available
-        else None
-    )
-    text_factor = float(settings["text_factor"]) if text else None
-    factors = [value for value in (geo_factor, text_factor) if value is not None]
-    return max(factors) if factors else None
-
-
 # ---------------------------------------------------------------------------
-# Text and structured signals
+# Text and structured facts
 # ---------------------------------------------------------------------------
 
 
@@ -1082,14 +793,14 @@ _ORDINARY_WINDOW_PATTERNS = (
 )
 
 
-def _large_windows(text: str) -> tuple[bool | None, Factor]:
+def _large_windows(text: str) -> bool | None:
     if any(pattern.search(text) for pattern in _STRONG_LARGE_WINDOW_PATTERNS):
-        return True, 1.0
+        return True
     if _PLAIN_LARGE_WINDOW_PATTERN.search(text):
-        return True, 0.5
+        return True
     if any(pattern.search(text) for pattern in _ORDINARY_WINDOW_PATTERNS):
-        return False, 0.0
-    return None, None
+        return False
+    return None
 
 
 _POLISH_FOLD = str.maketrans(
@@ -1120,7 +831,6 @@ _CEILING_PATTERNS = (
         re.IGNORECASE,
     ),
 )
-_HIGH_CEILING_PATTERN = re.compile(r"\b(?:wysokie sufity|sufity wysokie|wysokich sufitow)\b")
 
 
 def _fold_dimensions(value: str) -> str:
@@ -1143,185 +853,95 @@ def _parse_ceiling_height(title: str | None, description: str | None) -> float |
     return None
 
 
-def _ceiling(row: sqlite3.Row, text: str) -> tuple[float | None, Factor]:
+def _ceiling_height(row: sqlite3.Row) -> float | None:
     height = _number(row, "ceiling_height_m")
     if height is not None and height > 0:
-        height = round(height, 2)
-    else:
-        height = _parse_ceiling_height(_text(row, "title"), _text(row, "description"))
-    if height is not None:
-        return height, _ramp_factor(height, 2.9, 3.4)
-    if _HIGH_CEILING_PATTERN.search(text):
-        return None, 0.5
-    return None, None
+        return round(height, 2)
+    return _parse_ceiling_height(_text(row, "title"), _text(row, "description"))
 
 
-def _feature_factor(features: dict[str, Any], key: str, text_match: bool) -> Factor:
+def _fact_flag(features: dict[str, Any], key: str, text_match: bool) -> bool | None:
     if text_match or features.get(key) is True:
-        return 1.0
+        return True
     if features.get(key) is False:
-        return 0.0
+        return False
     return None
 
 
-def _windows_factor(
+def _new_windows_fact(
     row: sqlite3.Row, text: str, features: dict[str, Any], config: dict[str, Any]
-) -> Factor:
+) -> bool | None:
     windows = _windows(row)
     if windows in {"new", "partially_new"}:
-        return 1.0
+        return True
     if _has(text, config["keywords"]["new_windows"]) or features.get("new_windows") is True:
-        return 1.0
+        return True
     if features.get("new_windows") is False:
-        return 0.0
-    if windows == "plastic":
-        return 0.4
+        return False
     if windows:
-        return 0.0
+        return False
     return None
 
 
-def _parking_factor(row: sqlite3.Row) -> Factor:
-    parking = normalize_text(_text(row, "parking"))
-    if not parking:
+def _building_plot_fact(row: sqlite3.Row, text: str, config: dict[str, Any]) -> bool | None:
+    if _text(row, "property_type") != "plot":
         return None
-    return 0.0 if parking in {"none", "brak"} else 1.0
-
-
-def _condition_factor(row: sqlite3.Row, *, house: bool = False) -> Factor:
-    raw_condition = _text(row, "condition")
-    condition = normalize_text(raw_condition)
-    year = _number(row, "build_year")
-    if house:
-        condition_factor = (
-            1.0
-            if condition
-            in {
-                "very_high_standard",
-                "very high standard",
-                "high_standard",
-                "high standard",
-                "move_in_ready",
-                "move in ready",
-            }
-            else 0.7
-            if condition
-            in {"good", "very_good", "very good", "after_renovation", "after renovation"}
-            else 0.0
-        )
-        year_factor = (
-            1.0
-            if year is not None and year >= 2000
-            else 0.75
-            if year is not None and year >= 1980
-            else 0.45
-            if year is not None and year >= 1960
-            else 0.2
-            if year is not None
-            else None
-        )
-        if year_factor is None and not condition:
-            return None
-        return max(value for value in (year_factor, condition_factor) if value is not None)
-    if not condition:
-        return None
-    return (
-        1.0
-        if raw_condition
-        in {
-            "developer",
-            "to_finish",
-            "move_in_ready",
-            "very_high_standard",
-            "high_standard",
-        }
-        else 0.0
-    )
-
-
-def _building_confirmation(
-    row: sqlite3.Row, text: str, config: dict[str, Any]
-) -> tuple[bool, bool]:
     features = _extra_features(row)
     confirmed = (
         _has(text, config["keywords"]["plot_building"]) or features.get("building_plot") is True
     )
-    negative = (
-        _has(text, config["keywords"]["plot_negative"]) or features.get("building_plot") is False
-    )
-    return confirmed, negative
+    if confirmed:
+        return True
+    if _has(text, config["keywords"]["plot_negative"]) or features.get("building_plot") is False:
+        return False
+    return None
 
 
-def _empty_profiles() -> dict[str, dict[str, dict[str, Factor]]]:
-    return {
-        profile: {
-            "signals": dict.fromkeys(SIGNAL_CODES),
-            "penalties": dict.fromkeys(PENALTY_CODES),
-        }
-        for profile in PROFILE_NAMES
+def _utilities_fact(text: str) -> bool:
+    return bool(re.search(r"\b(?:media|prad|woda|wodociag|gaz)\b", text))
+
+
+def _mountains_fact(row: sqlite3.Row, text: str, geo_facts: GeoFacts, config: dict[str, Any]):
+    if _text(row, "property_type") not in {"house", "plot"}:
+        return None
+    if geo_facts.mountain or _has(text, config["keywords"]["nature_mountains"]):
+        return True
+    has_coordinates = _number(row, "lat") is not None and _number(row, "lng") is not None
+    return False if has_coordinates else None
+
+
+def _facts_payload(
+    *,
+    geo: GeoFacts | None,
+    metrics: dict[str, Any],
+    features: dict[str, Any],
+    evidence: PriceEvidence | None,
+) -> dict[str, Any]:
+    geo_payload = {
+        "rail_station": None,
+        "rail_station_name": None,
+        "tram_stop": None,
+        "tram_stop_name": None,
+        "lake": None,
+        "river": None,
+        "forest": None,
     }
-
-
-def _opportunity_signals(
-    row: sqlite3.Row,
-    history: dict[int, dict[str, Any]],
-    rent_ppm: dict[tuple[str, str], list[float]],
-    config: dict[str, Any],
-    now_ms: int,
-) -> dict[str, Factor]:
-    if not _sale(row):
-        return {
-            "auction_discount": None,
-            "market_time": None,
-            "price_cut": None,
-            "rental_yield": None,
+    if geo is not None:
+        geo_payload = {
+            "rail_station": geo.rail_station_km,
+            "rail_station_name": geo.rail_station_name,
+            "tram_stop": geo.tram_stop_km,
+            "tram_stop_name": geo.tram_stop_name,
+            "lake": geo.lake_km,
+            "river": geo.river_km,
+            "forest": geo.forest_km,
         }
-    opportunity = config["opportunity"]
-    price, estimate = _price(row), _number(row, "estimate_pln")
-    auction_discount: Factor = 0.0
-    if _text(row, "offer_type") == "auction":
-        if price is None or estimate is None or estimate <= 0:
-            auction_discount = None
-        else:
-            discount = max(0.0, (estimate - price) / estimate)
-            factor = min(1.0, discount / float(opportunity["auction_full_discount"]))
-            if (_number(row, "auction_round") or 1) >= 2:
-                factor = max(float(opportunity["auction_later_round_factor"]), factor)
-            auction_discount = _factor(factor)
-
-    published = _number(row, "published_at") or _number(row, "first_seen_at")
-    days_on_market: Factor = None
-    if published is not None:
-        days = max(0.0, (now_ms - published) / 86_400_000)
-        factor = (
-            1.0
-            if days >= float(opportunity["days_full"])
-            else 0.5
-            if days >= float(opportunity["days_half"])
-            else 0.4
-            if days <= float(opportunity["days_recent"])
-            else 0.0
-        )
-        days_on_market = factor
-
-    snapshot = history.get(int(row["id"]))
-    price_cut: Factor = 0.0
-    if snapshot and snapshot.get("drops", 0) > 0:
-        peak = float(snapshot.get("peak") or 0)
-        drop = (peak - price) / peak if price is not None and peak > 0 else 0.0
-        price_cut = _factor(drop / float(opportunity["price_cut_full_drop"]))
-
-    gross_yield = _rent_yield(row, rent_ppm)
-    rental_yield = (
-        _factor(gross_yield / float(opportunity["rental_yield_full_percent"]))
-        if gross_yield is not None
-        else None
-    )
     return {
-        "auction_discount": auction_discount,
-        "market_time": days_on_market,
-        "price_cut": price_cut,
-        "rental_yield": rental_yield,
+        "version": FACTS_VERSION,
+        "geo": geo_payload,
+        "metrics": metrics,
+        "features": features,
+        "priceEvidence": evidence.as_json() if evidence is not None else None,
     }
 
 
@@ -1330,417 +950,66 @@ def _opportunity_signals(
 # ---------------------------------------------------------------------------
 
 
-def load_signals_config(root: Path | None = None) -> dict[str, Any]:
-    base = root or repo_root()
-    return json.loads((base / "scraper" / "config" / "signals.json").read_text(encoding="utf-8"))
+def load_facts_config(root: Path | None = None) -> dict[str, Any]:
+    return load_json_config(FACTS_RELATIVE_PATH, root=root)
 
 
-def extract_signals_row(
+def extract_facts_row(
     row: sqlite3.Row,
     config: dict[str, Any],
     geo: GeoContext,
     prices: PriceModel,
-    history: dict[int, dict[str, Any]],
-    rent_ppm: dict[tuple[str, str], list[float]],
-    *,
-    now_ms: int | None = None,
 ) -> dict[str, Any]:
-    """Extract one versioned signal payload without calculating a score."""
+    """Extract one versioned objective-facts payload."""
     text = _description(row)
     property_type = _text(row, "property_type")
-    ceiling_height, ceiling_factor = _ceiling(row, text)
-    large_windows, large_windows_factor = _large_windows(text)
-    profiles = _empty_profiles()
     metrics = {
-        "ceiling_height_m": ceiling_height,
-        "large_windows": large_windows,
+        "ceiling_height_m": _ceiling_height(row),
+        "large_windows": _large_windows(text),
+    }
+    empty_features = {
+        "insulation": None,
+        "new_windows": None,
+        "charm": None,
+        "building_plot": None,
+        "utilities": None,
+        "mountains": None,
+        "tourist_area": None,
     }
     if property_type not in {"flat", "house", "plot"}:
-        return {
-            "version": SIGNALS_VERSION,
-            "profiles": profiles,
-            "geo": {
-                "rail_station_km": None,
-                "rail_station_name": None,
-                "tram_stop_km": None,
-                "tram_stop_name": None,
-                "lake_km": None,
-                "river_km": None,
-                "forest_km": None,
-            },
-            "metrics": metrics,
-            "priceEvidence": None,
-        }
+        return _facts_payload(
+            geo=None,
+            metrics=metrics,
+            features=empty_features,
+            evidence=None,
+        )
 
-    features = _extra_features(row)
+    features_source = _extra_features(row)
     keywords = config["keywords"]
-    geo_signals = _geo_signals(row, config, geo)
+    geo_facts = _geo_facts(row, config, geo)
+    features = {
+        "insulation": _fact_flag(features_source, "insulation", _has(text, keywords["insulation"])),
+        "new_windows": _new_windows_fact(row, text, features_source, config),
+        "charm": _fact_flag(features_source, "charm", _has(text, keywords["charm"])),
+        "building_plot": _building_plot_fact(row, text, config),
+        "utilities": _utilities_fact(text) if property_type == "plot" else None,
+        "mountains": _mountains_fact(row, text, geo_facts, config),
+        "tourist_area": (geo_facts.tourist if property_type in {"house", "plot"} else None),
+    }
     evidence = (
         prices.evidence(row, config["comps"], config["rcn"], config["value"])
         if _sale(row)
         else None
     )
-    price_quantile = _price_quantile_factor(row, evidence) if evidence is not None else None
-    comparable_discount = (
-        _comparable_discount_factor(evidence, config) if evidence is not None else None
-    )
-    overpriced: Factor = None
-    if evidence is not None:
-        overpriced = (
-            1.0 if evidence.overpriced else 0.0 if evidence.effective_discount is not None else None
-        )
-    current_ms = now_ms if now_ms is not None else int(time.time() * 1000)
-    opportunity = _opportunity_signals(row, history, rent_ppm, config, current_ms)
-    common = {
-        "price_quantile": price_quantile,
-        "comparable_discount": comparable_discount,
-        **opportunity,
-    }
-    transit_distance_known = (
-        geo_signals.rail_station_km is not None or geo_signals.tram_stop_km is not None
-    )
-    for profile in profiles.values():
-        profile["signals"].update(common)
-        profile["penalties"]["overpriced"] = overpriced
-        for kind, distance in (
-            ("rail_station", geo_signals.rail_station_km),
-            ("tram_stop", geo_signals.tram_stop_km),
-        ):
-            settings = config["rail"] if kind == "rail_station" else config["tram"]
-            profile["signals"][kind] = (
-                _distance_factor(
-                    distance,
-                    float(settings["distance_full_km"]),
-                    float(settings["distance_zero_km"]),
-                )
-                if distance is not None
-                else 0.0
-                if transit_distance_known
-                else None
-            )
-
-    building = _building_type(row)
-    material = _material(row)
-    year = _number(row, "build_year")
-    charm_text = _has(text, keywords["charm"])
-    old_house_text = property_type == "house" and _has(text, keywords["old_house"])
-    if property_type == "house":
-        charm_factors = [
-            value
-            for value in (
-                1.0 if charm_text else None,
-                0.9 if features.get("charm") is True else None,
-                0.85 if old_house_text else None,
-                0.0 if features.get("charm") is False else None,
-            )
-            if value is not None
-        ]
-        charm = max(charm_factors) if charm_factors else None
-    else:
-        charm = _feature_factor(features, "charm", charm_text)
-    airbnb = _feature_factor(features, "airbnb_potential", _has(text, keywords["airbnb"]))
-    insulation = _feature_factor(features, "insulation", _has(text, keywords["insulation"]))
-    windows = _windows_factor(row, text, features, config)
-    district_heating: Factor = None if not _heating(row) else float(_heating(row) == "district")
-    outdoor_flat = _outdoor_factor(row["balcony"], row["terrace"])
-    outdoor_house = _outdoor_factor(row["garden"], row["terrace"])
-    walkability = (
-        _factor(geo_signals.walkability / 100.0) if geo_signals.walkability is not None else None
-    )
-    commute = (
-        _distance_factor(
-            geo_signals.commute_km,
-            float(config["new_flat"]["commute_full_km"]),
-            float(config["new_flat"]["commute_zero_km"]),
-        )
-        if geo_signals.commute_km is not None
-        else 0.0
-        if geo_signals.commute_data_available
-        else None
+    return _facts_payload(
+        geo=geo_facts,
+        metrics=metrics,
+        features=features,
+        evidence=evidence,
     )
 
-    if property_type == "flat":
-        signature = max(
-            1.0 if building == "tenement" else 0.0,
-            0.8 if _has(text, keywords["tenement"]) else 0.0,
-            0.6 if material == "brick" else 0.0,
-            0.35 if building == "apartment_building" else 0.0,
-        )
-        kamienica_age = (
-            1.0
-            if year is not None and year < 1939
-            else 0.5
-            if year is not None and year < 1970
-            else 0.0
-            if year is not None
-            else None
-        )
-        new_age = (
-            1.0
-            if year is not None and year >= 2010
-            else 0.65
-            if year is not None and year >= 1990
-            else 0.0
-            if year is not None
-            else None
-        )
-        prefab = (
-            1.0 if material == "prefabricated_concrete" or _has(text, keywords["prefab"]) else 0.0
-        )
-        profiles["kamienica"]["signals"].update(
-            {
-                "walkability": walkability,
-                "commute": commute,
-                "building_character": signature,
-                "building_age": kamienica_age,
-                "charm": charm,
-                "district_heating": district_heating,
-                "insulation": insulation,
-                "windows": windows,
-                "ceiling": ceiling_factor,
-                "large_windows": large_windows_factor,
-                "outdoor": outdoor_flat,
-            }
-        )
-        profiles["kamienica"]["penalties"].update(
-            {
-                "prefab_penalty": prefab,
-                "newer_building": (None if year is None else float(year >= 1970)),
-            }
-        )
-        profiles["nowe_mieszkanie"]["signals"].update(
-            {
-                "walkability": walkability,
-                "commute": commute,
-                "building_age": new_age,
-                "ceiling": ceiling_factor,
-                "large_windows": large_windows_factor,
-                "condition": _condition_factor(row),
-                "primary_market": (
-                    None
-                    if _text(row, "market") not in {"primary", "secondary"}
-                    else float(_text(row, "market") == "primary")
-                ),
-                "parking": _parking_factor(row),
-                "elevator": _boolean_factor(row["elevator"]),
-                "outdoor": outdoor_flat,
-                "air_conditioning": _boolean_factor(row["air_conditioning"]),
-            }
-        )
-        profiles["nowe_mieszkanie"]["penalties"].update(
-            {
-                "prefab_penalty": prefab,
-                "old_building_penalty": None if year is None else float(year < 1939),
-            }
-        )
 
-    if property_type == "house":
-        old_house = (
-            1.0
-            if year is not None and year < 1939
-            else 0.65
-            if year is not None and year < 1970
-            else 0.0
-            if year is not None
-            else None
-        )
-        traditional_material = 1.0 if material in {"wood", "brick"} else 0.0 if material else None
-        no_charm = not any(
-            value is not None and value > 0
-            for value in (old_house, charm, airbnb, traditional_material)
-        )
-        profiles["dom_airbnb"]["signals"].update(
-            {
-                "commute": commute,
-                "old_house": old_house,
-                "traditional_material": traditional_material,
-                "charm": charm,
-                "airbnb": airbnb,
-                "ceiling": ceiling_factor,
-                "large_windows": large_windows_factor,
-            }
-        )
-        profiles["dom_airbnb"]["penalties"].update(
-            {
-                "modern_house": None if year is None else float(year >= 1990),
-                "no_charm": float(no_charm),
-            }
-        )
-        profiles["dom_kolej"]["signals"].update(
-            {
-                "house_condition": _condition_factor(row, house=True),
-                "district_heating": district_heating,
-                "parking": _parking_factor(row),
-                "outdoor": outdoor_house,
-                "internet": _boolean_factor(row["internet"]),
-                "ceiling": ceiling_factor,
-                "large_windows": large_windows_factor,
-            }
-        )
-
-    forest_text = _has(text, keywords["nature_forest"])
-    water_text = _has(text, keywords.get("nature_water", []))
-    lake_text = _has(text, keywords.get("nature_lake", []))
-    river_text = _has(text, keywords.get("nature_river", []))
-    mountain_text = _has(text, keywords["nature_mountains"])
-    nature = {
-        "forest": _nature_factor(
-            geo_signals.forest_km,
-            geo_signals.forest_data_available,
-            forest_text,
-            config["nature"]["forest"],
-        ),
-        "water": _nature_factor(
-            geo_signals.water_km,
-            geo_signals.water_data_available,
-            water_text,
-            config["nature"].get("water", config["nature"]["lake"]),
-        ),
-        "lake": _nature_factor(
-            geo_signals.lake_km,
-            geo_signals.lake_data_available,
-            lake_text or water_text,
-            config["nature"]["lake"],
-        ),
-        "river": _nature_factor(
-            geo_signals.river_km,
-            geo_signals.river_data_available,
-            river_text or water_text,
-            config["nature"]["river"],
-        ),
-        "mountains": (
-            1.0
-            if geo_signals.mountain
-            else 0.65
-            if mountain_text
-            else 0.0
-            if _number(row, "lat") is not None and _number(row, "lng") is not None
-            else None
-        ),
-        "tourist_area": float(geo_signals.tourist) if geo_signals.tourist is not None else None,
-        "elevation": (
-            _ramp_factor(geo_signals.elevation_m, 400.0, 800.0)
-            if geo_signals.elevation_m is not None
-            else None
-        ),
-    }
-
-    rail: dict[str, Factor] = {
-        "station": None,
-        "station_frequency": None,
-        "planned_rail": _factor(geo_signals.planned_factor),
-        "station_gate": None,
-        "station_data_available": (
-            float(geo_signals.station_data_available)
-            if geo_signals.station_data_available is not None
-            else None
-        ),
-    }
-    if property_type in {"house", "plot"} and geo_signals.station_data_available:
-        if geo_signals.station_km is None:
-            rail.update(
-                {
-                    "station": 0.0,
-                    "station_frequency": 0.0,
-                    "station_gate": 0.0,
-                }
-            )
-        else:
-            rail.update(
-                {
-                    "station": _distance_factor(
-                        geo_signals.station_km,
-                        float(config["rail"]["gate_km"]),
-                        float(config["rail"]["decay_km"]),
-                    ),
-                    "station_frequency": (
-                        _factor(
-                            geo_signals.weekly_trips
-                            / float(config["rail"]["frequency_cap_trips_per_week"])
-                        )
-                        if geo_signals.station_gate
-                        else 0.0
-                    ),
-                    "station_gate": 1.0 if geo_signals.station_gate else 0.0,
-                }
-            )
-
-    if property_type == "house":
-        profiles["dom_airbnb"]["signals"].update(nature)
-        profiles["dom_kolej"]["signals"].update(nature)
-        profiles["dom_kolej"]["signals"].update(rail)
-
-    if property_type == "plot":
-        building_plot, negative = _building_confirmation(row, text, config)
-        utilities = bool(re.search(r"\b(?:media|prad|woda|wodociag|gaz)\b", text))
-        plot_signals = {
-            "building_plot": 1.0 if building_plot else None,
-            "utilities": float(utilities),
-            **nature,
-            **rail,
-        }
-        profiles["dzialka_kolej"]["signals"].update(plot_signals)
-        profiles["dzialka_kolej"]["signals"]["fenced"] = _boolean_factor(row["fenced"])
-        profiles["dzialka_airbnb"]["signals"].update(plot_signals)
-        profiles["dzialka_airbnb"]["signals"]["airbnb"] = airbnb
-        for profile_name in PROFILE_NAMES:
-            profiles[profile_name]["signals"]["lake"] = nature["lake"]
-            profiles[profile_name]["signals"]["river"] = nature["river"]
-        for profile_name in ("dzialka_kolej", "dzialka_airbnb"):
-            profiles[profile_name]["penalties"]["non_building_plot"] = (
-                1.0 if negative and not building_plot else 0.0 if building_plot else None
-            )
-        profiles["dzialka_airbnb"]["penalties"]["build_unconfirmed"] = float(
-            not building_plot and not negative
-        )
-
-    return {
-        "version": SIGNALS_VERSION,
-        "profiles": profiles,
-        "geo": {
-            "rail_station_km": geo_signals.rail_station_km,
-            "rail_station_name": geo_signals.rail_station_name,
-            "tram_stop_km": geo_signals.tram_stop_km,
-            "tram_stop_name": geo_signals.tram_stop_name,
-            "lake_km": geo_signals.lake_km,
-            "river_km": geo_signals.river_km,
-            "forest_km": geo_signals.forest_km,
-        },
-        "metrics": metrics,
-        "priceEvidence": evidence.as_json() if evidence is not None else None,
-    }
-
-
-def _compact_payload(payload: dict[str, Any], property_type: str) -> dict[str, Any]:
-    """Keep only applicable profiles and non-null factors in persisted JSON."""
-    applicable = {
-        "flat": ("kamienica", "nowe_mieszkanie"),
-        "house": ("dom_airbnb", "dom_kolej"),
-        "plot": ("dzialka_kolej", "dzialka_airbnb"),
-    }.get(property_type, ())
-    profiles: dict[str, Any] = {}
-    for name in applicable:
-        profile = payload["profiles"].get(name)
-        if not isinstance(profile, dict):
-            continue
-        signals = {
-            code: value for code, value in profile.get("signals", {}).items() if value is not None
-        }
-        penalties = {
-            code: value for code, value in profile.get("penalties", {}).items() if value is not None
-        }
-        if signals or penalties:
-            profiles[name] = {"signals": signals, "penalties": penalties}
-    return {
-        "version": payload["version"],
-        "profiles": profiles,
-        "geo": payload.get("geo"),
-        "metrics": payload["metrics"],
-        "priceEvidence": payload["priceEvidence"],
-    }
-
-
-def extract_signals_database(
+def extract_facts_database(
     db: Any,
     *,
     source_id: str | None = None,
@@ -1749,29 +1018,28 @@ def extract_signals_database(
     dry_run: bool = False,
     config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Extract signals for stored listings and persist only the signal columns."""
-    config = config or load_signals_config()
+    """Extract objective facts for stored listings and persist the fact columns."""
+    config = config or load_facts_config()
     rows = list(
-        db.iter_signal_rows(
+        db.iter_fact_rows(
             source_id=source_id,
             limit=limit,
             pending_only=pending_only,
-            signals_version=SIGNALS_VERSION,
+            facts_version=FACTS_VERSION,
         )
     )
     empty_report = {
-        "version": SIGNALS_VERSION,
+        "version": FACTS_VERSION,
         "processed": 0,
         "updated": 0,
         "dry_run": dry_run,
-        "profiles": list(PROFILE_NAMES),
-        "priceEvidence": {"listing": 0, "rcn": 0, "both": 0, "topEligible": 0, "overpriced": 0},
+        "priceEvidence": {"listing": 0, "rcn": 0, "both": 0, "overpriced": 0},
     }
     if not rows:
         return empty_report
 
     geo = GeoContext.load()
-    price_rows = list(db.iter_signal_rows())
+    price_rows = list(db.iter_fact_rows())
     prices = PriceModel(price_rows)
     regions = {_text(row, "voivodeship") for row in price_rows} - {""}
     object_kinds = {
@@ -1780,20 +1048,18 @@ def extract_signals_database(
         if (kind := _text(row, "property_type")) in {"flat", "house", "plot"}
     }
     prices.load_rcn(
-        db.iter_rcn_signal_rows(
+        db.iter_rcn_fact_rows(
             document_date_cutoff=_months_ago(int(config["rcn"]["months"])),
             regions=regions or None,
             object_kinds=object_kinds or None,
         )
     )
-    history = db.price_history_stats()
-    rent_ppm = _rent_price_samples(price_rows)
     updates: list[tuple[str, str, int, int]] = []
     evidence_counts: dict[str, int] = defaultdict(int)
     updated = 0
     now = int(time.time() * 1000)
     for index, row in enumerate(rows, start=1):
-        payload = extract_signals_row(row, config, geo, prices, history, rent_ppm, now_ms=now)
+        payload = extract_facts_row(row, config, geo, prices)
         evidence = payload["priceEvidence"] or {}
         if evidence.get("listing") is not None:
             evidence_counts["listing"] += 1
@@ -1801,61 +1067,30 @@ def extract_signals_database(
             evidence_counts["rcn"] += 1
         if evidence.get("listing") is not None and evidence.get("rcn") is not None:
             evidence_counts["both"] += 1
-        if evidence.get("topEligible"):
-            evidence_counts["topEligible"] += 1
         if evidence.get("overpriced"):
             evidence_counts["overpriced"] += 1
         updates.append(
             (
-                json.dumps(
-                    _compact_payload(payload, _text(row, "property_type")),
-                    ensure_ascii=False,
-                    sort_keys=True,
-                ),
-                SIGNALS_VERSION,
+                json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                FACTS_VERSION,
                 now,
                 int(row["id"]),
             )
         )
         if len(updates) >= 5000:
             if not dry_run:
-                updated += db.update_signals(updates)
+                updated += db.update_facts(updates)
             updates.clear()
         if index % 5000 == 0:
-            logger.info("extracted signals for %s/%s listings", index, len(rows))
+            logger.info("extracted facts for %s/%s listings", index, len(rows))
     if updates and not dry_run:
-        updated += db.update_signals(updates)
+        updated += db.update_facts(updates)
     return {
-        "version": SIGNALS_VERSION,
+        "version": FACTS_VERSION,
         "processed": len(rows),
         "updated": updated,
         "dry_run": dry_run,
-        "profiles": list(PROFILE_NAMES),
         "priceEvidence": {
-            key: evidence_counts[key]
-            for key in ("listing", "rcn", "both", "topEligible", "overpriced")
+            key: evidence_counts[key] for key in ("listing", "rcn", "both", "overpriced")
         },
     }
-
-
-def _rent_price_samples(rows: list[sqlite3.Row]) -> dict[tuple[str, str], list[float]]:
-    samples: dict[tuple[str, str], list[float]] = defaultdict(list)
-    for row in rows:
-        if _text(row, "offer_type") != "rent" or _text(row, "property_type") not in {
-            "flat",
-            "house",
-        }:
-            continue
-        price, area = _price(row), _area(row)
-        if price is None or area is None:
-            continue
-        samples[(_text(row, "property_type"), normalize_text(_city(row)))].append(price / area)
-        samples[(_text(row, "property_type"), normalize_text(_text(row, "county")))].append(
-            price / area
-        )
-        samples[(_text(row, "property_type"), normalize_text(_text(row, "voivodeship")))].append(
-            price / area
-        )
-    for values in samples.values():
-        values.sort()
-    return samples

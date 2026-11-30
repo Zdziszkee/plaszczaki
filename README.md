@@ -140,34 +140,33 @@ listing in the viewport without further clustering. The **Oferty** toggle and it
 filters (offer type, property type, price range) are persisted in `localStorage`.
 The layer is viewport-driven and calls `/api/listings` or `/api/listings/clusters`
 for the current bounds. Clicking a listing opens a preview with its key
-attributes and the beginning of its description.
+attributes, raw distance facts and the beginning of its description. The popup
+keeps a deep link to `/map?listing=<id>`, which flies to the listing and opens it.
 
-### Ranking ofert
+The map and API expose neutral listing facts only: distances to rail, tram,
+water and forest, ceiling height, large windows and text-evidenced attributes
+such as insulation, new windows, charm or utilities. There are no scores,
+rankings or weighting presets. Legacy `/oferty` URLs redirect to the alerts page;
+new alerts are configured under `/alerty`. Facts live in `listing.facts`
+(`facts-v1`) and are extracted by the Python sidecar, which writes them directly
+to `data/plaszczaki.db`.
 
-`/oferty` is the single main ranking page for flats, houses and plots. Its distance
-sliders cover railway stations, tram stops, lakes/reservoirs, rivers/streams, forests
-and the selected Kraków or Katowice city centre. Category weights and distance weights
-are redistributed live and always total 100%. Hard filters and detailed attribute
-weights remain available in collapsible sections. Each result card also shows the raw
-distance facts behind the sliders, station/tram names where available, and structured
-or text-evidenced property attributes. Clicking a card image/title or “Pokaż na mapie”
-opens `/map?listing=<id>`, flies to the listing and opens its popup; the source portal
-link remains secondary. Presets are stored in SQLite and can be activated, exported or
-imported; legacy profile presets are migrated on read.
+### Alerty ofert
 
-The Python sidecar only extracts versioned `listing.score_signals`. The TanStack Start
-app owns the universal ranking specification, score calculation, presets and live
-ranking. Refresh geodata and backfill all listings to enable the new distance data:
+`/alerty` is the personal, authenticated alert workbench. Each rule combines any
+of the canonical listing fields and neutral facts with `AND`/`OR`/`NOT` groups,
+numeric ranges, dates, enum/token conditions and arbitrary map-radius checks.
+The editor validates rules, shows matching offers in a live preview and stores
+the rule in SQLite. Existing offers form a silent baseline; only listings
+discovered after saving the rule can notify.
 
-```bash
-uv run --directory scraper python -m plaszczaki_scraper geodata --part poi --force
-uv run --directory scraper python -m plaszczaki_scraper geodata --part nature --force
-uv run --directory scraper python -m plaszczaki_scraper signals
-```
-
-`signals-v2` stores raw geo distances and optional nearest railway/tram names shared
-by all property types. Existing `signals-v1` rows remain scoreable while the backfill
-runs; exact geo facts show as unavailable until raw `signals-v2` data is present.
+The `plaszczaki-alerts.timer` worker checks new listing IDs every five minutes.
+Matches are always written to the in-app inbox. When SMTP is configured, each
+user receives one grouped email per run containing all new matches. SMTP is
+optional: without `SMTP_HOST`/`SMTP_FROM`, in-app alerts continue to work and
+email delivery is recorded as skipped. Configure `SMTP_HOST`, `SMTP_PORT`,
+`SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` and optionally
+`APP_URL` in `~/.config/plaszczaki/web.env`.
 
 ### Database
 
@@ -317,20 +316,24 @@ Environment files expected by the quadlets live outside the repo (created on the
 first `bun run deploy`, mode 0600):
 
 - `~/.config/plaszczaki/web.env` — `DATABASE_URL=/data/plaszczaki.db`,
-  `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`
+  `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`; optional `SMTP_*`, `APP_URL`,
+  `BETTER_AUTH_ALLOW_PUBLIC_SIGNUP` and `BETTER_AUTH_ADMIN_USER_IDS`
 - `~/.config/plaszczaki/scraper.env` — `DATABASE_URL=/data/plaszczaki.db`,
   `PLASZCZAKI_CACHE_DIR=/data/cache`, optional `OPENCODE_API_KEY` and LLM settings
 
 Images are fully qualified (`docker.io/...`); Quadlets are generated into
 `/run/user/$UID/systemd/generator` and autostart at login via their
 `WantedBy=default.target`. The scraper is a one-shot job — starting it runs once
-and exits. Deploy enables four timers: `plaszczaki-scraper.timer` runs
-`cycle --limit 200` (independent małopolskie/śląskie × rent/sale lanes, plus
+and exits. Deploy enables the scraper, full-pass, post-processing, alert,
+RCN and review timers: `plaszczaki-scraper.timer` runs `cycle --limit 200`
+(independent małopolskie/śląskie × rent/sale lanes, plus
 other/national/stealth) every five minutes, `plaszczaki-full.timer` runs
 `run-all --newest --only-non-incremental` nightly for the sources the
-incremental lanes never poll, `plaszczaki-rcn.timer` runs the daily official RCN
-sync, and `plaszczaki-review.timer` runs the monthly parked-source review. There
-is no separate gdom unit. The scraper image installs Patchright Chromium for the
+incremental lanes never poll, `plaszczaki-postprocess.timer` drains bounded
+geocode/fact batches, `plaszczaki-alerts.timer` evaluates new offers and sends
+notifications, `plaszczaki-rcn.timer` runs the daily official RCN sync, and
+`plaszczaki-review.timer` runs the monthly parked-source review. There is no
+separate gdom unit. The scraper image installs Patchright Chromium for the
 stealth lane.
 
 Refresh cadence lives in `scraper/config/sources.json` (`refresh_minutes`) and

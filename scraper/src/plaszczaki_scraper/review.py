@@ -2,7 +2,7 @@
 
 The source catalog records a one-off decision per portal. Sites change, so this
 module refetches each parked source, fingerprints what it serves and reports
-sources whose challenge, listing links or location signals have changed.
+sources whose challenge, listing links or location facts have changed.
 """
 
 from __future__ import annotations

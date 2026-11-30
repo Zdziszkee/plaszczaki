@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Single deploy command: stop the running plaszczaki containers, rebuild both
-# images and start web + scraper again. Also installs/enables the nightly
-# non-incremental full pass timer.
+# images and start web + scraper again. Also installs/enables the periodic
+# postprocess, nightly non-incremental full pass, RCN and review timers.
 #
-#   bun run deploy        # or: ./deploy/plaszczaki.shset -euo pipefail
+#   bun run deploy        # or: ./deploy/plaszczaki.sh
+
+set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 WEB_IMAGE=localhost/plaszczaki-web:0.1.0
@@ -17,6 +19,8 @@ SCRAPER_UNIT=plaszczaki-scraper.service
 SCRAPER_TIMER=plaszczaki-scraper.timer
 FULL_UNIT=plaszczaki-full.service
 FULL_TIMER=plaszczaki-full.timer
+POSTPROCESS_UNIT=plaszczaki-postprocess.service
+POSTPROCESS_TIMER=plaszczaki-postprocess.timer
 RCN_UNIT=plaszczaki-rcn.service
 RCN_TIMER=plaszczaki-rcn.timer
 REVIEW_TIMER=plaszczaki-review.timer
@@ -51,6 +55,16 @@ ensure_env() {
 DATABASE_URL=/data/plaszczaki.db
 BETTER_AUTH_URL=${url:-http://localhost:3000}
 BETTER_AUTH_SECRET=$secret
+# Alert email delivery (optional; in-app alerts still work when unset).
+# SMTP_HOST=smtp.example.com
+# SMTP_PORT=587
+# SMTP_SECURE=false
+# SMTP_USER=
+# SMTP_PASSWORD=
+# SMTP_FROM=plaszczaki <alerts@example.com>
+# APP_URL=${url:-http://localhost:3000}
+# BETTER_AUTH_ALLOW_PUBLIC_SIGNUP=false
+# BETTER_AUTH_ADMIN_USER_IDS=
 EOF
 		)
 	fi
@@ -79,6 +93,7 @@ stop_services() {
 	log "stopping $WEB_UNIT and $SCRAPER_UNIT"
 	systemctl --user stop \
 		"$WEB_UNIT" "$SCRAPER_UNIT" "$SCRAPER_TIMER" "$FULL_UNIT" "$FULL_TIMER" \
+		"$POSTPROCESS_UNIT" "$POSTPROCESS_TIMER" \
 		"$RCN_UNIT" "$RCN_TIMER" "$REVIEW_TIMER" \
 		2>/dev/null || true
 }
@@ -131,6 +146,9 @@ start_services() {
 	log "enabling $FULL_TIMER (nightly non-incremental full pass)"
 	systemctl --user enable --now "$FULL_TIMER"
 
+	log "enabling $POSTPROCESS_TIMER (bounded geocode + facts)"
+	systemctl --user enable --now "$POSTPROCESS_TIMER"
+
 	log "enabling $RCN_TIMER (daily official RCN sync)"
 	systemctl --user enable --now "$RCN_TIMER"
 
@@ -152,6 +170,9 @@ print_status() {
 	systemctl --user show "$FULL_TIMER" -p ActiveState -p SubState -p NextElapseUSecRealtime --value 2>/dev/null |
 		paste -sd' ' - |
 		awk '{printf "\033[1mfull-pass timer:\033[0m %s\n", $0}'
+	systemctl --user show "$POSTPROCESS_TIMER" -p ActiveState -p SubState -p NextElapseUSecRealtime --value 2>/dev/null |
+		paste -sd' ' - |
+		awk '{printf "\033[1mpostprocess timer:\033[0m %s\n", $0}'
 	systemctl --user show "$RCN_TIMER" -p ActiveState -p SubState -p NextElapseUSecRealtime --value 2>/dev/null |
 		paste -sd' ' - |
 		awk '{printf "\033[1mRCN timer:\033[0m %s\n", $0}'

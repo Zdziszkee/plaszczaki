@@ -7,11 +7,15 @@ from typing import Any
 import httpx
 import pytest
 
+from plaszczaki_scraper import geocode as geocode_module
 from plaszczaki_scraper.config import repo_root
 from plaszczaki_scraper.db import Database
+from plaszczaki_scraper.facts import load_facts_config
 from plaszczaki_scraper.geocode import (
     GEO_SOURCE,
+    NEGATIVE_CACHE_TTL_SECONDS,
     NOMINATIM_URL,
+    PUBLIC_NOMINATIM_BULK_RPS,
     USER_AGENT,
     AddressQuery,
     GeocodeStore,
@@ -25,7 +29,7 @@ from plaszczaki_scraper.regions import RegionRegistry
 
 
 def _migration_sql() -> str:
-    migrations = sorted((repo_root() / "web" / "drizzle").glob("000[1-9]_*.sql"))
+    migrations = sorted((repo_root() / "web" / "drizzle").glob("*.sql"))
     assert migrations, "Drizzle listing migrations are missing"
     return "\n".join(migration.read_text(encoding="utf-8") for migration in migrations)
 
@@ -36,9 +40,9 @@ def _database(tmp_path: Path) -> Database:
     connection.executescript(_migration_sql())
     columns = {row[1] for row in connection.execute("PRAGMA table_info(listing)").fetchall()}
     for name, declaration in (
-        ("score_signals", "text"),
-        ("score_signals_version", "text"),
-        ("score_signals_at", "integer"),
+        ("listing_facts", "text"),
+        ("listing_facts_version", "text"),
+        ("listing_facts_at", "integer"),
     ):
         if name not in columns:
             connection.execute(f"ALTER TABLE listing ADD COLUMN {name} {declaration}")
@@ -92,9 +96,15 @@ def _worker(
 
 
 class FakeResponse:
-    def __init__(self, payload: Any, status_code: int = 200) -> None:
+    def __init__(
+        self,
+        payload: Any,
+        status_code: int = 200,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         self.payload = payload
         self.status_code = status_code
+        self.headers = headers or {}
 
     def json(self) -> Any:
         return self.payload
@@ -678,9 +688,9 @@ def test_region_rejection_does_not_retry_weaker_variants(tmp_path: Path) -> None
 
 def test_pending_orders_earliest_auction_first(tmp_path: Path) -> None:
     with GeocodeStore(tmp_path / "geocode.db") as store:
-        store.enqueue(_listing(external_id="late", auction_date=2_000))
-        store.enqueue(_listing(external_id="undated"))
-        store.enqueue(_listing(external_id="early", auction_date=1_000))
+        store.enqueue(_listing(external_id="late", street="ul. Długa 5", auction_date=2_000))
+        store.enqueue(_listing(external_id="undated", street="ul. Krótka 1"))
+        store.enqueue(_listing(external_id="early", street="ul. Szeroka 2", auction_date=1_000))
 
         jobs = store.pending(10)
 
@@ -802,3 +812,226 @@ def test_store_migrates_an_existing_queue(tmp_path: Path) -> None:
         jobs = store.pending(1)
         assert jobs[0]["auction_date"] == 1_234
         assert jobs[0]["query"] == "stale"
+
+
+def test_positive_cache_uses_a_normalized_query(tmp_path: Path) -> None:
+    listing = _listing()
+    query = build_address(listing)
+    assert query is not None
+    with GeocodeStore(tmp_path / "geocode.db") as store:
+        store.cache_put(
+            "UL. DLUGA 5, KRAKOW, MALOPOLSKIE",
+            {"lat": 50.0614, "lng": 19.9366, "precision": "house"},
+        )
+
+        cached = store.cache_get(query)
+
+        assert cached is not None
+        assert cached["lat"] == 50.0614
+        assert cached["lng"] == 19.9366
+
+
+def test_pending_queries_are_deduplicated_and_duplicates_are_updated(tmp_path: Path) -> None:
+    first = _listing(external_id="first")
+    second = _listing(external_id="second", street="UL. DLUGA 5")
+    fetcher = RecordingFetcher(_house_payload())
+
+    with _database(tmp_path) as db, GeocodeStore(tmp_path / "geocode.db") as store:
+        _seed(db, first)
+        _seed(db, second)
+        assert store.enqueue(first) is True
+        assert store.enqueue(second) is True
+        assert len(store.pending(10)) == 1
+
+        counts = _worker(db, store, fetcher).run()
+
+        assert counts["jobs"] == 1
+        assert counts["geocoded"] == 1
+        assert counts["duplicates"] == 1
+        assert counts["requests"] == 1
+        assert len(fetcher.calls) == 1
+        for external_id in ("first", "second"):
+            stored = db.get_listing("otodom", external_id)
+            assert stored is not None
+            assert stored.lat == 50.0614
+            assert stored.lng == 19.9366
+        assert store.pending(10) == []
+
+
+def test_rejected_query_is_negative_cached_before_network(tmp_path: Path) -> None:
+    first = _listing(external_id="first")
+    second = _listing(external_id="second", street="ul. Dluga 5")
+    fetcher = RecordingFetcher(_city_payload())
+
+    with _database(tmp_path) as db, GeocodeStore(tmp_path / "geocode.db") as store:
+        _seed(db, first)
+        assert store.enqueue(first) is True
+        assert _worker(db, store, fetcher).run()["rejected"] == 1
+        requests_after_first_run = len(fetcher.calls)
+
+        _seed(db, second)
+        assert store.enqueue(second) is True
+        counts = _worker(db, store, fetcher).run()
+
+        assert counts["negative_cached"] == 1
+        assert counts["rejected"] == 1
+        assert counts["requests"] == 0
+        assert len(fetcher.calls) == requests_after_first_run
+        assert store.cache_get_rejection(build_address(second) or "") is not None
+        assert store.pending(10) == []
+
+
+def test_negative_cache_is_bounded_and_expires(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [1_000_000]
+    monkeypatch.setattr(geocode_module, "_now_ms", lambda: clock[0])
+    monkeypatch.setattr(geocode_module, "NEGATIVE_CACHE_MAX_ROWS", 2)
+    monkeypatch.setattr(geocode_module, "NEGATIVE_CACHE_TTL_SECONDS", 1)
+
+    with GeocodeStore(tmp_path / "geocode.db") as store:
+        for number in range(3):
+            store.cache_put_rejection(f"ul. Test {number}, Kraków", "no result")
+        assert store.conn.execute("SELECT COUNT(*) FROM negative_cache").fetchone()[0] == 2
+        assert store.cache_get_rejection("ul. Test 0, Kraków") is None
+
+        clock[0] += (NEGATIVE_CACHE_TTL_SECONDS + 1) * 1000
+        assert store.cache_get_rejection("ul. Test 2, Kraków") is None
+
+
+def test_requeue_rejected_bypasses_negative_cache(tmp_path: Path) -> None:
+    listing = _listing()
+    query = build_address(listing)
+    assert query is not None
+    with GeocodeStore(tmp_path / "geocode.db") as store:
+        store.enqueue(listing)
+        job_id = int(store.pending(1)[0]["id"])
+        store.mark_rejected(job_id, "no result")
+        store.cache_put_rejection(query, "no result")
+
+        assert store.requeue_rejected() == 1
+        assert store.cache_get_rejection(query) is None
+        assert len(store.pending(1)) == 1
+
+
+def test_transient_failures_never_become_permanent_rejections(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(geocode_module.time, "sleep", lambda _seconds: None)
+    listing = _listing()
+    fetcher = RecordingFetcher(exc=httpx.ConnectError("connection refused"))
+
+    with _database(tmp_path) as db, GeocodeStore(tmp_path / "geocode.db") as store:
+        _seed(db, listing)
+        store.enqueue(listing)
+        for _ in range(4):
+            counts = _worker(db, store, fetcher).run()
+            assert counts["failed"] == 1
+            assert counts["rejected"] == 0
+
+        jobs = store.pending(10)
+        assert len(jobs) == 1
+        assert jobs[0]["attempts"] == 4
+        assert "ConnectError" in (jobs[0]["error"] or "")
+        assert store.cache_get_rejection(build_address(listing) or "") is None
+
+
+def test_retry_after_is_honored(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    responses = iter(
+        [
+            FakeResponse({}, status_code=429, headers={"Retry-After": "3"}),
+            FakeResponse(_house_payload()),
+        ]
+    )
+
+    def fetcher(*_args: Any, **_kwargs: Any) -> FakeResponse:
+        return next(responses)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(geocode_module.time, "sleep", sleeps.append)
+    with _database(tmp_path) as db, GeocodeStore(tmp_path / "geocode.db") as store:
+        worker = _worker(db, store, fetcher)
+        monkeypatch.setattr(worker.limiter, "wait", lambda _url: None)
+
+        payload, failure, attempts = worker._request({"street": "ul. Długa 5"})
+
+        assert payload == _house_payload()
+        assert failure is None
+        assert attempts == 2
+        assert sleeps == [3.0]
+
+
+def test_transport_retry_backoff_is_exponential(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(geocode_module, "REQUEST_ATTEMPTS", 3)
+    sleeps: list[float] = []
+    monkeypatch.setattr(geocode_module.time, "sleep", sleeps.append)
+    with _database(tmp_path) as db, GeocodeStore(tmp_path / "geocode.db") as store:
+        worker = _worker(db, store, RecordingFetcher(exc=httpx.ReadTimeout("timeout")))
+        monkeypatch.setattr(worker.limiter, "wait", lambda _url: None)
+
+        _payload, failure, attempts = worker._request({"street": "ul. Długa 5"})
+
+        assert failure is not None
+        assert failure.retryable is True
+        assert attempts == 3
+        assert sleeps == [0.5, 1.0]
+
+
+@pytest.mark.parametrize(
+    "street",
+    [
+        "Kraków",
+        "Kraków 50 m2",
+        "Mieszkanie Długa 5",
+        "ul. Długa 5, cena 500 000 PLN",
+        "ul. Długa 5\nOpis: szerokie okna",
+        "https://example.test/address",
+    ],
+)
+def test_build_address_rejects_description_or_multiline_street(street: str) -> None:
+    assert build_address(_listing(street=street)) is None
+
+
+def test_address_text_extracts_one_street_line_and_rejects_junk() -> None:
+    assert (
+        build_address(
+            _listing(
+                street=None,
+                address_text="Mieszkanie 50 m2\nul. Długa 5\nOpis: szerokie okna",
+            ),
+        )
+        == "ul. Długa 5"
+    )
+    assert build_address(_listing(street=None, address_text="Kraków 50 m2")) is None
+
+
+def test_number_in_street_name_does_not_hide_house_number() -> None:
+    listing = _listing(street="3 Maja", address_text="3 Maja 5")
+    assert build_address(listing) == "3 Maja 5, Kraków, malopolskie"
+
+
+def test_facts_config_uses_container_config_dir_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "facts.json").write_text('{"marker": "container"}', encoding="utf-8")
+    monkeypatch.setenv("PLASZCZAKI_CONFIG_DIR", str(config_dir))
+    monkeypatch.chdir(tmp_path)
+
+    assert load_facts_config() == {"marker": "container"}
+
+
+def test_public_nominatim_worker_defaults_to_regular_bulk_rate(tmp_path: Path) -> None:
+    with _database(tmp_path) as db, GeocodeStore(tmp_path / "geocode.db") as store:
+        worker = GeocodeWorker(db, store, _registry(), rps=1.0)
+        assert worker.limiter.interval == 1.0 / PUBLIC_NOMINATIM_BULK_RPS

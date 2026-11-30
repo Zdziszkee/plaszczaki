@@ -3,7 +3,7 @@ import {
 	ArrowDownIcon,
 	ArrowRightIcon,
 	ArrowUpRightIcon,
-	ListOrderedIcon,
+	BellRingIcon,
 	MapIcon,
 	MapPinIcon,
 	TrainFrontIcon,
@@ -68,13 +68,13 @@ const FEATURES = [
 	{
 		piece: "train-at-dusk",
 		size: 6,
-		eyebrow: "RANKING / TWOJE KRYTERIA",
-		title: "Ranking ofert",
+		eyebrow: "ALERTY / TWOJE KRYTERIA",
+		title: "Alerty ofert",
 		description:
-			"Sam ustaw zakres ofert i wagę cech: metraż, cenę za metr, typ budynku, wysokość sufitów czy odległość od centrum. Wynik przelicza się od razu.",
-		icon: ListOrderedIcon,
-		cta: "Zobacz propozycje",
-		to: "/oferty",
+			"Zbuduj własne reguły: cena, metraż, lokalizacja, udogodnienia i termin dostępności. Nowe dopasowania trafiają do skrzynki powiadomień, a wybrane alerty możesz dostawać e-mailem.",
+		icon: BellRingIcon,
+		cta: "Ustaw alerty",
+		to: "/alerty",
 	},
 	{
 		piece: "train-at-dusk",
@@ -157,9 +157,9 @@ function App() {
 								</Link>
 							</Button>
 							<Button asChild variant="outline" size="lg">
-								<Link to="/oferty">
-									<ListOrderedIcon data-icon="inline-start" />
-									Ranking ofert
+								<Link to="/alerty">
+									<BellRingIcon data-icon="inline-start" />
+									Alerty ofert
 								</Link>
 							</Button>
 							<Button asChild variant="outline" size="lg">

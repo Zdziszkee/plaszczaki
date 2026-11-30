@@ -84,16 +84,16 @@ class FakeAdapter:
 
 
 def _database(tmp_path: Path) -> Database:
-    migrations = sorted((repo_root() / "web" / "drizzle").glob("000[1-9]_*.sql"))
+    migrations = sorted((repo_root() / "web" / "drizzle").glob("*.sql"))
     sql = "\n".join(migration.read_text(encoding="utf-8") for migration in migrations)
     path = tmp_path / "test.db"
     connection = sqlite3.connect(path)
     connection.executescript(sql)
     columns = {row[1] for row in connection.execute("PRAGMA table_info(listing)").fetchall()}
     for name, declaration in (
-        ("score_signals", "text"),
-        ("score_signals_version", "text"),
-        ("score_signals_at", "integer"),
+        ("listing_facts", "text"),
+        ("listing_facts_version", "text"),
+        ("listing_facts_at", "integer"),
     ):
         if name not in columns:
             connection.execute(f"ALTER TABLE listing ADD COLUMN {name} {declaration}")

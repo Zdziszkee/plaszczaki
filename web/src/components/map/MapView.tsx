@@ -628,9 +628,7 @@ export default function MapView({
 								.length > 0
 						: false;
 				const listingLayers = togglesRef.current.listings
-					? [LAYER_IDS.listingPoint, LAYER_IDS.listingScoreLabel].filter((id) =>
-							map.getLayer(id),
-						)
+					? [LAYER_IDS.listingPoint].filter((id) => map.getLayer(id))
 					: [];
 				const hoveringListing =
 					point && listingLayers.length > 0
@@ -737,9 +735,7 @@ export default function MapView({
 			}
 
 			const listingLayers = togglesRef.current.listings
-				? [LAYER_IDS.listingPoint, LAYER_IDS.listingScoreLabel].filter((id) =>
-						map.getLayer(id),
-					)
+				? [LAYER_IDS.listingPoint].filter((id) => map.getLayer(id))
 				: [];
 			const listingFeature =
 				listingLayers.length > 0

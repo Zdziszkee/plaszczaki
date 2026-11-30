@@ -17,6 +17,10 @@ ENV VITE_MAPBOX_TOKEN=$VITE_MAPBOX_TOKEN
 
 RUN bun run --cwd web build
 
+# Bundle the alert timer entry point into the same runtime image. Bun resolves
+# the web tsconfig `#/*` aliases; `bun:sqlite` stays a runtime builtin.
+RUN cd web && bun build scripts/run-alerts.ts --outfile .output/alerts.mjs --target bun
+
 FROM docker.io/oven/bun:1-slim
 
 WORKDIR /app

@@ -11,23 +11,21 @@ import {
 	SECURITY_LABELS,
 	WINDOWS_LABELS,
 } from "#/lib/listing-labels";
-import {
-	getListingPenaltyValue,
-	getListingSignalValue,
-	getRawListingGeoDistance,
-} from "#/lib/ranking-engine";
-import { CITY_CENTERS } from "#/lib/ranking-spec";
-import type {
-	RankingCenterCity,
-	RankingDate,
-	RankingListing,
-} from "#/lib/ranking-types";
+import type { ListingDate, ListingRecord } from "#/lib/listing-types";
 
 export type ListingFact = {
 	label: string;
 	value: string;
 	detail?: string;
 };
+
+/** City centres the listing distance facts can be measured against. */
+export const LISTING_CENTER_CITIES = {
+	krakow: "Kraków",
+	katowice: "Katowice",
+} as const;
+
+export type ListingCenterCity = keyof typeof LISTING_CENTER_CITIES;
 
 const numberFormatter = new Intl.NumberFormat("pl-PL", {
 	maximumFractionDigits: 2,
@@ -64,7 +62,7 @@ export function formatBuildYear(
 	return `${buildYear} · ${ageLabel}`;
 }
 
-function formatFloor(listing: RankingListing): string | null {
+function formatFloor(listing: ListingRecord): string | null {
 	const label = listing.floorLabel?.trim();
 	if (label) {
 		const numbered = /^(?:floor_)?(\d+)$/i.exec(label);
@@ -84,7 +82,7 @@ function formatFloor(listing: RankingListing): string | null {
 	return `${floor}. piętro`;
 }
 
-function formatDate(value: RankingDate | null | undefined): string | null {
+function formatDate(value: ListingDate | null | undefined): string | null {
 	if (value === null || value === undefined) return null;
 	const date = value instanceof Date ? value : new Date(value);
 	if (Number.isNaN(date.getTime())) return null;
@@ -94,6 +92,11 @@ function formatDate(value: RankingDate | null | undefined): string | null {
 function formatBoolean(value: boolean | null | undefined): string | null {
 	if (value === null || value === undefined) return null;
 	return value ? "tak" : "nie";
+}
+
+function formatTextEvidence(value: boolean | null | undefined): string {
+	if (value === null || value === undefined) return "brak danych";
+	return value ? "potwierdzone w opisie" : "nie potwierdzone";
 }
 
 function formatEnergyCertificate(value: string | null | undefined): string {
@@ -113,65 +116,57 @@ function formatNumber(
 }
 
 export function listingDistanceFacts(
-	listing: RankingListing,
+	listing: ListingRecord,
 	distanceKm: number | null,
-	centerCity: RankingCenterCity | null,
+	centerCity: ListingCenterCity | null,
 ): ListingFact[] {
-	const geo = listing.scoreSignals?.geo;
+	const geo = listing.facts?.geo;
 	const centerLabel = centerCity
-		? `${formatDistanceKm(distanceKm)} · ${CITY_CENTERS[centerCity].city}`
+		? `${formatDistanceKm(distanceKm)} · ${LISTING_CENTER_CITIES[centerCity]}`
 		: "nie wybrano centrum";
 	return [
 		{
 			label: "Stacja kolejowa",
 			value: formatDistanceKm(
-				getRawListingGeoDistance(listing, "rail_station"),
+				geo?.rail_station ?? geo?.rail_station_km ?? null,
 			),
 			detail: geo?.rail_station_name ?? undefined,
 		},
 		{
 			label: "Stacja tramwajowa",
-			value: formatDistanceKm(getRawListingGeoDistance(listing, "tram_stop")),
+			value: formatDistanceKm(geo?.tram_stop ?? geo?.tram_stop_km ?? null),
 			detail: geo?.tram_stop_name ?? undefined,
 		},
 		{
 			label: "Jezioro / zbiornik",
-			value: formatDistanceKm(getRawListingGeoDistance(listing, "lake")),
+			value: formatDistanceKm(geo?.lake ?? geo?.lake_km ?? null),
 		},
 		{
 			label: "Rzeka / strumień",
-			value: formatDistanceKm(getRawListingGeoDistance(listing, "river")),
+			value: formatDistanceKm(geo?.river ?? geo?.river_km ?? null),
 		},
 		{
 			label: "Las",
-			value: formatDistanceKm(getRawListingGeoDistance(listing, "forest")),
+			value: formatDistanceKm(geo?.forest ?? geo?.forest_km ?? null),
 		},
 		{ label: "Centrum miasta", value: centerLabel },
 	];
 }
 
-export function listingPrimaryFacts(listing: RankingListing): ListingFact[] {
-	const ceiling =
-		listing.scoreSignals?.metrics?.ceiling_height_m ?? listing.ceilingHeightM;
+export function listingPrimaryFacts(listing: ListingRecord): ListingFact[] {
+	const facts = listing.facts;
+	const features = facts?.features;
+	const ceiling = facts?.metrics.ceiling_height_m ?? listing.ceilingHeightM;
 	const windowsType = formatEnum(listing.windowsType, WINDOWS_LABELS);
-	const windowsSignal = getListingSignalValue(listing, "windows");
 	const windows =
 		windowsType ??
-		(windowsSignal === null
-			? "brak danych"
-			: windowsSignal >= 1
-				? "nowe / wymienione"
-				: "brak danych");
+		(features?.new_windows === true ? "nowe / wymienione" : "brak danych");
 	const newWindows =
-		windowsType && windowsSignal !== null && windowsSignal >= 1
+		windowsType && features?.new_windows === true
 			? `${windows} · wymienione/nowe`
 			: windows;
-	const insulation = getListingSignalValue(listing, "insulation");
-	const buildingPlot = getListingSignalValue(listing, "building_plot");
-	const nonBuildingPlot = getListingPenaltyValue(listing, "non_building_plot");
-	const utilities = getListingSignalValue(listing, "utilities");
 
-	const facts: ListingFact[] = [
+	const factsList: ListingFact[] = [
 		{ label: "Rok budowy", value: formatBuildYear(listing.buildYear) },
 		{
 			label: "Wysokość sufitów",
@@ -202,34 +197,28 @@ export function listingPrimaryFacts(listing: RankingListing): ListingFact[] {
 			value: formatEnum(listing.heating, HEATING_LABELS) ?? "brak danych",
 		},
 		{ label: "Okna", value: newWindows },
-		{
-			label: "Ocieplenie",
-			value:
-				insulation === null
-					? "brak danych"
-					: insulation >= 1
-						? "potwierdzone w opisie"
-						: "nie potwierdzone",
-		},
+		{ label: "Ocieplenie", value: formatTextEvidence(features?.insulation) },
 	];
 
 	if (listing.propertyType === "plot") {
+		const buildingPlot = features?.building_plot;
+		const utilities = features?.utilities;
 		return [
 			{
 				label: "Możliwość zabudowy",
 				value:
-					buildingPlot !== null && buildingPlot >= 1
-						? "potwierdzone w opisie"
-						: nonBuildingPlot !== null && nonBuildingPlot >= 1
-							? "ujemne w opisie"
-							: "brak danych",
+					buildingPlot === null || buildingPlot === undefined
+						? "brak danych"
+						: buildingPlot
+							? "potwierdzone w opisie"
+							: "ujemne w opisie",
 			},
 			{
 				label: "Media",
 				value:
-					utilities === null
+					utilities === null || utilities === undefined
 						? "brak danych"
-						: utilities >= 1
+						: utilities
 							? "wzmianka w opisie"
 							: "brak wzmianki",
 			},
@@ -244,11 +233,12 @@ export function listingPrimaryFacts(listing: RankingListing): ListingFact[] {
 		];
 	}
 
-	return facts;
+	return factsList;
 }
 
-export function listingSecondaryFacts(listing: RankingListing): ListingFact[] {
-	const largeWindows = getListingSignalValue(listing, "large_windows");
+export function listingSecondaryFacts(listing: ListingRecord): ListingFact[] {
+	const facts = listing.facts;
+	const features = facts?.features;
 	const outdoor = [
 		listing.balcony === true ? "balkon" : null,
 		listing.terrace === true ? "taras" : null,
@@ -296,12 +286,13 @@ export function listingSecondaryFacts(listing: RankingListing): ListingFact[] {
 		{ label: "Dostępne od", value: formatDate(listing.availableFrom) ?? "" },
 		{
 			label: "Duże okna",
-			value:
-				largeWindows === null
-					? (formatBoolean(listing.scoreSignals?.metrics?.large_windows) ?? "")
-					: largeWindows >= 1
-						? "tak"
-						: "nie",
+			value: formatBoolean(facts?.metrics.large_windows) ?? "",
+		},
+		{ label: "Urok / klimat", value: formatBoolean(features?.charm) ?? "" },
+		{ label: "Góry", value: formatBoolean(features?.mountains) ?? "" },
+		{
+			label: "Okolica turystyczna",
+			value: formatBoolean(features?.tourist_area) ?? "",
 		},
 		{
 			label: "Data aukcji",

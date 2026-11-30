@@ -8,11 +8,14 @@ in ``#description``.
 
 from __future__ import annotations
 
+import json
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from lxml import html as lxml_html
 
@@ -27,6 +30,7 @@ from plaszczaki_scraper.normalize import (
     parse_rooms,
     safe_float,
     safe_int,
+    strip_html,
 )
 from plaszczaki_scraper.regions import RegionRegistry
 
@@ -163,10 +167,15 @@ class NportalAdapter:
 
     def parse_detail(self, html: str, summary: Listing) -> Listing:
         tree = lxml_html.fromstring(html)
-        if not tree.xpath('//div[@id="description"]'):
-            raise ParseError("Nportal detail page is missing #description")
-
         params = self._params(tree)
+        structured = self._json_listing(tree)
+        raw_address = structured.get("address")
+        raw_geo = structured.get("geo")
+        raw_offers = structured.get("offers")
+        address: dict[str, Any] = raw_address if isinstance(raw_address, dict) else {}
+        geo: dict[str, Any] = raw_geo if isinstance(raw_geo, dict) else {}
+        offers: dict[str, Any] = raw_offers if isinstance(raw_offers, dict) else {}
+
         crumbs = [
             _clean(value)
             for value in tree.xpath(
@@ -174,15 +183,71 @@ class NportalAdapter:
             )
             if _clean(value)
         ]
-        province = crumbs[2] if len(crumbs) >= 3 else None
-        city = crumbs[3] if len(crumbs) >= 4 else None
+        url = (
+            _clean(_first_attr(tree.xpath('//link[@rel="canonical"]'), "href"))
+            or _clean(structured.get("url") if isinstance(structured.get("url"), str) else None)
+            or summary.url
+        )
+        # The canonical path is authoritative: a stale breadcrumb must not pull an
+        # explicitly out-of-scope URL back into the query region.
+        province = self._url_province(url) or self._province_name(address.get("addressRegion"))
+        if province is None:
+            province = next(
+                (crumb for crumb in crumbs if self.regions.is_known_voivodeship(crumb)),
+                None,
+            )
+        if province is None:
+            for href in tree.xpath('//nav[contains(@class, "breadcrumbs")]//a/@href'):
+                province = self._url_province(str(href))
+                if province is not None:
+                    break
 
-        title = _first_text(tree.xpath('//h1[@id="location"]'))
+        city = _clean(address.get("addressLocality"))
+        if city is None:
+            province_index = next(
+                (index for index, crumb in enumerate(crumbs) if crumb == province),
+                None,
+            )
+            if province_index is not None and province_index + 1 < len(crumbs):
+                city = crumbs[province_index + 1]
+            elif len(crumbs) >= 4:
+                city = crumbs[3]
+            elif len(crumbs) >= 3 and not self.regions.is_known_voivodeship(crumbs[2]):
+                city = crumbs[2]
+
+        title = _first_text(tree.xpath('//h1[@id="location"]')) or _clean(
+            structured.get("name") if isinstance(structured.get("name"), str) else None,
+        )
         street, district = self._split_title(title or "", city)
+        street = street or _street_name(_clean(address.get("streetAddress")))
+        district = district or _clean(address.get("district"))
+        description = _first_text(tree.xpath('//div[@id="description"]')) or strip_html(
+            _clean(
+                structured.get("description")
+                if isinstance(structured.get("description"), str)
+                else None
+            ),
+        )
+        usable = bool(
+            (structured and (structured.get("name") or structured.get("offers") or address or geo))
+            or (title and (city or street or params))
+        )
+        if description is None and not usable:
+            raise ParseError("Nportal detail page has no description or usable listing data")
 
-        voivodeship = self.regions.scoped_voivodeship(province, summary.voivodeship)
-        lat = safe_float(_first_attr(tree.xpath('//div[@id="property-map"]'), "data-lat"))
-        lng = safe_float(_first_attr(tree.xpath('//div[@id="property-map"]'), "data-lng"))
+        raw_lat = safe_float(_first_attr(tree.xpath('//div[@id="property-map"]'), "data-lat"))
+        raw_lng = safe_float(_first_attr(tree.xpath('//div[@id="property-map"]'), "data-lng"))
+        if raw_lat is None or raw_lng is None:
+            raw_lat = safe_float(geo.get("latitude"))
+            raw_lng = safe_float(geo.get("longitude", geo.get("lng")))
+        point_region = self.regions.region_for_point(raw_lat, raw_lng)
+        voivodeship = (
+            self.regions.scoped_voivodeship(province)
+            or point_region
+            or self.regions.match_city(city)
+            or summary.voivodeship
+        )
+        lat, lng = self._valid_coordinates(raw_lat, raw_lng, summary.voivodeship, voivodeship)
 
         area = self._area(params, summary.property_type)
         land_area = parse_area(params.get("powierzchnia dzialki"))
@@ -190,7 +255,9 @@ class NportalAdapter:
             land_area, area = area, None
 
         price = parse_price(
-            _first_text(tree.xpath('//div[@id="price"]/span')) or params.get("cena"),
+            _first_text(tree.xpath('//div[@id="price"]/span'))
+            or params.get("cena")
+            or offers.get("price"),
         )
         modified_at = parse_datetime_ms(self._last_modified(tree))
         floor, floor_label = parse_floor(params.get("pietro"))
@@ -203,8 +270,13 @@ class NportalAdapter:
 
         return replace(
             summary,
+            external_id=_clean(
+                structured.get("sku") if isinstance(structured.get("sku"), str) else None
+            )
+            or summary.external_id,
+            url=url,
             title=title or summary.title,
-            description=_first_text(tree.xpath('//div[@id="description"]')),
+            description=description or summary.description,
             market=self._market(params.get("rynek pierwotny")),
             price_kind="call" if price is None else "asking",
             price_unit="monthly" if summary.offer_type == "rent" else "total",
@@ -217,7 +289,7 @@ class NportalAdapter:
             floor_label=floor_label,
             build_year=safe_int(params.get("rok budowy")),
             voivodeship=voivodeship,
-            city=city,
+            city=city or summary.city,
             district=district,
             street=street,
             address_text=", ".join(part for part in (street, city) if part) or city,
@@ -229,6 +301,89 @@ class NportalAdapter:
             modified_at=modified_at,
             extra=extra,
         )
+
+    @staticmethod
+    def _json_listing(tree: Any) -> dict[str, Any]:
+        for raw in tree.xpath('//script[@type="application/ld+json"]/text()'):
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError, TypeError:
+                continue
+            candidates = payload if isinstance(payload, list) else [payload]
+            for candidate in candidates:
+                entries = (
+                    candidate.get("@graph", [candidate]) if isinstance(candidate, dict) else []
+                )
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    types = entry.get("@type", [])
+                    names = types if isinstance(types, list) else [types]
+                    if any(
+                        isinstance(name, str)
+                        and name.rsplit("/", 1)[-1] in {"Product", "Residence", "RealEstateListing"}
+                        for name in names
+                    ):
+                        return entry
+        return {}
+
+    @staticmethod
+    def _province_name(value: Any) -> str | None:
+        if not isinstance(value, str):
+            return None
+        return re.sub(r"^(?:wojew[oó]dztwo|woj\.?)\s+", "", value.strip(), flags=re.IGNORECASE)
+
+    def _url_province(self, url: str | None) -> str | None:
+        if not url:
+            return None
+        for segment in unquote(urlsplit(url).path).split("/"):
+            province = self.regions.canonical_voivodeship(segment)
+            if province is not None:
+                return province
+        return None
+
+    def _valid_coordinates(
+        self,
+        lat: float | None,
+        lng: float | None,
+        selected_region: str | None,
+        province: str | None,
+    ) -> tuple[float | None, float | None]:
+        if lat is None or lng is None or not math.isfinite(lat) or not math.isfinite(lng):
+            return None, None
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            return None, None
+        if (
+            province
+            and self.regions.is_known_voivodeship(province)
+            and not self.regions.has_region(province)
+        ):
+            return None, None
+        if (
+            province
+            and selected_region
+            and self.regions.has_region(province)
+            and self.regions.has_region(selected_region)
+            and province != selected_region
+        ):
+            return None, None
+        if province and self.regions.has_region(province):
+            min_lon, min_lat, max_lon, max_lat = self.regions.region(province).bbox
+            return (
+                (lat, lng)
+                if min_lon <= lng <= max_lon and min_lat <= lat <= max_lat
+                else (
+                    None,
+                    None,
+                )
+            )
+        region = selected_region or province
+        if region and self.regions.has_region(region):
+            min_lon, min_lat, max_lon, max_lat = self.regions.region(region).bbox
+            if min_lon <= lng <= max_lon and min_lat <= lat <= max_lat:
+                return lat, lng
+            return None, None
+        return (lat, lng) if self.regions.region_for_point(lat, lng) is not None else (None, None)
 
     def _summary(self, card: Any, query: Query) -> Listing:
         link = (card.xpath('.//a[contains(@class, "slr_location")]') or [None])[0]

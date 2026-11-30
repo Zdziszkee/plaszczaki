@@ -1,0 +1,12 @@
+[Unit]
+Description=plaszczaki bounded geocode and facts postprocessing
+
+[Timer]
+OnCalendar=*:0/15
+AccuracySec=1m
+RandomizedDelaySec=2m
+Persistent=true
+Unit=plaszczaki-postprocess.service
+
+[Install]
+WantedBy=timers.target

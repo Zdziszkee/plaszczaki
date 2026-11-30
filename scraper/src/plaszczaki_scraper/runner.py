@@ -5,20 +5,30 @@ from __future__ import annotations
 import json
 import logging
 import time
+import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 from plaszczaki_scraper.adapters.base import Adapter, ParseError, Query
 from plaszczaki_scraper.config import SourceConfig
 from plaszczaki_scraper.db import Database
-from plaszczaki_scraper.http import CrawlDeferred, FetchError, HttpClient, RobotsDenied
+from plaszczaki_scraper.http import CrawlDeferred, FetchError, HttpBlocked, HttpClient, RobotsDenied
 from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.regions import RegionMatch, RegionRegistry
 
 logger = logging.getLogger(__name__)
 
 RunMode = Literal["discover", "run", "backfill", "incremental"]
+RunStatus = Literal["ok", "partial", "failed", "blocked", "empty", "deferred", "interrupted"]
+DetailOutcome = Literal["ok", "failed", "blocked", "robots", "deferred", "removed", "out_of_scope"]
+
+MAX_ERROR_SAMPLES = 20
+MAX_ERROR_TEXT = 1_000
+
+
+def _bounded_text(value: object, limit: int = MAX_ERROR_TEXT) -> str:
+    return " ".join(str(value)[: limit * 2].split())[:limit]
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,11 +37,21 @@ class RunOptions:
     mode: RunMode = "run"
     regions: tuple[str, ...] = ("malopolskie", "slaskie")
     offer_types: tuple[str, ...] = ()
+    lane: str = ""
+    worker_id: str | None = None
+    deadline_at: int | None = None
+    query_offset: int = 0
     limit: int | None = None
     max_pages: int | None = None
     dry_run: bool = False
     newest_only: bool = False
     incremental_pages: int = 2
+
+    def __post_init__(self) -> None:
+        if self.query_offset < 0:
+            raise ValueError("query_offset must not be negative")
+        if self.deadline_at is not None and self.deadline_at < 0:
+            raise ValueError("deadline_at must be a non-negative timestamp")
 
 
 @dataclass(slots=True)
@@ -40,23 +60,67 @@ class RunStats:
     inserted: int = 0
     updated: int = 0
     unchanged: int = 0
+    details_attempted: int = 0
     details_ok: int = 0
     details_failed: int = 0
     details_skipped: int = 0
+    details_denied: int = 0
+    removed: int = 0
+    out_of_scope: int = 0
     deferred: int = 0
     known: int = 0
+    queries_scanned: int = 0
     pages_scanned: int = 0
     skipped_region: int = 0
     skipped_robots: int = 0
+    blocked_requests: int = 0
     http_errors: int = 0
     parse_errors: int = 0
+    search_http_errors: int = 0
+    search_parse_errors: int = 0
+    error_samples: list[dict[str, Any]] = field(default_factory=list)
+    error_samples_dropped: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @property
     def failures(self) -> int:
-        return self.details_failed + self.http_errors + self.parse_errors
+        """Count each failed unit once, not its category counters again."""
+        return self.details_failed + self.search_http_errors + self.search_parse_errors
+
+    def record_error(
+        self,
+        *,
+        stage: str,
+        kind: str,
+        error: object,
+        url: str | None = None,
+        query_key: str | None = None,
+    ) -> None:
+        sample: dict[str, Any] = {
+            "stage": _bounded_text(stage, 40),
+            "kind": _bounded_text(kind, 40),
+            "error": _bounded_text(error),
+        }
+        if url is not None:
+            sample["url"] = _bounded_text(url, 500)
+        if query_key is not None:
+            sample["query_key"] = _bounded_text(query_key, 200)
+        if len(self.error_samples) >= MAX_ERROR_SAMPLES:
+            self.error_samples_dropped += 1
+            return
+        self.error_samples.append(sample)
+
+
+@dataclass(frozen=True, slots=True)
+class _DetailResult:
+    outcome: DetailOutcome
+    listing: Listing | None = None
+
+
+class _RunInterrupted(Exception):
+    """Internal cooperative stop for deadlines or lost run ownership."""
 
 
 class Runner:
@@ -82,45 +146,170 @@ class Runner:
         self.on_saved = on_saved
         self.stats = RunStats()
         self.started_at = int(time.time() * 1000)
+        self.worker_id = options.worker_id or f"runner-{uuid.uuid4().hex}"
         self._discovery_count = 0
+        self._deadline_monotonic: float | None = None
+        self._run_id: int | None = None
+        self._interrupted = False
 
     def run(self) -> dict[str, Any]:
-        run_id = (
-            None
-            if self.options.dry_run
-            else self.db.start_run(source_id=self.options.source_id, mode=self.options.mode)
-        )
-        status = "ok"
+        self.started_at = int(time.time() * 1000)
+        self.stats = RunStats()
+        self._discovery_count = 0
+        self._interrupted = False
+        self._run_id = None
+        if self.options.deadline_at is not None:
+            remaining = (self.options.deadline_at - self.started_at) / 1000
+            self._deadline_monotonic = time.monotonic() + max(0.0, remaining)
+        else:
+            self._deadline_monotonic = None
+
+        status: RunStatus = "ok"
         error: str | None = None
+        reason: str | None = None
+        if not self.options.dry_run:
+            try:
+                self._run_id = self.db.start_run(
+                    source_id=self.options.source_id,
+                    mode=self.options.mode,
+                    lane=self.options.lane,
+                    region_ids=self.options.regions,
+                    offer_types=self.options.offer_types,
+                    worker_id=self.worker_id,
+                    deadline_at=self.options.deadline_at,
+                    query_offset=self.options.query_offset,
+                )
+            except Exception as exc:  # defensive top-level guard
+                status = "failed"
+                error = _bounded_text(f"{type(exc).__name__}: {exc}", 2_000)
+                self.stats.record_error(stage="run", kind="exception", error=exc)
+                logger.exception("could not claim scraper run")
+                return self._result(status, error=error, reason=reason)
+            if self._run_id is None:
+                status = "deferred"
+                reason = "run scope already active"
+                return self._result(status, error=error, reason=reason)
 
         try:
             self._discover()
-            if self.stats.failures:
-                status = "partial"
+            status = self._status()
+        except _RunInterrupted as exc:
+            self._interrupted = True
+            status = "interrupted"
+            error = _bounded_text(exc, 2_000)
+            logger.info("run interrupted: %s", error)
+        except KeyboardInterrupt:
+            self._interrupted = True
+            status = "interrupted"
+            error = "KeyboardInterrupt"
+            logger.info("run interrupted by user")
+            raise
         except Exception as exc:  # pragma: no cover - defensive top-level guard
             status = "failed"
-            error = f"{type(exc).__name__}: {exc}"
+            error = _bounded_text(f"{type(exc).__name__}: {exc}", 2_000)
+            self.stats.record_error(stage="run", kind="exception", error=exc)
             logger.exception("run failed")
         finally:
-            stats = dict(self.stats.as_dict())
-            stats["source_id"] = self.options.source_id
-            stats["mode"] = self.options.mode
-            stats["listings_total"] = self.db.count_listings(self.options.source_id)
-            stats["duration_seconds"] = round(time.time() - (self.started_at / 1000), 1)
-            if run_id is not None:
-                self.db.finish_run(run_id=run_id, status=status, stats=stats, error=error)
+            stats = self._final_stats(status)
+            if self._run_id is not None:
+                finished = self.db.finish_run(
+                    run_id=self._run_id,
+                    status=status,
+                    stats=stats,
+                    error=error,
+                    worker_id=self.worker_id,
+                )
+                if not finished:
+                    status = "interrupted"
+                    reason = "run ownership lost before completion"
+                    stats["status"] = status
+                    stats["interruption_reason"] = reason
 
-        result = dict(self.stats.as_dict())
+        return self._result(status, error=error, reason=reason)
+
+    def _result(
+        self,
+        status: RunStatus,
+        *,
+        error: str | None,
+        reason: str | None,
+    ) -> dict[str, Any]:
+        result = self._final_stats(status)
         result["status"] = status
         result["error"] = error
         result["listings_total"] = self.db.count_listings(self.options.source_id)
+        result["run_id"] = self._run_id
+        result["worker_id"] = self.worker_id
+        if reason is not None:
+            result["reason"] = reason
         return result
+
+    def _final_stats(self, status: RunStatus) -> dict[str, Any]:
+        stats = self.stats.as_dict()
+        stats.update(
+            {
+                "source_id": self.options.source_id,
+                "mode": self.options.mode,
+                "lane": self.options.lane,
+                "region_ids": list(self.options.regions),
+                "offer_types": list(self.options.offer_types),
+                "worker_id": self.worker_id,
+                "deadline_at": self.options.deadline_at,
+                "query_offset": self.options.query_offset,
+                "status": status,
+                "listings_total": self.db.count_listings(self.options.source_id),
+                "duration_seconds": round(time.time() - (self.started_at / 1000), 1),
+            }
+        )
+        return stats
+
+    def _status(self) -> RunStatus:
+        if self._interrupted:
+            return "interrupted"
+        if self.stats.deferred:
+            if self.stats.failures or self.stats.skipped_robots or self.stats.blocked_requests:
+                return "partial"
+            return "deferred"
+        if self.stats.pages_scanned == 0 and (
+            self.stats.skipped_robots or self.stats.blocked_requests
+        ):
+            return "blocked"
+        if (
+            self.stats.details_attempted
+            and self.stats.details_denied == self.stats.details_attempted
+        ):
+            return "blocked"
+        if self.stats.failures or self.stats.skipped_robots or self.stats.blocked_requests:
+            return "partial"
+        if self.stats.discovered == 0:
+            return "empty"
+        return "ok"
+
+    def _ensure_active(self) -> None:
+        if self._deadline_monotonic is not None and time.monotonic() >= self._deadline_monotonic:
+            self._interrupted = True
+            raise _RunInterrupted("deadline reached")
+        if self._run_id is not None and not self.db.heartbeat_run(
+            run_id=self._run_id,
+            worker_id=self.worker_id,
+        ):
+            self._interrupted = True
+            raise _RunInterrupted("run ownership lost")
+
+    def _heartbeat(self) -> None:
+        if self._run_id is not None and not self.db.heartbeat_run(
+            run_id=self._run_id,
+            worker_id=self.worker_id,
+        ):
+            self._interrupted = True
+            raise _RunInterrupted("run ownership lost")
 
     def _discovery_limit_reached(self) -> bool:
         return self.options.limit is not None and self._discovery_count >= self.options.limit
 
     def _discover(self) -> None:
-        queries = self.adapter.queries(self.options.regions)
+        self._ensure_active()
+        queries = list(self.adapter.queries(self.options.regions))
         if self.options.offer_types:
             wanted = set(self.options.offer_types)
             queries = [query for query in queries if query.offer_type in wanted]
@@ -130,9 +319,14 @@ class Runner:
                 self.options.source_id,
                 ",".join(self.options.offer_types),
             )
+        if queries and self.options.query_offset:
+            offset = self.options.query_offset % len(queries)
+            queries = queries[offset:] + queries[:offset]
         for query in queries:
             if self._discovery_limit_reached():
                 break
+            self._ensure_active()
+            self.stats.queries_scanned += 1
             if self.options.newest_only:
                 query = self._newest_query(query)
             self._discover_query(query)
@@ -174,33 +368,77 @@ class Runner:
                 break
             if self._discovery_limit_reached():
                 break
+            self._ensure_active()
 
             page_query = self.adapter.with_page(query, page)
+            self._heartbeat()
             try:
                 if page_query.method == "POST":
                     response = self.client.post(page_query.url, page_query.body or "{}")
                 else:
                     response = self.client.get(page_query.url)
-            except RobotsDenied:
+            except RobotsDenied as exc:
                 self.stats.skipped_robots += 1
+                self.stats.record_error(
+                    stage="search",
+                    kind="robots",
+                    error=exc,
+                    url=page_query.url,
+                    query_key=query.key,
+                )
                 logger.warning("robots.txt disallows %s", page_query.url)
                 return
             except CrawlDeferred as exc:
                 self.stats.deferred += 1
+                self.stats.record_error(
+                    stage="search",
+                    kind="deferred",
+                    error=exc,
+                    url=page_query.url,
+                    query_key=query.key,
+                )
                 logger.info(
                     "deferring %s until the robots crawl delay elapses (%.0fs left)",
                     page_query.url,
                     exc.remaining,
                 )
                 return
+            except HttpBlocked as exc:
+                self.stats.http_errors += 1
+                self.stats.search_http_errors += 1
+                self.stats.blocked_requests += 1
+                self.stats.record_error(
+                    stage="search",
+                    kind="blocked",
+                    error=exc,
+                    url=page_query.url,
+                    query_key=query.key,
+                )
+                logger.warning("search blocked for %s: %s", page_query.url, exc)
+                return
             except FetchError as exc:
                 self.stats.http_errors += 1
+                self.stats.search_http_errors += 1
+                self.stats.record_error(
+                    stage="search", kind="http", error=exc, url=page_query.url, query_key=query.key
+                )
                 logger.warning("search fetch failed for %s: %s", page_query.url, exc)
                 return
 
+            self._ensure_active()
             status = int(getattr(response, "status", 0) or 0)
             if status >= 400:
                 self.stats.http_errors += 1
+                self.stats.search_http_errors += 1
+                if status in {401, 403}:
+                    self.stats.blocked_requests += 1
+                self.stats.record_error(
+                    stage="search",
+                    kind="blocked" if status in {401, 403} else "http",
+                    error=f"HTTP {status}",
+                    url=page_query.url,
+                    query_key=query.key,
+                )
                 logger.warning("search returned HTTP %s for %s", status, page_query.url)
                 return
 
@@ -208,6 +446,10 @@ class Runner:
                 parsed = self.adapter.parse_search(_html(response), page_query)
             except ParseError as exc:
                 self.stats.parse_errors += 1
+                self.stats.search_parse_errors += 1
+                self.stats.record_error(
+                    stage="search", kind="parse", error=exc, url=page_query.url, query_key=query.key
+                )
                 logger.warning("search parse failed for %s: %s", page_query.url, exc)
                 return
 
@@ -223,13 +465,15 @@ class Runner:
             )
 
             batch: list[Listing] = []
+            stop_for_deferral = False
             for item in parsed.items:
+                if self._discovery_limit_reached():
+                    break
+                self._ensure_active()
                 if item.external_id in known_ids:
                     self.stats.known += 1
                     self.stats.discovered += 1
                     continue
-                if self._discovery_limit_reached():
-                    break
                 self._discovery_count += 1
                 self.stats.discovered += 1
                 if not self._resolve_summary(item):
@@ -241,10 +485,17 @@ class Runner:
 
                 detail = item
                 if self._hydrates_details():
-                    detail = self._fetch_detail(item)
-                    if detail is None:
-                        self.stats.details_failed += 1
+                    self.stats.details_attempted += 1
+                    self._heartbeat()
+                    fetched = self._fetch_detail(item)
+                    self._ensure_active()
+                    if fetched.outcome != "ok":
+                        if fetched.outcome == "deferred":
+                            stop_for_deferral = True
+                            break
                         continue
+                    assert fetched.listing is not None
+                    detail = fetched.listing
                     self.stats.details_ok += 1
                 else:
                     self.stats.details_skipped += 1
@@ -254,94 +505,144 @@ class Runner:
                     batch.append(detail)
 
             if batch:
-                counts = self.db.upsert_listings(batch)
+                self._heartbeat()
+                try:
+                    counts = self.db.upsert_listings(batch)
+                except Exception as exc:
+                    self.stats.record_error(stage="save", kind="exception", error=exc)
+                    raise
                 self.stats.inserted += counts["inserted"]
                 self.stats.updated += counts["updated"]
                 self.stats.unchanged += counts["unchanged"]
                 if self.on_saved is not None:
                     try:
                         self.on_saved(batch)
-                    except Exception:  # geocoding queue must not fail the scrape
+                    except Exception as exc:  # geocoding queue must not fail the scrape
+                        self.stats.record_error(stage="on_saved", kind="exception", error=exc)
                         logger.exception("on_saved hook failed")
 
             if page == 1 or page % 10 == 0 or page >= total_pages:
                 logger.info(
                     "page %s %s/%s batch=%s hydrated=%s skipped=%s known=%s failed=%s "
-                    "inserted=%s updated=%s",
+                    "removed=%s out_of_scope=%s inserted=%s updated=%s",
                     query.key,
                     page,
                     total_pages,
                     len(parsed.items),
                     len(batch),
-                    len(known_ids),
                     self.stats.details_skipped,
+                    self.stats.details_ok,
                     self.stats.details_failed,
+                    self.stats.removed,
+                    self.stats.out_of_scope,
                     self.stats.inserted,
                     self.stats.updated,
                 )
             page += 1
+            if stop_for_deferral:
+                break
 
     def _resolve_summary(self, item: Listing) -> bool:
         match = self._resolve(item)
         if match is None:
-            self.stats.skipped_region += 1
+            self._record_out_of_scope()
             return False
         item.voivodeship = match.voivodeship
         item.county = item.county or match.county
         item.city = item.city or match.city
         return True
 
+    def _record_out_of_scope(self) -> None:
+        self.stats.out_of_scope += 1
+        # Kept for consumers of the original counter; it is not a detail failure.
+        self.stats.skipped_region += 1
+
     def _hydrates_details(self) -> bool:
         config = self.source_config
         return config is None or config.hydrate_details
 
-    def _fetch_detail(self, summary: Listing) -> Listing | None:
+    def _detail_failure(
+        self,
+        *,
+        kind: str,
+        error: object,
+        url: str | None = None,
+        blocked: bool = False,
+    ) -> _DetailResult:
+        self.stats.details_failed += 1
+        if blocked:
+            self.stats.blocked_requests += 1
+            self.stats.details_denied += 1
+        self.stats.record_error(stage="detail", kind=kind, error=error, url=url)
+        return _DetailResult("blocked" if blocked else "failed")
+
+    def _fetch_detail(self, summary: Listing) -> _DetailResult:
         url = summary.url
         resolver = getattr(self.adapter, "detail_url", None)
         if callable(resolver):
-            url = resolver(summary)
+            try:
+                url = resolver(summary)
+            except Exception as exc:
+                return self._detail_failure(kind="exception", error=exc, url=url)
         try:
             response = self.client.get(url)
-        except RobotsDenied:
+        except RobotsDenied as exc:
             self.stats.skipped_robots += 1
+            self.stats.details_denied += 1
+            self.stats.record_error(stage="detail", kind="robots", error=exc, url=url)
             logger.warning("robots.txt disallows detail %s", url)
-            return None
+            return _DetailResult("robots")
         except CrawlDeferred as exc:
             self.stats.deferred += 1
+            self.stats.record_error(stage="detail", kind="deferred", error=exc, url=url)
             logger.info(
                 "deferring detail %s until the robots crawl delay elapses (%.0fs left)",
                 url,
                 exc.remaining,
             )
-            return None
+            return _DetailResult("deferred")
+        except HttpBlocked as exc:
+            self.stats.http_errors += 1
+            logger.warning("detail blocked for %s: %s", url, exc)
+            return self._detail_failure(kind="blocked", error=exc, url=url, blocked=True)
         except FetchError as exc:
             self.stats.http_errors += 1
             logger.warning("detail fetch failed for %s: %s", url, exc)
-            return None
+            return self._detail_failure(kind="http", error=exc, url=url)
 
         status = int(getattr(response, "status", 0) or 0)
         if status in {404, 410}:
+            self.stats.removed += 1
             logger.info("detail removed for %s (HTTP %s)", url, status)
-            return None
+            return _DetailResult("removed")
         if status >= 400:
             self.stats.http_errors += 1
+            blocked = status in {401, 403}
             logger.warning("detail returned HTTP %s for %s", status, url)
-            return None
+            return self._detail_failure(
+                kind="blocked" if blocked else "http",
+                error=f"HTTP {status}",
+                url=url,
+                blocked=blocked,
+            )
 
         try:
             detail = self.adapter.parse_detail(_html(response), summary)
         except ParseError as exc:
             self.stats.parse_errors += 1
             logger.warning("detail parse failed for %s: %s", url, exc)
-            return None
+            return self._detail_failure(kind="parse", error=exc, url=url)
+        except Exception as exc:
+            logger.warning("detail parser failed for %s: %s", url, exc)
+            return self._detail_failure(kind="exception", error=exc, url=url)
 
         match = self._resolve(detail)
         if match is None:
-            self.stats.skipped_region += 1
-            return None
+            self._record_out_of_scope()
+            return _DetailResult("out_of_scope")
 
         detail.voivodeship = match.voivodeship
-        return detail
+        return _DetailResult("ok", detail)
 
     def _resolve(self, listing: Listing) -> RegionMatch | None:
         match = self.regions.resolve(

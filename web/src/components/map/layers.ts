@@ -1162,7 +1162,6 @@ function ensureListingPinIcon(map: MapboxMap): void {
 }
 
 function removeListingPoints(map: MapboxMap): void {
-	removeLayer(map, LAYER_IDS.listingScoreLabel);
 	removeLayer(map, LAYER_IDS.listingPoint);
 	removeSource(map, LISTINGS_SOURCE);
 }
@@ -1219,28 +1218,6 @@ export function syncListingPoints(
 				"icon-halo-width": 1.4,
 				"icon-halo-blur": 0.2,
 				"icon-opacity": 0.95,
-			},
-		});
-	}
-
-	if (!map.getLayer(LAYER_IDS.listingScoreLabel)) {
-		map.addLayer({
-			id: LAYER_IDS.listingScoreLabel,
-			type: "symbol",
-			source: LISTINGS_SOURCE,
-			filter: ["has", "score"],
-			layout: {
-				"text-field": ["to-string", ["get", "score"]],
-				"text-size": ["interpolate", ["linear"], ["zoom"], 10, 8, 14, 10],
-				"text-anchor": "center",
-				"text-offset": [0, -0.85],
-				"text-allow-overlap": true,
-				"text-ignore-placement": true,
-			},
-			paint: {
-				"text-color": COLORS.label,
-				"text-halo-color": COLORS.labelHalo,
-				"text-halo-width": 1.4,
 			},
 		});
 	}
@@ -1453,7 +1430,6 @@ export function applyToggles(map: MapboxMap, toggles: LayerToggles): void {
 	setVisibility(map, LAYER_IDS.poiHeat, toggles.heatmap);
 
 	setVisibility(map, LAYER_IDS.listingPoint, toggles.listings);
-	setVisibility(map, LAYER_IDS.listingScoreLabel, toggles.listings);
 	setVisibility(map, LAYER_IDS.listingAggregateShadow, toggles.listings);
 	setVisibility(map, LAYER_IDS.listingAggregate, toggles.listings);
 	setVisibility(map, LAYER_IDS.listingAggregateCount, toggles.listings);

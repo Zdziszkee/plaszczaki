@@ -8,7 +8,9 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
-import type { RankingConfig, RankingSignals } from "#/lib/ranking-types";
+import type { AlertDefinition } from "#/lib/alert-types";
+import type { ListingFacts, ListingPreview } from "#/lib/listing-types";
+import type { SourceScheduleJsonObject } from "#/lib/source-admin-types";
 
 export const todos = sqliteTable("todos", {
 	id: integer({ mode: "number" }).primaryKey({
@@ -28,6 +30,10 @@ export const user = sqliteTable("user", {
 		.default(false)
 		.notNull(),
 	image: text("image"),
+	role: text("role").default("user").notNull(),
+	banned: integer("banned", { mode: "boolean" }).default(false).notNull(),
+	banReason: text("ban_reason"),
+	banExpires: integer("ban_expires", { mode: "timestamp_ms" }),
 	createdAt: integer("created_at", { mode: "timestamp_ms" })
 		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 		.notNull(),
@@ -51,6 +57,9 @@ export const session = sqliteTable(
 			.notNull(),
 		ipAddress: text("ip_address"),
 		userAgent: text("user_agent"),
+		impersonatedBy: text("impersonated_by").references(() => user.id, {
+			onDelete: "set null",
+		}),
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -114,6 +123,108 @@ export const source = sqliteTable("source", {
 	enabled: integer("enabled", { mode: "boolean" }).default(true).notNull(),
 	createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+export const sourceCatalog = sqliteTable(
+	"source_catalog",
+	{
+		id: text("id").primaryKey(),
+		label: text("label").notNull(),
+		homepageUrl: text("homepage_url").notNull(),
+		adapter: text("adapter"),
+		kind: text("kind").notNull(),
+		tier: integer("tier").notNull(),
+		catalogStatus: text("catalog_status").notNull(),
+		configEnabled: integer("config_enabled", { mode: "boolean" })
+			.default(false)
+			.notNull(),
+		configRefreshMinutes: integer("config_refresh_minutes"),
+		incremental: integer("incremental", { mode: "boolean" })
+			.default(false)
+			.notNull(),
+		notes: text("notes").default("").notNull(),
+		blocker: text("blocker").default("").notNull(),
+		lastVerified: text("last_verified").default("").notNull(),
+		recheckDays: integer("recheck_days").default(30).notNull(),
+		configHash: text("config_hash").default("").notNull(),
+		configSyncedAt: integer("config_synced_at", {
+			mode: "timestamp_ms",
+		}).notNull(),
+		catalogPresent: integer("catalog_present", { mode: "boolean" })
+			.default(true)
+			.notNull(),
+		periodMinutesOverride: integer("period_minutes_override"),
+		nextRunAtOverride: integer("next_run_at_override", {
+			mode: "timestamp_ms",
+		}),
+		scheduleVersion: integer("schedule_version").default(1).notNull(),
+		scheduleUpdatedAt: integer("schedule_updated_at", {
+			mode: "timestamp_ms",
+		})
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		scheduleUpdatedByUserId: text("schedule_updated_by_user_id").references(
+			() => user.id,
+			{ onDelete: "set null" },
+		),
+	},
+	(table) => [
+		index("source_catalog_status_idx").on(table.catalogStatus),
+		index("source_catalog_enabled_idx").on(table.configEnabled),
+	],
+);
+
+export const sourceSchedule = sqliteTable(
+	"source_schedule",
+	{
+		sourceId: text("source_id")
+			.notNull()
+			.references(() => sourceCatalog.id, { onDelete: "cascade" }),
+		mode: text("mode").notNull(),
+		nextRunAt: integer("next_run_at", { mode: "timestamp_ms" }).notNull(),
+		isOverride: integer("is_override", { mode: "boolean" })
+			.default(false)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.sourceId, table.mode] }),
+		index("source_schedule_due_idx").on(table.nextRunAt),
+	],
+);
+
+export const sourceScheduleAudit = sqliteTable(
+	"source_schedule_audit",
+	{
+		id: integer("id").primaryKey({ autoIncrement: true }),
+		sourceId: text("source_id")
+			.notNull()
+			.references(() => sourceCatalog.id, { onDelete: "cascade" }),
+		actorUserId: text("actor_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "restrict" }),
+		actorEmailSnapshot: text("actor_email_snapshot").notNull(),
+		action: text("action").notNull(),
+		beforeJson: text("before_json", { mode: "json" })
+			.$type<SourceScheduleJsonObject>()
+			.notNull(),
+		afterJson: text("after_json", { mode: "json" })
+			.$type<SourceScheduleJsonObject>()
+			.notNull(),
+		reason: text("reason").notNull(),
+		requestId: text("request_id").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		index("source_schedule_audit_source_idx").on(
+			table.sourceId,
+			table.createdAt,
+		),
+	],
+);
 
 export const listing = sqliteTable(
 	"listing",
@@ -204,25 +315,10 @@ export const listing = sqliteTable(
 
 		canonicalKey: text("canonical_key"),
 
-		// Signal extraction is owned by the scraper; ranking is computed by the web app.
-		scoreSignals: text("score_signals", {
-			mode: "json",
-		}).$type<RankingSignals>(),
-		scoreSignalsVersion: text("score_signals_version"),
-		scoreSignalsAt: integer("score_signals_at", { mode: "timestamp_ms" }),
-
-		// Deprecated legacy columns retained only for a zero-downtime migration.
-		score: integer("score"),
-		scoreProfile: text("score_profile"),
-		scores: text("scores", { mode: "json" }).$type<Record<string, number>>(),
-		scoreReasons: text("score_reasons", { mode: "json" }).$type<
-			Array<{ code: string; label: string; points: number }>
-		>(),
-		scoreBreakdown: text("score_breakdown", {
-			mode: "json",
-		}).$type<unknown>(),
-		scoredAt: integer("scored_at", { mode: "timestamp_ms" }),
-		scoreVersion: text("score_version"),
+		// Objective facts extracted by the scraper. No rankings, weights or scores.
+		facts: text("listing_facts", { mode: "json" }).$type<ListingFacts>(),
+		factsVersion: text("listing_facts_version"),
+		factsAt: integer("listing_facts_at", { mode: "timestamp_ms" }),
 	},
 	(table) => [
 		uniqueIndex("listing_source_external_idx").on(
@@ -236,21 +332,32 @@ export const listing = sqliteTable(
 			table.offerType,
 		),
 		index("listing_geo_idx").on(table.lat, table.lng),
-		index("listing_signals_idx").on(table.propertyType, table.scoreSignalsAt),
+		index("listing_facts_idx").on(table.propertyType, table.factsAt),
 		index("listing_first_seen_idx").on(table.firstSeenAt),
 	],
 );
 
-export const rankingPreset = sqliteTable(
-	"ranking_preset",
+export const alertRule = sqliteTable(
+	"alert_rule",
 	{
 		id: integer("id").primaryKey({ autoIncrement: true }),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
-		profile: text("profile").notNull(),
-		config: text("config", { mode: "json" }).$type<RankingConfig>().notNull(),
-		isActive: integer("is_active", { mode: "boolean" })
-			.default(false)
+		definition: text("definition", {
+			mode: "json",
+		})
+			.$type<AlertDefinition>()
 			.notNull(),
+		enabled: integer("enabled", { mode: "boolean" }).default(true).notNull(),
+		emailEnabled: integer("email_enabled", { mode: "boolean" })
+			.default(true)
+			.notNull(),
+		baselineListingId: integer("baseline_listing_id").default(0).notNull(),
+		cursorListingId: integer("cursor_listing_id").default(0).notNull(),
+		lastRunAt: integer("last_run_at", { mode: "timestamp_ms" }),
+		lastError: text("last_error"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -259,7 +366,55 @@ export const rankingPreset = sqliteTable(
 			.$onUpdate(() => new Date())
 			.notNull(),
 	},
-	(table) => [index("ranking_preset_profile_idx").on(table.profile)],
+	(table) => [
+		index("alert_rule_user_idx").on(table.userId, table.enabled),
+		index("alert_rule_cursor_idx").on(table.enabled, table.cursorListingId),
+	],
+);
+
+export const alertNotification = sqliteTable(
+	"alert_notification",
+	{
+		id: integer("id").primaryKey({ autoIncrement: true }),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		alertRuleId: integer("alert_rule_id")
+			.notNull()
+			.references(() => alertRule.id, { onDelete: "cascade" }),
+		listingId: integer("listing_id")
+			.notNull()
+			.references(() => listing.id, { onDelete: "cascade" }),
+		eventKey: text("event_key").notNull(),
+		listingSnapshot: text("listing_snapshot", {
+			mode: "json",
+		})
+			.$type<ListingPreview>()
+			.notNull(),
+		readAt: integer("read_at", { mode: "timestamp_ms" }),
+		emailStatus: text("email_status").default("pending").notNull(),
+		emailAttempts: integer("email_attempts").default(0).notNull(),
+		emailSentAt: integer("email_sent_at", { mode: "timestamp_ms" }),
+		emailError: text("email_error"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("alert_notification_rule_listing_idx").on(
+			table.alertRuleId,
+			table.listingId,
+		),
+		index("alert_notification_user_created_idx").on(
+			table.userId,
+			table.createdAt,
+		),
+		index("alert_notification_user_read_idx").on(table.userId, table.readAt),
+		index("alert_notification_email_idx").on(
+			table.emailStatus,
+			table.createdAt,
+		),
+	],
 );
 
 export const listingSnapshot = sqliteTable("listing_snapshot", {
@@ -272,18 +427,39 @@ export const listingSnapshot = sqliteTable("listing_snapshot", {
 	changed: text("changed", { mode: "json" }).$type<string[]>().notNull(),
 });
 
-export const scraperRun = sqliteTable("scraper_run", {
-	id: integer("id").primaryKey({ autoIncrement: true }),
-	sourceId: text("source_id").notNull(),
-	mode: text("mode").notNull(),
-	startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
-	finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
-	status: text("status").default("running").notNull(),
-	stats: text("stats", { mode: "json" })
-		.$type<Record<string, unknown>>()
-		.notNull(),
-	error: text("error"),
-});
+export const scraperRun = sqliteTable(
+	"scraper_run",
+	{
+		id: integer("id").primaryKey({ autoIncrement: true }),
+		sourceId: text("source_id").notNull(),
+		mode: text("mode").notNull(),
+		lane: text("lane"),
+		regionIds: text("region_ids", { mode: "json" })
+			.$type<string[]>()
+			.default(sql`'[]'`)
+			.notNull(),
+		offerTypes: text("offer_types", { mode: "json" })
+			.$type<string[]>()
+			.default(sql`'[]'`)
+			.notNull(),
+		workerId: text("worker_id"),
+		startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+		finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+		status: text("status").default("running").notNull(),
+		stats: text("stats", { mode: "json" })
+			.$type<Record<string, unknown>>()
+			.notNull(),
+		error: text("error"),
+		heartbeatAt: integer("heartbeat_at", { mode: "timestamp_ms" }),
+	},
+	(table) => [
+		index("scraper_run_source_started_idx").on(table.sourceId, table.startedAt),
+		index("scraper_run_status_heartbeat_idx").on(
+			table.status,
+			table.heartbeatAt,
+		),
+	],
+);
 
 export const scraperCheckpoint = sqliteTable(
 	"scraper_checkpoint",

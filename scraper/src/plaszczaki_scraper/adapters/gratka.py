@@ -423,8 +423,8 @@ class GratkaAdapter:
         return queries
 
     def newest(self, query: Query) -> Query:
-        """Gratka's date-descending sort parameter."""
-        return query.with_param("sort", "newest")
+        """Keep the allowed default order; robots.txt disallows ``sort=``."""
+        return query
 
     def with_page(self, query: Query, page: int) -> Query:
         page = max(1, min(page, MAX_PAGES))

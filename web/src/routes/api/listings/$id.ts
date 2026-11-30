@@ -3,8 +3,6 @@ import { eq } from "drizzle-orm";
 import { db } from "#/db";
 import { listing, source } from "#/db/schema";
 import type { ListingDetails } from "#/lib/listing-details";
-import { activeRankingConfigData } from "#/lib/ranking.server";
-import { type RankingListing, scoreListing } from "#/lib/ranking-engine";
 
 const DESCRIPTION_PREVIEW_LENGTH = 600;
 
@@ -102,7 +100,7 @@ export const Route = createFileRoute("/api/listings/$id")({
 						auctionDate: listing.auctionDate,
 						auctionRound: listing.auctionRound,
 						caseNumber: listing.caseNumber,
-						scoreSignals: listing.scoreSignals,
+						facts: listing.facts,
 					})
 					.from(listing)
 					.innerJoin(source, eq(source.id, listing.sourceId))
@@ -115,27 +113,6 @@ export const Route = createFileRoute("/api/listings/$id")({
 						{ status: 404 },
 					);
 				}
-
-				const profile = "universal" as const;
-				const config = await activeRankingConfigData();
-				const rankingListing: RankingListing = {
-					...row,
-					publishedAt: row.publishedAt?.getTime() ?? null,
-					firstSeenAt: row.firstSeenAt.getTime(),
-				};
-				const breakdown = row.scoreSignals
-					? scoreListing(rankingListing, config)
-					: null;
-				const score = breakdown?.score ?? null;
-				const reasons = breakdown
-					? [
-							...breakdown.contributions
-								.filter((reason) => reason.points > 0)
-								.sort((a, b) => b.points - a.points)
-								.slice(0, 6),
-							...breakdown.penalties.slice(0, 2),
-						].map(({ code, label, points }) => ({ code, label, points }))
-					: [];
 
 				const details: ListingDetails = {
 					id: row.id,
@@ -201,12 +178,7 @@ export const Route = createFileRoute("/api/listings/$id")({
 					auctionDate: row.auctionDate?.toISOString() ?? null,
 					auctionRound: row.auctionRound,
 					caseNumber: row.caseNumber,
-					score,
-					scoreProfile: profile,
-					scores: score === null ? null : { [profile]: score },
-					scoreReasons: reasons,
-					scoreBreakdown: null,
-					scoreVersion: row.scoreSignals?.version ?? null,
+					facts: row.facts,
 				};
 
 				return Response.json(details, {

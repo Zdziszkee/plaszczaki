@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from plaszczaki_scraper.adapters.nportal import NportalAdapter
 from plaszczaki_scraper.config import load_regions_config
+from plaszczaki_scraper.geocode import build_address
+from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.regions import RegionRegistry
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -82,3 +86,87 @@ def test_parse_detail_fixture() -> None:
     assert "Przykładowy opis nieruchomości" in (detail.description or "")
     assert detail.extra["nportal"]["offer_number"] == "BS1-MS-318818"
     assert detail.modified_at is not None
+
+
+def test_detail_without_description_uses_title_and_location() -> None:
+    html = (FIXTURES / "nportal" / "detail.html").read_text(encoding="utf-8")
+    html = html.replace(
+        '<div id="description">\n  <p>Przykładowy opis nieruchomości z balkonem, piwnicą i miejscem postojowym.</p>\n'
+        "  <p>Mieszkanie znajduje się na trzecim piętrze czteropiętrowego budynku.</p>\n</div>",
+        "",
+    )
+    summary = (
+        _adapter()
+        .parse_search(
+            (FIXTURES / "nportal" / "search.html").read_text(encoding="utf-8"),
+            _adapter().queries(("malopolskie",))[0],
+        )
+        .items[0]
+    )
+
+    detail = _adapter().parse_detail(html, summary)
+
+    assert detail.title == "Kraków M., Kraków, Bieńczyce, Bieńczyce, Fatimska"
+    assert detail.city == "Kraków"
+    assert detail.description == summary.description
+
+
+def test_detail_without_description_uses_structured_data() -> None:
+    html = """
+    <html><head><link rel="canonical" href="http://nportal.pl/mieszkania/malopolskie/krakow/oferta-npo123">
+    <script type="application/ld+json">{"@type":"Product","name":"Kraków, Fatimska",
+    "offers":{"price":"439000"},"address":{"@type":"PostalAddress","addressRegion":"małopolskie",
+    "addressLocality":"Kraków","streetAddress":"ul. Fatimska"},"geo":{"latitude":50.085,"longitude":20.032}}</script>
+    </head><body></body></html>
+    """
+    summary = Listing(source_id="nportal", external_id="123", url="http://nportal.pl/oferta-npo123")
+
+    detail = _adapter().parse_detail(html, summary)
+
+    assert detail.title == "Kraków, Fatimska"
+    assert detail.city == "Kraków"
+    assert detail.street == "Fatimska"
+    assert detail.price_pln == 439000
+    assert detail.lat == 50.085
+
+
+def test_canonical_out_of_scope_region_wins_over_breadcrumbs() -> None:
+    html = (FIXTURES / "nportal" / "detail.html").read_text(encoding="utf-8")
+    html = html.replace(
+        "</head>",
+        '<link rel="canonical" href="http://nportal.pl/mieszkania/opolskie/brzeg/oferta-npo999"></head>',
+    )
+    summary = Listing(
+        source_id="nportal",
+        external_id="2149423328",
+        url="http://nportal.pl/oferta/sprzedaz-mieszkanie-krakow-npo2149423328",
+        voivodeship="malopolskie",
+    )
+
+    detail = _adapter().parse_detail(html, summary)
+
+    assert detail.voivodeship == "opolskie"
+    assert detail.lat is None and detail.lng is None
+
+
+@pytest.mark.parametrize(("lat", "lng"), [("0", "0"), ("52.2297", "21.0122")])
+def test_invalid_coordinates_are_dropped_but_address_remains_geocodable(lat: str, lng: str) -> None:
+    html = (FIXTURES / "nportal" / "detail.html").read_text(encoding="utf-8")
+    html = html.replace('data-lat="50.0852949"', f'data-lat="{lat}"').replace(
+        'data-lng="20.0319338"', f'data-lng="{lng}"'
+    )
+    summary = (
+        _adapter()
+        .parse_search(
+            (FIXTURES / "nportal" / "search.html").read_text(encoding="utf-8"),
+            _adapter().queries(("malopolskie",))[0],
+        )
+        .items[0]
+    )
+
+    detail = _adapter().parse_detail(html, summary)
+
+    assert detail.lat is None and detail.lng is None
+    assert detail.geo_source is None
+    assert detail.address_text == "Fatimska, Kraków"
+    assert build_address(detail) == "Fatimska, Kraków, malopolskie"

@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { and, count, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "#/db";
-import { listing, source } from "#/db/schema";
+import { listing, source, sourceCatalog } from "#/db/schema";
 import {
 	OFFER_TYPES,
 	type PostedWithin,
@@ -14,6 +14,12 @@ import {
 	postedWithinCutoff,
 } from "#/lib/listing-filters";
 import { sourceColor } from "#/lib/source-colors";
+
+const publicSourceConditions = [
+	eq(sourceCatalog.catalogPresent, true),
+	eq(sourceCatalog.configEnabled, true),
+	eq(sourceCatalog.catalogStatus, "implemented"),
+];
 
 type PeriodCounts = Record<PostedWithin | "all", number>;
 
@@ -34,24 +40,35 @@ export const Route = createFileRoute("/api/listings/stats")({
 					const [unfiltered] = await db
 						.select({ total: count() })
 						.from(listing)
-						.where(and(isNotNull(listing.lat), isNotNull(listing.lng)));
+						.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
+						.where(
+							and(
+								isNotNull(listing.lat),
+								isNotNull(listing.lng),
+								...publicSourceConditions,
+							),
+						);
 
-					const filteredWhere = combineConditions(
-						buildListingConditions(filters, null),
-					);
+					const filteredWhere = combineConditions([
+						...buildListingConditions(filters, null),
+						...publicSourceConditions,
+					]);
 					const [filtered] = await db
 						.select({ total: count() })
 						.from(listing)
+						.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
 						.where(filteredWhere);
 
 					// Counts per dimension ignore that dimension's own filter, so each
 					// button/row shows the number of offers selecting it would reveal.
-					const typeWhere = combineConditions(
-						buildListingConditions(filters, null, ["offerType"]),
-					);
+					const typeWhere = combineConditions([
+						...buildListingConditions(filters, null, ["offerType"]),
+						...publicSourceConditions,
+					]);
 					const typeRows = await db
 						.select({ offerType: listing.offerType, total: count() })
 						.from(listing)
+						.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
 						.where(typeWhere)
 						.groupBy(listing.offerType);
 					const byOfferType = Object.fromEntries(
@@ -61,9 +78,10 @@ export const Route = createFileRoute("/api/listings/stats")({
 						byOfferType[row.offerType] = toNumber(row.total);
 					}
 
-					const periodWhere = combineConditions(
-						buildListingConditions(filters, null, ["postedWithin"]),
-					);
+					const periodWhere = combineConditions([
+						...buildListingConditions(filters, null, ["postedWithin"]),
+						...publicSourceConditions,
+					]);
 					const [periods] = await db
 						.select({
 							all: count(),
@@ -72,6 +90,7 @@ export const Route = createFileRoute("/api/listings/stats")({
 							month: sql<number>`sum(case when ${postedAtExpression()} >= ${postedWithinCutoff("month", now)} then 1 else 0 end)`,
 						})
 						.from(listing)
+						.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
 						.where(periodWhere);
 					const byPeriod: PeriodCounts = {
 						all: toNumber(periods?.all),
@@ -87,14 +106,16 @@ export const Route = createFileRoute("/api/listings/stats")({
 						.select({
 							id: source.id,
 							label: source.label,
-							enabled: source.enabled,
+							enabled: sourceCatalog.configEnabled,
 							total: count(listing.id),
 						})
 						.from(source)
+						.innerJoin(sourceCatalog, eq(sourceCatalog.id, source.id))
 						.leftJoin(
 							listing,
 							and(eq(listing.sourceId, source.id), sourceWhere),
 						)
+						.where(and(...publicSourceConditions))
 						.groupBy(source.id)
 						.orderBy(desc(count(listing.id)), source.label);
 
@@ -112,7 +133,7 @@ export const Route = createFileRoute("/api/listings/stats")({
 								count: toNumber(row.total),
 							})),
 						},
-						{ headers: { "Cache-Control": "public, max-age=30" } },
+						{ headers: { "Cache-Control": "no-store" } },
 					);
 				})();
 			},

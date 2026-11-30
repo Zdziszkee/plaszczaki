@@ -1,12 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { ListOrderedIcon, MapIcon } from "lucide-react";
+import { BellRingIcon, MapIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
 import ThemeToggle from "./ThemeToggle";
 
 const NAV_LINKS = [
 	{ to: "/", label: "Start", exact: true },
 	{ to: "/map", label: "Mapa", exact: false },
-	{ to: "/oferty", label: "Ranking ofert", exact: false },
+	{ to: "/alerty", label: "Alerty ofert", exact: false },
 ] as const;
 
 export default function Header() {
@@ -28,8 +28,8 @@ export default function Header() {
 								activeProps={{ className: "bg-accent text-accent-foreground" }}
 							>
 								{link.to === "/map" && <MapIcon data-icon="inline-start" />}
-								{link.to === "/oferty" && (
-									<ListOrderedIcon data-icon="inline-start" />
+								{link.to === "/alerty" && (
+									<BellRingIcon data-icon="inline-start" />
 								)}
 								{link.label}
 							</Link>

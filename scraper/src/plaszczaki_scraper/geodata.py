@@ -1,4 +1,4 @@
-"""Reference geodata for deterministic signal extraction.
+"""Reference geodata for deterministic listing-fact extraction.
 
 Fetchers (CLI ``geodata``) download open data into ``data/cache``:
 - GTFS national rail feed (PolishTrainsGTFS: PolRegio, PKP Intercity, Koleje
@@ -6,11 +6,10 @@ Fetchers (CLI ``geodata``) download open data into ``data/cache``:
   target cities and weekly frequency.
 - BDOT10k forest/water polygons for the two voivodeships (preferred), with
   OSM Overpass as a fallback, plus OSM amenity POIs.
-- Open-Meteo elevation for house/plot points (mountain proxy).
+- Open-Meteo elevation for house/plot points.
 
-The signal extractor loads whatever is cached; missing files degrade gracefully
-to neutral geo signals. Planned rail comes from the map snapshots committed in
-``web/public/data`` (planned-rail.geojson, kolej-plus.geojson).
+The fact extractor loads whatever is cached; missing files degrade gracefully
+to unknown facts.
 """
 
 from __future__ import annotations
@@ -158,7 +157,7 @@ def _overpass(query: str) -> dict[str, Any]:
             response = httpx.post(
                 endpoint,
                 data={"data": query},
-                headers={"user-agent": "plaszczaki-signals-geodata/1.0"},
+                headers={"user-agent": "plaszczaki-facts-geodata/1.0"},
                 timeout=360.0,
             )
             response.raise_for_status()
@@ -545,7 +544,7 @@ def _extract_zip_member(archive_path: Path, member: str, destination: Path, *, f
 
 
 def _geodata_headers() -> dict[str, str]:
-    return {"user-agent": "plaszczaki-signals-geodata/1.0"}
+    return {"user-agent": "plaszczaki-facts-geodata/1.0"}
 
 
 def _read_flatgeobuf_rings(path: Path, transformer: Transformer) -> list[list[list[float]]]:

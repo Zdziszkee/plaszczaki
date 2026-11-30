@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import replace
@@ -21,6 +22,7 @@ from plaszczaki_scraper.normalize import (
     parse_rooms,
     safe_float,
     safe_int,
+    strip_html,
 )
 from plaszczaki_scraper.regions import RegionRegistry
 
@@ -201,15 +203,18 @@ class SzybkoAdapter:
 
     def parse_detail(self, html: str, summary: Listing) -> Listing:
         tree = lxml_html.fromstring(html)
-        if not tree.xpath('//div[contains(@class, "property-description")]'):
-            raise ParseError("Szybko detail page is missing the property description")
-
         offer = _find_offer(tree)
         agent = _find_agent(tree)
         features = _feature_list(tree)
         details = _price_list(tree)
+        raw_address = offer.get("address")
+        address: dict[str, Any] = raw_address if isinstance(raw_address, dict) else {}
+        raw_geo = offer.get("geo")
+        geo: dict[str, Any] = raw_geo if isinstance(raw_geo, dict) else {}
 
         title = _first_text(tree.xpath('//div[contains(@class, "property-title")]//h2'))
+        if title is None and isinstance(offer.get("name"), str):
+            title = _clean(offer["name"])
         description = _clean(
             " ".join(
                 value
@@ -223,6 +228,8 @@ class SzybkoAdapter:
                 if value
             ),
         )
+        if description is None and isinstance(offer.get("description"), str):
+            description = strip_html(_clean(offer["description"]))
 
         location_node = tree.xpath('//h3[@id="location"]/following-sibling::h4[1]')
         province = city = street = district = None
@@ -253,12 +260,41 @@ class SzybkoAdapter:
                         district = parts[2]
                 elif len(parts) > 2 and not re.fullmatch(r"\d{2}-\d{3}", parts[2]):
                     street = parts[2]
+        province = province or _clean(address.get("addressRegion"))
+        city = city or _clean(address.get("addressLocality"))
+        street = street or re.sub(
+            r"^(?:ul\.|al\.|os\.)\s*",
+            "",
+            _clean(address.get("streetAddress")) or "",
+            flags=re.IGNORECASE,
+        )
+        district = district or _clean(address.get("district"))
+        usable = bool(
+            (offer and (offer.get("name") or offer.get("offers") or address or geo))
+            or (title and (city or street or province or features or details))
+        )
+        if description is None and not usable:
+            raise ParseError("Szybko detail page has no description or usable listing data")
 
-        voivodeship = self.regions.scoped_voivodeship(province, summary.voivodeship)
-        lat, lng = _coordinates(tree)
-        if lat is None or lng is None:
-            lat = safe_float(_first_attr(tree.xpath("//*[@data-lat]"), "data-lat"))
-            lng = safe_float(_first_attr(tree.xpath("//*[@data-lon]"), "data-lon"))
+        raw_lat, raw_lng = _coordinates(tree)
+        if raw_lat is None or raw_lng is None:
+            raw_lat = safe_float(_first_attr(tree.xpath("//*[@data-lat]"), "data-lat"))
+            raw_lng = safe_float(_first_attr(tree.xpath("//*[@data-lon]"), "data-lon"))
+        if raw_lat is None or raw_lng is None:
+            raw_lat = safe_float(geo.get("latitude"))
+            raw_lng = safe_float(geo.get("longitude", geo.get("lng")))
+        point_region = self.regions.region_for_point(raw_lat, raw_lng)
+        voivodeship = (
+            self.regions.scoped_voivodeship(province)
+            or point_region
+            or self.regions.match_city(city)
+            or summary.voivodeship
+        )
+        source_extra = summary.extra.get("szybko")
+        selected_region = (
+            source_extra.get("query_region") if isinstance(source_extra, dict) else None
+        ) or summary.voivodeship
+        lat, lng = self._valid_coordinates(raw_lat, raw_lng, selected_region, voivodeship)
 
         area_text = features.get("powierzchnia")
         rooms_text = features.get("pokoje")
@@ -317,7 +353,7 @@ class SzybkoAdapter:
         return replace(
             summary,
             title=title or summary.title,
-            description=description,
+            description=description or summary.description,
             offer_type=summary.offer_type,
             property_type=summary.property_type,
             market="unknown",
@@ -345,6 +381,48 @@ class SzybkoAdapter:
             published_at=parse_datetime_ms(offer.get("datePosted")) or summary.published_at,
             extra=extra,
         )
+
+    def _valid_coordinates(
+        self,
+        lat: float | None,
+        lng: float | None,
+        selected_region: str | None,
+        province: str | None,
+    ) -> tuple[float | None, float | None]:
+        if lat is None or lng is None or not math.isfinite(lat) or not math.isfinite(lng):
+            return None, None
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            return None, None
+        if (
+            province
+            and self.regions.is_known_voivodeship(province)
+            and not self.regions.has_region(province)
+        ):
+            return None, None
+        if (
+            province
+            and selected_region
+            and self.regions.has_region(province)
+            and self.regions.has_region(selected_region)
+            and province != selected_region
+        ):
+            return None, None
+        if province and self.regions.has_region(province):
+            min_lon, min_lat, max_lon, max_lat = self.regions.region(province).bbox
+            return (
+                (lat, lng)
+                if min_lon <= lng <= max_lon and min_lat <= lat <= max_lat
+                else (
+                    None,
+                    None,
+                )
+            )
+        if selected_region and self.regions.has_region(selected_region):
+            min_lon, min_lat, max_lon, max_lat = self.regions.region(selected_region).bbox
+            if min_lon <= lng <= max_lon and min_lat <= lat <= max_lat:
+                return lat, lng
+            return None, None
+        return (lat, lng) if self.regions.region_for_point(lat, lng) is not None else (None, None)
 
     def _summary(self, card: Any, query: Query) -> Listing:
         link = (
@@ -385,8 +463,16 @@ class SzybkoAdapter:
             if len(parts) > 1:
                 street = re.sub(r"^(ul\.|al\.|os\.)\s*", "", parts[-1], flags=re.IGNORECASE)
 
-        lat = safe_float(_first_attr(address_node, "data-lat"))
-        lng = safe_float(_first_attr(address_node, "data-lon"))
+        raw_lat = safe_float(_first_attr(address_node, "data-lat"))
+        raw_lng = safe_float(_first_attr(address_node, "data-lon"))
+        lat, lng = self._valid_coordinates(raw_lat, raw_lng, query.region, query.region)
+        point_region = self.regions.region_for_point(raw_lat, raw_lng)
+        if lat is not None:
+            voivodeship = query.region
+        else:
+            voivodeship = point_region or self.regions.match_city(city)
+            if voivodeship is None and raw_lat is None and raw_lng is None:
+                voivodeship = query.region
 
         image = _first_attr(card.xpath(".//img"), "src")
 
@@ -406,7 +492,7 @@ class SzybkoAdapter:
             area_m2=area,
             land_area_m2=land_area,
             rooms=parse_rooms(rooms_text),
-            voivodeship=query.region,
+            voivodeship=voivodeship,
             city=city,
             street=street,
             address_text=address,
@@ -417,7 +503,7 @@ class SzybkoAdapter:
             seller_name=_first_text(
                 card.xpath('.//span[contains(@class, "asset-listing-owner")]'),
             ),
-            extra={"szybko": {"transaction": query.offer_type}},
+            extra={"szybko": {"transaction": query.offer_type, "query_region": query.region}},
         )
 
     @staticmethod

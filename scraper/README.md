@@ -11,7 +11,7 @@ its tier, kind and implementation status. Every source now has a decision:
 
 - `implemented` — adapter exists (see `list-sources`; `gdom` runs as a slow lane
   inside `watch` because its robots.txt asks for a 20-minute crawl delay).
-- `planned` — a usable location signal exists (coordinates or a street address
+- `planned` — a usable location fact exists (coordinates or a street address
   for the geocoder) but the adapter is not written yet.
 - `blocked` — no usable location, paywall/login, WAF/captcha, out-of-scope
   geography, or non-property content. `blocker` records the category and
@@ -21,7 +21,7 @@ its tier, kind and implementation status. Every source now has a decision:
 
 Parked sources carry `last_verified` and `recheck_days`; `review-sources --due`
 refetches the ones past their window and reports challenge, inventory and
-location-signal changes.
+location-fact changes.
 
 `list-sources` prints the whole catalog with status, tier and note. Adapters are
 added one portal at a time; `run-all` runs every enabled adapter.
@@ -78,14 +78,13 @@ uv run python -m plaszczaki_scraper dedupe --backfill
 uv run python -m plaszczaki_scraper llm models
 uv run python -m plaszczaki_scraper llm check
 uv run python -m plaszczaki_scraper llm enrich --limit 50
-uv run python -m plaszczaki_scraper llm rerank --limit 20 --candidates 50
 uv run python -m plaszczaki_scraper geodata --part gtfs --force
 uv run python -m plaszczaki_scraper geodata --part nature --force
 uv run python -m plaszczaki_scraper geodata --part poi --force
 uv run python -m plaszczaki_scraper geodata --part elevation
-uv run python -m plaszczaki_scraper signals --dry-run
-uv run python -m plaszczaki_scraper signals
-uv run python -m plaszczaki_scraper signals --pending
+uv run python -m plaszczaki_scraper facts --dry-run
+uv run python -m plaszczaki_scraper facts
+uv run python -m plaszczaki_scraper facts --pending
 uv run python -m plaszczaki_scraper rcn import --region malopolskie --dry-run --limit 100
 uv run python -m plaszczaki_scraper rcn import --region malopolskie
 uv run python -m plaszczaki_scraper rcn sync
@@ -262,8 +261,9 @@ geodezyjnego i kartograficznego”.
 - `config/regions.json` — Małopolskie/Śląskie, TERYT codes, bboxes and place lists.
 - `config/rcn.json` — official RCN export URL pattern, object layers, streaming
   batch size, spatial grid and comparable-sale defaults.
-- `config/signals.json` — deterministic extraction thresholds and keyword lists;
-  it contains no profile weights, point budgets, caps, or final-score settings.
+- `config/facts.json` — deterministic fact-extraction radii, pricing thresholds and
+  keyword lists for objective text evidence; it contains no profile weights, point
+  budgets, caps or presentation settings.
 
 `PLASZCZAKI_CONFIG_DIR` overrides the config directory and
 `PLASZCZAKI_SOURCES_CONFIG` points directly at a `sources.json` file.
@@ -288,50 +288,46 @@ snapshots and run stats stay intact; the map endpoints select one representative
 per key (complete data first, then newest). The scraper checks the expected tables/columns at startup and fails with
 a clear message if the migration has not been applied.
 
-## Signal extraction and web-owned ranking
+## Objective listing facts and price evidence
 
-`signals` is deterministic and training-free. It writes the `signals-v1` JSON
-payload to `listing.score_signals`, with `score_signals_version` and
-`score_signals_at` bookkeeping. The legacy `score` command remains as an alias,
-but it runs signal extraction too. Python does not calculate profile weights,
-caps, eligibility, a winning profile, or final scores; the web TypeScript ranking
-engine owns all of that.
+`facts` is deterministic and training-free. It writes the `facts-v1` JSON payload
+to `listing.listing_facts`, with `listing_facts_version` and `listing_facts_at`
+bookkeeping. Python does not calculate profile weights, penalties, eligibility or
+ordering, and it never persists normalized scoring factors.
 
-Each payload contains six profile slots (`kamienica`, `nowe_mieszkanie`,
-`dzialka_kolej`, `dom_airbnb`, `dom_kolej`, `dzialka_airbnb`). Every slot has
-normalized `signals` and `penalties` in the 0–1 range, with `null` for unknown or
-inapplicable evidence. Structured metrics include `ceiling_height_m` and
-`large_windows`. Large windows require explicit Polish text evidence; ordinary
-or small window wording produces `false`, and no window wording stays `null`.
-Ceiling height uses the canonical field first, then explicit dimensions from the
-description. Generic “wysokie sufity” text yields a half-strength ceiling signal
-but does not invent a height or charm.
+Each payload contains neutral facts only:
 
-Inputs include canonical attributes, listing text, local price quantiles, matched
-nearby asking prices and comparable transactions from the latest successful RCN
-snapshots, auction discounts, days on market, price cuts, gross rental yield, GTFS
-rail service, BDOT10k forest/water data, OSM POIs, mountain regions and the map's
-planned-rail snapshots. `priceEvidence` preserves the listing/RCN benchmarks,
-counts, radii, confidence and conservative effective discount. Changed listings
-are invalidated automatically and re-extracted by `watch`, `run` and `run-all`;
-use `signals --pending` for a manual catch-up. The old score columns remain in the
-schema for migration compatibility but are not read or written by this pipeline.
+- `geo` — raw distances in km to the nearest rail station, tram stop, lake, river
+  and forest, plus station/stop names when known.
+- `metrics` — `ceiling_height_m` and `large_windows`.
+- `features` — `insulation`, `new_windows`, `charm`, `building_plot`, `utilities`,
+  `mountains` and `tourist_area`, each `true`/`false`/`null`.
+- `priceEvidence` — matched nearby asks, comparable RCN transactions, the local
+  baseline, counts, radii, confidence, discount and an `overpriced` flag.
+
+Large windows require explicit Polish text evidence; ordinary or small window
+wording produces `false`, and no window wording stays `null`. Ceiling height uses
+the canonical field first, then explicit dimensions from the description. Generic
+“wysokie sufity” text does not invent a height. A plot's `building_plot` fact is
+only `true`/`false` when the text or cached extraction confirms or excludes it.
+
+`priceEvidence` compares the asking price with nearby similar listings and the
+latest successful RCN snapshots. `overpriced` is a simple threshold fact, not a
+preference judgment. Changed listings are invalidated automatically and re-extracted
+by `watch`, `run` and `run-all`; use `facts --pending` for a manual catch-up.
 
 `geodata` refreshes the open-data cache under `data/cache/`. GTFS comes from
 PolishTrainsGTFS (PolRegio, PKP Intercity, Koleje Śląskie/Małopolskie and other
 operators); nature uses BDOT10k (regional FlatGeoBuf/SHP) with OpenStreetMap as
-a fallback, and POIs come from OpenStreetMap. Missing cache files degrade
-to neutral geo signals rather than failing the scrape.
+a fallback, and POIs come from OpenStreetMap. Missing cache files degrade to
+unknown facts rather than failing the scrape.
 
 `llm enrich` extracts objective facts from public descriptions with any approved
-OpenCode Go `-free` model and caches them in `llm_job`. `llm rerank` optionally
-re-ranks recent signal-enriched offers using the user's preference profile. No
-model training is performed. Set `OPENCODE_API_KEY` to enable these commands.
+OpenCode Go `-free` model and caches them in `llm_job` under `extra.extracted_facts`.
+No model training is performed. Set `OPENCODE_API_KEY` to enable the command.
 
-The web app applies its configurable weights and rules to `score_signals` in map
-popups and filters. `/oferty` uses the same ranking engine for sale/auction offers;
-price evidence can be required or filtered by confidence without moving score
-calculation into Python.
+The scraper does not send email and needs no SMTP configuration. Alerts and any
+ordering of offers are owned by the web app, which reads `listing_facts`.
 
 ## LLM lane
 

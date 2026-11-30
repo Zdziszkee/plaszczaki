@@ -1,15 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { count, desc, eq } from "drizzle-orm";
 import { db } from "#/db";
-import { listing, source } from "#/db/schema";
+import { listing, source, sourceCatalog } from "#/db/schema";
 import { parseBbox, parseListingFilters } from "#/lib/listing-filter-types";
 import {
 	buildListingConditions,
 	combineConditions,
 } from "#/lib/listing-filters";
-import { activeRankingConfigData } from "#/lib/ranking.server";
-import { type RankingListing, scoreListing } from "#/lib/ranking-engine";
 import { sourceColor } from "#/lib/source-colors";
+
+const publicSourceConditions = [
+	eq(sourceCatalog.catalogPresent, true),
+	eq(sourceCatalog.configEnabled, true),
+	eq(sourceCatalog.catalogStatus, "implemented"),
+];
 
 function numberParam(value: string | null): number | undefined {
 	if (!value) return undefined;
@@ -28,10 +32,13 @@ export const Route = createFileRoute("/api/listings")({
 				if (returnAll && !bbox) {
 					return Response.json(
 						{ error: "all=true requires a viewport bounding box" },
-						{ status: 400 },
+						{ status: 400, headers: { "Cache-Control": "no-store" } },
 					);
 				}
-				const conditions = buildListingConditions(filters, bbox);
+				const conditions = [
+					...buildListingConditions(filters, bbox),
+					...publicSourceConditions,
+				];
 				const where = combineConditions(conditions);
 
 				const requestedLimit = numberParam(search.get("limit")) ?? 2000;
@@ -40,6 +47,7 @@ export const Route = createFileRoute("/api/listings")({
 				const [totalRow] = await db
 					.select({ total: count() })
 					.from(listing)
+					.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
 					.where(where);
 
 				const rowsQuery = db
@@ -78,7 +86,7 @@ export const Route = createFileRoute("/api/listings")({
 						images: listing.images,
 						publishedAt: listing.publishedAt,
 						firstSeenAt: listing.firstSeenAt,
-						scoreSignals: listing.scoreSignals,
+						facts: listing.facts,
 						buildingType: listing.buildingType,
 						buildYear: listing.buildYear,
 						heating: listing.heating,
@@ -86,51 +94,14 @@ export const Route = createFileRoute("/api/listings")({
 					})
 					.from(listing)
 					.innerJoin(source, eq(source.id, listing.sourceId))
+					.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
 					.where(where)
-					.orderBy(
-						filters.sort === "score"
-							? desc(listing.lastSeenAt)
-							: desc(listing.lastSeenAt),
-					);
+					.orderBy(desc(listing.lastSeenAt));
 
-				const needsRanking =
-					returnAll ||
-					filters.sort === "score" ||
-					filters.minScore !== undefined;
-				const rows = needsRanking
-					? await rowsQuery
-					: await rowsQuery.limit(limit);
-
-				const profile = "universal" as const;
-				const config = await activeRankingConfigData();
+				const rows = returnAll ? await rowsQuery : await rowsQuery.limit(limit);
 
 				const features = rows.flatMap((row) => {
 					if (row.lat === null || row.lng === null) return [];
-					const rankingListing: RankingListing = {
-						...row,
-						publishedAt: row.publishedAt?.getTime() ?? null,
-						firstSeenAt: row.firstSeenAt.getTime(),
-					};
-					const breakdown = row.scoreSignals
-						? scoreListing(rankingListing, config)
-						: null;
-					const score = breakdown?.score ?? null;
-					if (
-						filters.minScore !== undefined &&
-						(score === null || score < filters.minScore)
-					) {
-						return [];
-					}
-					if (breakdown?.eligible === false) return [];
-					const reasons = breakdown
-						? [
-								...breakdown.contributions
-									.filter((reason) => reason.points > 0)
-									.sort((a, b) => b.points - a.points)
-									.slice(0, 6),
-								...breakdown.penalties.slice(0, 2),
-							].map(({ code, label, points }) => ({ code, label, points }))
-						: [];
 					return [
 						{
 							type: "Feature" as const,
@@ -152,6 +123,7 @@ export const Route = createFileRoute("/api/listings")({
 								priceKind: row.priceKind,
 								pricePerM2Pln: row.pricePerM2Pln,
 								areaM2: row.areaM2,
+								landAreaM2: row.landAreaM2,
 								rooms: row.rooms,
 								floor: row.floor,
 								floorLabel: row.floorLabel,
@@ -171,12 +143,7 @@ export const Route = createFileRoute("/api/listings")({
 								image: row.images?.[0] ?? null,
 								publishedAt:
 									row.publishedAt?.getTime() ?? row.firstSeenAt.getTime(),
-								score,
-								scoreProfile: profile,
-								scores: score === null ? null : { [profile]: score },
-								scoreReasons: reasons,
-								scoreBreakdown: null,
-								scoreVersion: row.scoreSignals?.version ?? null,
+								facts: row.facts,
 								buildingType: row.buildingType,
 								buildYear: row.buildYear,
 								heating: row.heating,
@@ -186,16 +153,6 @@ export const Route = createFileRoute("/api/listings")({
 					];
 				});
 
-				if (filters.sort === "score") {
-					features.sort((a, b) => {
-						const scoreDifference =
-							(b.properties.score ?? -1) - (a.properties.score ?? -1);
-						return (
-							scoreDifference ||
-							b.properties.publishedAt - a.properties.publishedAt
-						);
-					});
-				}
 				const visibleFeatures = returnAll ? features : features.slice(0, limit);
 
 				return Response.json(
@@ -204,12 +161,12 @@ export const Route = createFileRoute("/api/listings")({
 						features: visibleFeatures,
 						meta: {
 							mode: "points",
-							total: needsRanking ? features.length : (totalRow?.total ?? 0),
+							total: totalRow?.total ?? 0,
 							returned: visibleFeatures.length,
 							limit: returnAll ? undefined : limit,
 						},
 					},
-					{ headers: { "Cache-Control": "public, max-age=60" } },
+					{ headers: { "Cache-Control": "no-store" } },
 				);
 			},
 		},

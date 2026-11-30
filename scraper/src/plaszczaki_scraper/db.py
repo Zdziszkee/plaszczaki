@@ -6,12 +6,15 @@ tables/columns and then reads and writes with plain ``sqlite3``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
 import time
-from collections.abc import Iterable
-from dataclasses import dataclass
+import uuid
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -22,7 +25,7 @@ from plaszczaki_scraper.attributes import (
     normalize_attributes,
 )
 from plaszczaki_scraper.canonical import canonical_key
-from plaszczaki_scraper.config import repo_root
+from plaszczaki_scraper.config import SourceConfig, SourcesConfig, repo_root
 from plaszczaki_scraper.models import Listing
 
 LISTING_COLUMNS = (
@@ -75,34 +78,75 @@ TRACKED_COLUMNS = tuple(
     column for column in LISTING_COLUMNS if column not in {"source_id", "external_id"}
 )
 
-# Explicit projection for signal extraction. Legacy score columns are deliberately
-# excluded so new code cannot read or write them.
-SIGNAL_INPUT_COLUMNS = (
+# Explicit projection for objective-fact extraction. Obsolete offer statistics
+# are deliberately excluded so new code cannot read or write them.
+FACT_INPUT_COLUMNS = (
     "id",
     *LISTING_COLUMNS,
     "first_seen_at",
-    "score_signals",
-    "score_signals_version",
-    "score_signals_at",
+    "listing_facts",
+    "listing_facts_version",
+    "listing_facts_at",
 )
+
+MINUTE_MS = 60_000
+DEFAULT_REFRESH_MINUTES = 60
+DEFAULT_STALE_RUN_MS = 15 * MINUTE_MS
+RUN_STATUSES = frozenset({"ok", "partial", "failed", "blocked", "empty", "deferred", "interrupted"})
 
 EXPECTED_SCHEMA: dict[str, set[str]] = {
     "source": {"id", "label", "homepage_url", "adapter", "enabled", "created_at"},
+    "source_catalog": {
+        "id",
+        "label",
+        "homepage_url",
+        "adapter",
+        "kind",
+        "tier",
+        "catalog_status",
+        "config_enabled",
+        "config_refresh_minutes",
+        "incremental",
+        "notes",
+        "blocker",
+        "last_verified",
+        "recheck_days",
+        "config_hash",
+        "config_synced_at",
+        "catalog_present",
+        "period_minutes_override",
+        "next_run_at_override",
+        "schedule_version",
+        "schedule_updated_at",
+        "schedule_updated_by_user_id",
+    },
+    "source_schedule": {
+        "source_id",
+        "mode",
+        "next_run_at",
+        "is_override",
+        "updated_at",
+    },
+    "source_schedule_audit": {
+        "id",
+        "source_id",
+        "actor_user_id",
+        "actor_email_snapshot",
+        "action",
+        "before_json",
+        "after_json",
+        "reason",
+        "request_id",
+        "created_at",
+    },
     "listing": {
         "id",
         *LISTING_COLUMNS,
         "first_seen_at",
         "last_seen_at",
-        "score",
-        "score_profile",
-        "scores",
-        "score_reasons",
-        "score_breakdown",
-        "scored_at",
-        "score_version",
-        "score_signals",
-        "score_signals_version",
-        "score_signals_at",
+        "listing_facts",
+        "listing_facts_version",
+        "listing_facts_at",
     },
     "listing_snapshot": {
         "id",
@@ -115,6 +159,11 @@ EXPECTED_SCHEMA: dict[str, set[str]] = {
         "id",
         "source_id",
         "mode",
+        "lane",
+        "region_ids",
+        "offer_types",
+        "worker_id",
+        "heartbeat_at",
         "started_at",
         "finished_at",
         "status",
@@ -238,6 +287,10 @@ class SchemaError(RuntimeError):
     """Raised when the SQLite schema does not match the web app's migrations."""
 
 
+class ScheduleConflict(RuntimeError):
+    """Raised when a user edits a schedule after another actor changed it."""
+
+
 class UpsertResult(StrEnum):
     INSERTED = "inserted"
     UPDATED = "updated"
@@ -251,6 +304,8 @@ class RunSummary:
     unchanged: int = 0
     details_ok: int = 0
     details_failed: int = 0
+    removed: int = 0
+    out_of_scope: int = 0
     skipped_region: int = 0
     skipped_robots: int = 0
     http_errors: int = 0
@@ -270,6 +325,53 @@ def _now_ms() -> int:
 
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _scope_values(
+    *,
+    lane: str,
+    region_ids: Iterable[str],
+    offer_types: Iterable[str],
+) -> tuple[str, str, str]:
+    return (
+        lane,
+        _json(sorted(set(region_ids))),
+        _json(sorted(set(offer_types))),
+    )
+
+
+def _stats(row: sqlite3.Row) -> dict[str, Any]:
+    try:
+        value = json.loads(row["stats"] or "{}")
+    except TypeError, json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _source_hash(source: SourceConfig) -> str:
+    payload = _json(asdict(source)).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _schedule_snapshot(
+    catalog: sqlite3.Row | None,
+    schedule: sqlite3.Row | None,
+) -> dict[str, Any]:
+    return {
+        "period_minutes_override": (
+            catalog["period_minutes_override"] if catalog is not None else None
+        ),
+        "next_run_at_override": (catalog["next_run_at_override"] if catalog is not None else None),
+        "schedule_version": catalog["schedule_version"] if catalog is not None else None,
+        "schedule": dict(schedule) if schedule is not None else None,
+    }
+
+
+class _UnsetType:
+    __slots__ = ()
+
+
+_UNSET = _UnsetType()
 
 
 def _listing_values(listing: Listing) -> dict[str, Any]:
@@ -403,6 +505,18 @@ class Database:
     def __exit__(self, *args: object) -> None:
         self.close()
 
+    @contextmanager
+    def _immediate(self) -> Generator[None]:
+        """Serialize a read/check/write sequence against other SQLite workers."""
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.conn.rollback()
+            raise
+        else:
+            self.conn.commit()
+
     def verify_schema(self) -> None:
         for table, expected in EXPECTED_SCHEMA.items():
             row = self.conn.execute(
@@ -447,6 +561,518 @@ class Database:
                 """,
                 (source_id, label, homepage_url, adapter, int(enabled), now),
             )
+
+    def sync_source_catalog(
+        self,
+        catalog: SourcesConfig | Iterable[SourceConfig],
+        *,
+        now_ms: int | None = None,
+        prune_missing: bool = True,
+    ) -> dict[str, int]:
+        """Mirror config without overwriting user-owned schedule overrides.
+
+        Rows absent from the config remain available for audit/history, but are
+        marked ``catalog_present = 0`` so no scheduler can select them.
+        """
+        sources = list(catalog.sources.values() if isinstance(catalog, SourcesConfig) else catalog)
+        ids = [source.id for source in sources]
+        if len(ids) != len(set(ids)):
+            raise ValueError("source catalog contains duplicate ids")
+        now = _now_ms() if now_ms is None else now_ms
+
+        with self._immediate():
+            existing = {
+                str(row["id"]): dict(row)
+                for row in self.conn.execute("SELECT * FROM source_catalog").fetchall()
+            }
+            pruned = 0
+            if prune_missing:
+                if ids:
+                    cursor = self.conn.execute(
+                        "UPDATE source_catalog SET catalog_present = 0 "
+                        "WHERE catalog_present != 0 AND id NOT IN "
+                        f"({','.join('?' for _ in ids)})",
+                        ids,
+                    )
+                else:
+                    cursor = self.conn.execute(
+                        "UPDATE source_catalog SET catalog_present = 0 WHERE catalog_present != 0"
+                    )
+                pruned = max(cursor.rowcount, 0)
+
+            for source in sources:
+                self.conn.execute(
+                    """
+                    INSERT INTO source_catalog (
+                        id, label, homepage_url, adapter, kind, tier,
+                        catalog_status, config_enabled, config_refresh_minutes,
+                        incremental, notes, blocker, last_verified, recheck_days,
+                        config_hash, config_synced_at, catalog_present,
+                        schedule_version
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                    ON CONFLICT(id) DO UPDATE SET
+                        label = excluded.label,
+                        homepage_url = excluded.homepage_url,
+                        adapter = excluded.adapter,
+                        kind = excluded.kind,
+                        tier = excluded.tier,
+                        catalog_status = excluded.catalog_status,
+                        config_enabled = excluded.config_enabled,
+                        config_refresh_minutes = excluded.config_refresh_minutes,
+                        incremental = excluded.incremental,
+                        notes = excluded.notes,
+                        blocker = excluded.blocker,
+                        last_verified = excluded.last_verified,
+                        recheck_days = excluded.recheck_days,
+                        config_hash = excluded.config_hash,
+                        config_synced_at = excluded.config_synced_at,
+                        catalog_present = 1
+                    """,
+                    (
+                        source.id,
+                        source.label,
+                        source.urls[0],
+                        source.adapter,
+                        source.kind,
+                        source.tier,
+                        source.status,
+                        int(source.enabled),
+                        source.refresh_minutes,
+                        int(source.incremental),
+                        source.notes,
+                        source.blocker or "",
+                        source.last_verified or "",
+                        source.recheck_days,
+                        _source_hash(source),
+                        now,
+                        1,
+                    ),
+                )
+                previous = existing.get(source.id)
+                if (
+                    previous is not None
+                    and previous["config_refresh_minutes"] != source.refresh_minutes
+                    and previous["period_minutes_override"] is None
+                    and previous["next_run_at_override"] is None
+                ):
+                    period = source.refresh_minutes or DEFAULT_REFRESH_MINUTES
+                    self.conn.execute(
+                        """
+                        UPDATE source_schedule
+                        SET next_run_at = coalesce(
+                            (
+                                SELECT started_at FROM scraper_run
+                                WHERE source_id = ? AND mode = source_schedule.mode
+                                ORDER BY started_at DESC LIMIT 1
+                            ),
+                            updated_at
+                        ) + ?, updated_at = ?
+                        WHERE source_id = ? AND is_override = 0
+                        """,
+                        (source.id, period * MINUTE_MS, now, source.id),
+                    )
+                if source.incremental and source.adapter is not None:
+                    self._ensure_schedule_row(source.id, "incremental", now)
+
+        return {
+            "present": len(sources),
+            "inserted": sum(source.id not in existing for source in sources),
+            "updated": sum(source.id in existing for source in sources),
+            "pruned": pruned,
+        }
+
+    def _ensure_schedule_row(
+        self,
+        source_id: str,
+        mode: str,
+        now_ms: int,
+    ) -> sqlite3.Row | None:
+        row = self.conn.execute(
+            "SELECT * FROM source_schedule WHERE source_id = ? AND mode = ?",
+            (source_id, mode),
+        ).fetchone()
+        if row is not None:
+            return row
+        catalog = self.conn.execute(
+            "SELECT * FROM source_catalog WHERE id = ?",
+            (source_id,),
+        ).fetchone()
+        if catalog is None:
+            return None
+        period = self._period_minutes(catalog)
+        last_run = self.conn.execute(
+            """
+            SELECT started_at FROM scraper_run
+            WHERE source_id = ? AND mode = ?
+            ORDER BY started_at DESC LIMIT 1
+            """,
+            (source_id, mode),
+        ).fetchone()
+        next_run = catalog["next_run_at_override"]
+        if next_run is None:
+            next_run = (
+                int(last_run["started_at"]) + period * MINUTE_MS if last_run is not None else now_ms
+            )
+        self.conn.execute(
+            """
+            INSERT INTO source_schedule (source_id, mode, next_run_at, is_override, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                source_id,
+                mode,
+                next_run,
+                int(
+                    catalog["period_minutes_override"] is not None
+                    or catalog["next_run_at_override"] is not None
+                ),
+                now_ms,
+            ),
+        )
+        return self.conn.execute(
+            "SELECT * FROM source_schedule WHERE source_id = ? AND mode = ?",
+            (source_id, mode),
+        ).fetchone()
+
+    def ensure_source_schedules(
+        self,
+        source_id: str,
+        modes: Iterable[str],
+        *,
+        now_ms: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Create missing schedule keys for a source without resetting due times."""
+        now = _now_ms() if now_ms is None else now_ms
+        normalized = (modes,) if isinstance(modes, str) else tuple(modes)
+        rows: list[dict[str, Any]] = []
+        with self._immediate():
+            for mode in normalized:
+                self._validate_mode(mode)
+                row = self._ensure_schedule_row(source_id, mode, now)
+                if row is not None:
+                    rows.append(dict(row))
+        return rows
+
+    @staticmethod
+    def _period_minutes(catalog: sqlite3.Row) -> int:
+        period = catalog["period_minutes_override"] or catalog["config_refresh_minutes"]
+        return int(period or DEFAULT_REFRESH_MINUTES)
+
+    @staticmethod
+    def _validate_mode(mode: str) -> None:
+        if not mode:
+            raise ValueError("schedule mode must not be empty")
+
+    def get_source_schedule(
+        self, source_id: str, mode: str = "incremental"
+    ) -> dict[str, Any] | None:
+        self._validate_mode(mode)
+        row = self.conn.execute(
+            "SELECT * FROM source_schedule WHERE source_id = ? AND mode = ?",
+            (source_id, mode),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def source_schedule(self, source_id: str, mode: str = "incremental") -> dict[str, Any] | None:
+        """Compatibility name used by the scheduler's schedule-state adapter."""
+        return self.get_source_schedule(source_id, mode)
+
+    def list_source_schedules(
+        self,
+        *,
+        source_ids: Iterable[str] | None = None,
+        mode: str | None = None,
+    ) -> list[dict[str, Any]]:
+        conditions: list[str] = []
+        params: list[Any] = []
+        if source_ids is not None:
+            ids = sorted(set(source_ids))
+            if not ids:
+                return []
+            conditions.append(f"s.source_id IN ({','.join('?' for _ in ids)})")
+            params.extend(ids)
+        if mode is not None:
+            self._validate_mode(mode)
+            conditions.append("s.mode = ?")
+            params.append(mode)
+        where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+        rows = self.conn.execute(
+            f"""
+            SELECT s.*, c.period_minutes_override, c.next_run_at_override,
+                   c.config_refresh_minutes, c.config_enabled, c.incremental,
+                   c.catalog_present, c.catalog_status
+            FROM source_schedule AS s
+            JOIN source_catalog AS c ON c.id = s.source_id
+            {where}
+            ORDER BY s.source_id, s.mode
+            """,
+            params,
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def due_source_ids(
+        self,
+        *,
+        mode: str = "incremental",
+        now_ms: int | None = None,
+        source_ids: Iterable[str] | None = None,
+    ) -> list[str]:
+        """Return enabled, present, incremental sources due for one mode."""
+        self._validate_mode(mode)
+        now = _now_ms() if now_ms is None else now_ms
+        params: list[Any] = []
+        filter_sql = ""
+        if source_ids is not None:
+            ids = sorted(set(source_ids))
+            if not ids:
+                return []
+            filter_sql = f" AND c.id IN ({','.join('?' for _ in ids)})"
+            params.extend(ids)
+        rows = self.conn.execute(
+            f"""
+            SELECT c.id, c.next_run_at_override, s.next_run_at
+            FROM source_catalog AS c
+            LEFT JOIN source_schedule AS s ON s.source_id = c.id AND s.mode = ?
+            WHERE c.catalog_present = 1
+              AND c.config_enabled = 1
+              AND c.incremental = 1
+              AND c.adapter IS NOT NULL
+              AND c.catalog_status = 'implemented'
+              AND coalesce(s.next_run_at, c.next_run_at_override, ?) <= ?
+              {filter_sql}
+            ORDER BY c.id
+            """,
+            (mode, now, now, *params),
+        ).fetchall()
+        return [str(row["id"]) for row in rows]
+
+    def claim_source_schedule(
+        self,
+        source_id: str,
+        mode: str = "incremental",
+        *,
+        worker_id: str | None = None,
+        force: bool = False,
+        now_ms: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Atomically claim a due source and move its next run into the future."""
+        self._validate_mode(mode)
+        now = _now_ms() if now_ms is None else now_ms
+        with self._immediate():
+            catalog = self.conn.execute(
+                "SELECT * FROM source_catalog WHERE id = ?",
+                (source_id,),
+            ).fetchone()
+            if (
+                catalog is None
+                or not catalog["catalog_present"]
+                or not catalog["config_enabled"]
+                or catalog["adapter"] is None
+                or catalog["catalog_status"] != "implemented"
+            ):
+                return None
+            schedule = self._ensure_schedule_row(source_id, mode, now)
+            if schedule is None or (not force and int(schedule["next_run_at"]) > now):
+                return None
+            period = self._period_minutes(catalog)
+            next_run = now + period * MINUTE_MS
+            self.conn.execute(
+                """
+                UPDATE source_schedule
+                SET next_run_at = ?, updated_at = ?
+                WHERE source_id = ? AND mode = ?
+                """,
+                (next_run, now, source_id, mode),
+            )
+        return {
+            "source_id": source_id,
+            "mode": mode,
+            "worker_id": worker_id,
+            "claimed_at": now,
+            "previous_next_run_at": int(schedule["next_run_at"]),
+            "next_run_at": next_run,
+            "period_minutes": period,
+        }
+
+    def set_source_schedule(
+        self,
+        source_id: str,
+        mode: str = "incremental",
+        *,
+        next_run_at: int | _UnsetType | None = _UNSET,
+        period_minutes: int | _UnsetType | None = _UNSET,
+        actor_user_id: str,
+        actor_email_snapshot: str | None = None,
+        action: str = "update",
+        reason: str | None = None,
+        request_id: str | None = None,
+        expected_version: int | None = None,
+        now_ms: int | None = None,
+    ) -> dict[str, Any]:
+        """Change an authenticated user's schedule and append an immutable audit row."""
+        self._validate_mode(mode)
+        if not actor_user_id:
+            raise ValueError("actor_user_id is required for schedule edits")
+        if not action:
+            raise ValueError("schedule action must not be empty")
+        if (
+            not isinstance(period_minutes, _UnsetType)
+            and period_minutes is not None
+            and (not isinstance(period_minutes, int) or period_minutes <= 0)
+        ):
+            raise ValueError("period_minutes must be positive or null")
+        if (
+            not isinstance(next_run_at, _UnsetType)
+            and next_run_at is not None
+            and (not isinstance(next_run_at, int) or next_run_at < 0)
+        ):
+            raise ValueError("next_run_at must be a non-negative timestamp or null")
+        now = _now_ms() if now_ms is None else now_ms
+        with self._immediate():
+            actor = self.conn.execute(
+                "SELECT email FROM user WHERE id = ?",
+                (actor_user_id,),
+            ).fetchone()
+            if actor is None:
+                raise ValueError(f"unknown schedule actor '{actor_user_id}'")
+            email_snapshot = actor_email_snapshot or str(actor["email"])
+            catalog = self.conn.execute(
+                "SELECT * FROM source_catalog WHERE id = ?",
+                (source_id,),
+            ).fetchone()
+            if catalog is None:
+                raise ValueError(f"unknown source '{source_id}'")
+            if (
+                expected_version is not None
+                and int(catalog["schedule_version"]) != expected_version
+            ):
+                raise ScheduleConflict(
+                    f"source '{source_id}' schedule changed from version {expected_version}"
+                )
+            schedule = self.conn.execute(
+                "SELECT * FROM source_schedule WHERE source_id = ? AND mode = ?",
+                (source_id, mode),
+            ).fetchone()
+            before = _schedule_snapshot(catalog, schedule)
+            assignments: list[str] = []
+            params: list[Any] = []
+            if not isinstance(period_minutes, _UnsetType):
+                assignments.append("period_minutes_override = ?")
+                params.append(period_minutes)
+            if not isinstance(next_run_at, _UnsetType):
+                assignments.append("next_run_at_override = ?")
+                params.append(next_run_at)
+            version = int(catalog["schedule_version"]) + 1
+            assignments.extend(
+                (
+                    "schedule_version = ?",
+                    "schedule_updated_at = ?",
+                    "schedule_updated_by_user_id = ?",
+                )
+            )
+            params.extend((version, now, actor_user_id))
+            self.conn.execute(
+                f"UPDATE source_catalog SET {', '.join(assignments)} WHERE id = ?",
+                (*params, source_id),
+            )
+            catalog = self.conn.execute(
+                "SELECT * FROM source_catalog WHERE id = ?",
+                (source_id,),
+            ).fetchone()
+            assert catalog is not None
+            period = self._period_minutes(catalog)
+            if not isinstance(next_run_at, _UnsetType):
+                scheduled_at = next_run_at
+            elif catalog["next_run_at_override"] is not None:
+                scheduled_at = catalog["next_run_at_override"]
+            else:
+                last_run = self.conn.execute(
+                    """
+                    SELECT started_at FROM scraper_run
+                    WHERE source_id = ? AND mode = ?
+                    ORDER BY started_at DESC LIMIT 1
+                    """,
+                    (source_id, mode),
+                ).fetchone()
+                scheduled_at = (int(last_run["started_at"]) if last_run is not None else now) + (
+                    period * MINUTE_MS
+                )
+            is_override = int(
+                catalog["period_minutes_override"] is not None
+                or catalog["next_run_at_override"] is not None
+            )
+            self.conn.execute(
+                """
+                INSERT INTO source_schedule (source_id, mode, next_run_at, is_override, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(source_id, mode) DO UPDATE SET
+                    next_run_at = excluded.next_run_at,
+                    is_override = excluded.is_override,
+                    updated_at = excluded.updated_at
+                """,
+                (source_id, mode, scheduled_at, is_override, now),
+            )
+            schedule = self.conn.execute(
+                "SELECT * FROM source_schedule WHERE source_id = ? AND mode = ?",
+                (source_id, mode),
+            ).fetchone()
+            after = _schedule_snapshot(catalog, schedule)
+            self.conn.execute(
+                """
+                INSERT INTO source_schedule_audit (
+                    source_id, actor_user_id, actor_email_snapshot, action,
+                    before_json, after_json, reason, request_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    source_id,
+                    actor_user_id,
+                    email_snapshot,
+                    action,
+                    _json(before),
+                    _json(after),
+                    reason or "",
+                    request_id or "",
+                    now,
+                ),
+            )
+        return after
+
+    def reschedule_source(
+        self,
+        source_id: str,
+        mode: str = "incremental",
+        *,
+        now_ms: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Schedule the next periodic run after a worker releases its claim."""
+        self._validate_mode(mode)
+        now = _now_ms() if now_ms is None else now_ms
+        with self._immediate():
+            catalog = self.conn.execute(
+                "SELECT * FROM source_catalog WHERE id = ?",
+                (source_id,),
+            ).fetchone()
+            if catalog is None:
+                return None
+            schedule = self._ensure_schedule_row(source_id, mode, now)
+            if schedule is None:
+                return None
+            next_run = catalog["next_run_at_override"]
+            if next_run is None:
+                next_run = now + self._period_minutes(catalog) * MINUTE_MS
+            self.conn.execute(
+                """
+                UPDATE source_schedule SET next_run_at = ?, updated_at = ?
+                WHERE source_id = ? AND mode = ?
+                """,
+                (next_run, now, source_id, mode),
+            )
+            schedule = self.conn.execute(
+                "SELECT * FROM source_schedule WHERE source_id = ? AND mode = ?",
+                (source_id, mode),
+            ).fetchone()
+        return dict(schedule) if schedule is not None else None
 
     def get_listing(self, source_id: str, external_id: str) -> Listing | None:
         row = self.conn.execute(
@@ -510,7 +1136,7 @@ class Database:
         assignments = ", ".join(f"{column} = ?" for column in columns)
         with self.conn:
             self.conn.execute(
-                f"UPDATE listing SET {assignments}, score_signals_at = NULL WHERE source_id = ? AND external_id = ?",
+                f"UPDATE listing SET {assignments}, listing_facts_at = NULL WHERE source_id = ? AND external_id = ?",
                 (*values, listing.source_id, listing.external_id),
             )
         return True
@@ -546,7 +1172,7 @@ class Database:
         if updates:
             with self.conn:
                 self.conn.executemany(
-                    "UPDATE listing SET canonical_key = ?, score_signals_at = NULL WHERE id = ?",
+                    "UPDATE listing SET canonical_key = ?, listing_facts_at = NULL WHERE id = ?",
                     updates,
                 )
         return len(updates)
@@ -605,7 +1231,7 @@ class Database:
                 """
                 UPDATE listing
                 SET lat = ?, lng = ?, geo_source = ?,
-                    canonical_key = coalesce(?, canonical_key), score_signals_at = NULL
+                    canonical_key = coalesce(?, canonical_key), listing_facts_at = NULL
                 WHERE source_id = ? AND external_id = ?
                 """,
                 (lat, lng, geo_source, canonical_key, source_id, external_id),
@@ -656,7 +1282,7 @@ class Database:
         assignments = ", ".join(f"{column} = ?" for column in values)
         params: list[Any] = [*values.values(), now, old["id"]]
         self.conn.execute(
-            f"UPDATE listing SET {assignments}, last_seen_at = ?, score_signals_at = NULL WHERE id = ?",
+            f"UPDATE listing SET {assignments}, last_seen_at = ?, listing_facts_at = NULL WHERE id = ?",
             params,
         )
         if old["price_pln"] != values["price_pln"]:
@@ -701,25 +1327,210 @@ class Database:
             for row in rows
         }
 
-    def start_run(self, *, source_id: str, mode: str) -> int:
-        now = _now_ms()
-        with self.conn:
-            self.conn.execute(
-                """
-                UPDATE scraper_run
-                SET status = 'interrupted', finished_at = ?
-                WHERE status = 'running'
-                """,
-                (now,),
+    @staticmethod
+    def _is_stale_run(row: sqlite3.Row, *, now_ms: int, stale_after_ms: int) -> bool:
+        heartbeat = row["heartbeat_at"]
+        last_seen = int(heartbeat if heartbeat is not None else row["started_at"])
+        if last_seen <= now_ms - stale_after_ms:
+            return True
+        deadline = _stats(row).get("deadline_at")
+        return isinstance(deadline, int) and now_ms >= deadline and last_seen <= deadline
+
+    @staticmethod
+    def _interrupt_stale_run(
+        conn: sqlite3.Connection,
+        row: sqlite3.Row,
+        *,
+        now_ms: int,
+        reason: str,
+    ) -> None:
+        stats = _stats(row)
+        stats.update(
+            {
+                "interrupted_at": now_ms,
+                "interruption_reason": reason,
+            }
+        )
+        conn.execute(
+            """
+            UPDATE scraper_run
+            SET status = 'interrupted', finished_at = ?, stats = ?, error = ?
+            WHERE id = ? AND status = 'running'
+            """,
+            (now_ms, _json(stats), reason, row["id"]),
+        )
+
+    def _running_scope_rows(
+        self,
+        *,
+        source_id: str,
+        mode: str,
+        lane: str,
+        region_ids: str,
+        offer_types: str,
+    ) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            """
+            SELECT * FROM scraper_run
+            WHERE status = 'running'
+              AND source_id = ?
+              AND mode = ?
+              AND coalesce(lane, '') = ?
+              AND coalesce(region_ids, '[]') = ?
+              AND coalesce(offer_types, '[]') = ?
+            ORDER BY started_at, id
+            """,
+            (source_id, mode, lane, region_ids, offer_types),
+        ).fetchall()
+
+    def recover_stale_runs(
+        self,
+        *,
+        stale_after_ms: int = DEFAULT_STALE_RUN_MS,
+        now_ms: int | None = None,
+        source_id: str | None = None,
+    ) -> list[int]:
+        """Interrupt only stale runs; active workers in other scopes are untouched."""
+        if stale_after_ms <= 0:
+            raise ValueError("stale_after_ms must be positive")
+        now = _now_ms() if now_ms is None else now_ms
+        conditions = ["status = 'running'"]
+        params: list[Any] = []
+        if source_id is not None:
+            conditions.append("source_id = ?")
+            params.append(source_id)
+        recovered: list[int] = []
+        with self._immediate():
+            rows = self.conn.execute(
+                f"SELECT * FROM scraper_run WHERE {' AND '.join(conditions)} ORDER BY id",
+                params,
+            ).fetchall()
+            for row in rows:
+                if self._is_stale_run(row, now_ms=now, stale_after_ms=stale_after_ms):
+                    self._interrupt_stale_run(
+                        self.conn,
+                        row,
+                        now_ms=now,
+                        reason="stale run recovered",
+                    )
+                    recovered.append(int(row["id"]))
+        return recovered
+
+    def start_run(
+        self,
+        *,
+        source_id: str,
+        mode: str,
+        lane: str = "",
+        region_ids: Iterable[str] = (),
+        offer_types: Iterable[str] = (),
+        worker_id: str | None = None,
+        deadline_at: int | None = None,
+        query_offset: int = 0,
+        stale_after_ms: int = DEFAULT_STALE_RUN_MS,
+        now_ms: int | None = None,
+    ) -> int | None:
+        """Claim one exact run scope, returning ``None`` when it is already active.
+
+        A stale run is recovered only inside the same source/mode/lane/region/
+        offer scope. The surrounding immediate transaction makes the check and
+        insert atomic across processes.
+        """
+        if not source_id or not mode:
+            raise ValueError("source_id and mode must not be empty")
+        if stale_after_ms <= 0:
+            raise ValueError("stale_after_ms must be positive")
+        if query_offset < 0:
+            raise ValueError("query_offset must not be negative")
+        now = _now_ms() if now_ms is None else now_ms
+        lane_value, regions_value, offers_value = _scope_values(
+            lane=lane,
+            region_ids=region_ids,
+            offer_types=offer_types,
+        )
+        owner = worker_id or uuid.uuid4().hex
+        initial_stats: dict[str, Any] = {
+            "source_id": source_id,
+            "mode": mode,
+            "lane": lane_value,
+            "region_ids": json.loads(regions_value),
+            "offer_types": json.loads(offers_value),
+            "worker_id": owner,
+            "deadline_at": deadline_at,
+            "query_offset": query_offset,
+        }
+        with self._immediate():
+            running = self._running_scope_rows(
+                source_id=source_id,
+                mode=mode,
+                lane=lane_value,
+                region_ids=regions_value,
+                offer_types=offers_value,
             )
+            for row in running:
+                if self._is_stale_run(row, now_ms=now, stale_after_ms=stale_after_ms):
+                    self._interrupt_stale_run(
+                        self.conn,
+                        row,
+                        now_ms=now,
+                        reason="stale run recovered by replacement worker",
+                    )
+                else:
+                    return None
             cursor = self.conn.execute(
                 """
-                INSERT INTO scraper_run (source_id, mode, started_at, status, stats)
-                VALUES (?, ?, ?, 'running', '{}')
+                INSERT INTO scraper_run (
+                    source_id, mode, lane, region_ids, offer_types,
+                    worker_id, heartbeat_at, started_at, status, stats
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)
                 """,
-                (source_id, mode, now),
+                (
+                    source_id,
+                    mode,
+                    lane_value,
+                    regions_value,
+                    offers_value,
+                    owner,
+                    now,
+                    now,
+                    _json(initial_stats),
+                ),
             )
         return int(cursor.lastrowid or 0)
+
+    def claim_run(self, **kwargs: Any) -> int | None:
+        """Explicit alias for callers that treat ``start_run`` as a queue claim."""
+        return self.start_run(**kwargs)
+
+    def claim_run_ownership(self, *, run_id: int, worker_id: str) -> bool:
+        """Verify a worker still owns a running claim and refresh its heartbeat."""
+        with self._immediate():
+            cursor = self.conn.execute(
+                """
+                UPDATE scraper_run SET heartbeat_at = ?
+                WHERE id = ? AND status = 'running' AND worker_id = ?
+                """,
+                (_now_ms(), run_id, worker_id),
+            )
+        return cursor.rowcount > 0
+
+    def heartbeat_run(
+        self,
+        *,
+        run_id: int,
+        worker_id: str,
+        now_ms: int | None = None,
+    ) -> bool:
+        now = _now_ms() if now_ms is None else now_ms
+        with self.conn:
+            cursor = self.conn.execute(
+                """
+                UPDATE scraper_run SET heartbeat_at = ?
+                WHERE id = ? AND status = 'running' AND worker_id = ?
+                """,
+                (now, run_id, worker_id),
+            )
+        return cursor.rowcount > 0
 
     def finish_run(
         self,
@@ -728,16 +1539,31 @@ class Database:
         status: str,
         stats: dict[str, Any],
         error: str | None = None,
-    ) -> None:
+        worker_id: str | None = None,
+    ) -> bool:
+        """Finish a claim without overwriting a recovered/replaced worker's row."""
+        if status not in RUN_STATUSES:
+            raise ValueError(f"unsupported run status '{status}'")
+        sql = """
+            UPDATE scraper_run
+            SET finished_at = ?, status = ?, stats = ?, error = ?
+            WHERE id = ? AND status = 'running'
+        """
+        params: list[Any] = [_now_ms(), status, _json(stats), error, run_id]
+        if worker_id is not None:
+            sql += " AND worker_id = ?"
+            params.append(worker_id)
         with self.conn:
-            self.conn.execute(
-                """
-                UPDATE scraper_run
-                SET finished_at = ?, status = ?, stats = ?, error = ?
-                WHERE id = ?
-                """,
-                (_now_ms(), status, _json(stats), error, run_id),
-            )
+            cursor = self.conn.execute(sql, params)
+        return cursor.rowcount > 0
+
+    def get_run(self, run_id: int) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM scraper_run WHERE id = ?", (run_id,)).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["stats"] = _stats(row)
+        return result
 
     def get_checkpoint(self, *, source_id: str, query_key: str) -> dict[str, Any] | None:
         row = self.conn.execute(
@@ -785,41 +1611,41 @@ class Database:
         for row in rows:
             yield _row_to_listing(row)
 
-    def iter_signal_rows(
+    def iter_fact_rows(
         self,
         *,
         source_id: str | None = None,
         limit: int | None = None,
         pending_only: bool = False,
-        signals_version: str | None = None,
+        facts_version: str | None = None,
     ) -> Iterable[sqlite3.Row]:
-        """Read canonical inputs for signal extraction, excluding legacy scores.
+        """Read canonical inputs for objective-fact extraction, excluding scores.
 
         Pending rows include listings invalidated by a data update and rows with
-        missing or older signal payloads when ``signals_version`` is supplied.
+        missing or older fact payloads when ``facts_version`` is supplied.
         """
         conditions: list[str] = []
         params: list[Any] = []
         if source_id is not None:
             conditions.append("source_id = ?")
             params.append(source_id)
-        if pending_only and signals_version is not None:
+        if pending_only and facts_version is not None:
             conditions.append(
-                "(score_signals_at IS NULL OR score_signals IS NULL "
-                "OR score_signals_version IS NULL OR score_signals_version != ?)"
+                "(listing_facts_at IS NULL OR listing_facts IS NULL "
+                "OR listing_facts_version IS NULL OR listing_facts_version != ?)"
             )
-            params.append(signals_version)
+            params.append(facts_version)
         elif pending_only:
-            conditions.append("score_signals_at IS NULL")
+            conditions.append("listing_facts_at IS NULL")
         where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
-        columns = ", ".join(SIGNAL_INPUT_COLUMNS)
+        columns = ", ".join(FACT_INPUT_COLUMNS)
         sql = f"SELECT {columns} FROM listing{where} ORDER BY id"
         if limit is not None:
             sql += " LIMIT ?"
             params.append(limit)
         yield from self.conn.execute(sql, params).fetchall()
 
-    def iter_rcn_signal_rows(
+    def iter_rcn_fact_rows(
         self,
         *,
         document_date_cutoff: str,
@@ -870,29 +1696,29 @@ class Database:
             params,
         )
 
-    def update_signals(self, updates: list[tuple[str, str, int, int]]) -> int:
-        """Persist signal JSON, version, extraction timestamp and listing id."""
+    def update_facts(self, updates: list[tuple[str, str, int, int]]) -> int:
+        """Persist fact JSON, version, extraction timestamp and listing id."""
         if not updates:
             return 0
         with self.conn:
             self.conn.executemany(
                 """
                 UPDATE listing
-                SET score_signals = ?, score_signals_version = ?, score_signals_at = ?
+                SET listing_facts = ?, listing_facts_version = ?, listing_facts_at = ?
                 WHERE id = ?
                 """,
                 updates,
             )
         return len(updates)
 
-    def invalidate_signals(self, listing_ids: list[int]) -> int:
-        """Mark listings for signal re-extraction after enrichment changes inputs."""
+    def invalidate_facts(self, listing_ids: list[int]) -> int:
+        """Mark listings for fact re-extraction after enrichment changes inputs."""
         if not listing_ids:
             return 0
         placeholders = ",".join("?" for _ in listing_ids)
         with self.conn:
             cursor = self.conn.execute(
-                f"UPDATE listing SET score_signals_at = NULL WHERE id IN ({placeholders})",
+                f"UPDATE listing SET listing_facts_at = NULL WHERE id IN ({placeholders})",
                 listing_ids,
             )
         return cursor.rowcount

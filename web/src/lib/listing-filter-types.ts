@@ -20,7 +20,7 @@ export const PROPERTY_TYPES = [
 ] as const;
 export type PropertyType = (typeof PROPERTY_TYPES)[number];
 
-export const LISTING_SORTS = ["newest", "score"] as const;
+export const LISTING_SORTS = ["newest"] as const;
 export type ListingSort = (typeof LISTING_SORTS)[number];
 
 /** Newest-publication windows for the offer filters. */
@@ -35,7 +35,6 @@ export type ListingFilters = {
 	postedWithin?: PostedWithin;
 	minPrice?: number;
 	maxPrice?: number;
-	minScore?: number;
 	sort?: ListingSort;
 };
 
@@ -95,10 +94,6 @@ export function sanitizeListingFilters(value: unknown): ListingFilters {
 
 	filters.minPrice = positiveInt(input.minPrice);
 	filters.maxPrice = positiveInt(input.maxPrice);
-	const minScore = numberValue(input.minScore);
-	if (minScore !== undefined) {
-		filters.minScore = Math.max(0, Math.min(100, Math.trunc(minScore)));
-	}
 	const sort = nonEmptyString(input.sort);
 	if (sort && LISTING_SORT_SET.has(sort)) {
 		filters.sort = sort as ListingSort;
@@ -125,7 +120,6 @@ export function parseListingFilters(search: URLSearchParams): ListingFilters {
 		postedWithin: search.get("postedWithin"),
 		minPrice: search.get("minPrice"),
 		maxPrice: search.get("maxPrice"),
-		minScore: search.get("minScore"),
 		sort: search.get("sort"),
 	});
 }
@@ -174,9 +168,6 @@ export function filtersToSearchParams(
 	}
 	if (filters.maxPrice !== undefined) {
 		params.set("maxPrice", String(filters.maxPrice));
-	}
-	if (filters.minScore !== undefined) {
-		params.set("minScore", String(filters.minScore));
 	}
 	if (filters.sort) params.set("sort", filters.sort);
 	return params;

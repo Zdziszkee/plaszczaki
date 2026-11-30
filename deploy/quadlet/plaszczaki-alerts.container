@@ -1,0 +1,26 @@
+[Unit]
+Description=plaszczaki alert rule worker and email delivery
+
+[Container]
+Image=localhost/plaszczaki-web:0.1.0
+ContainerName=plaszczaki-alerts
+Volume=%h/Projects/plaszczaki/data:/data
+EnvironmentFile=%h/.config/plaszczaki/web.env
+Environment=HOME=/tmp
+Environment=TZ=Europe/Warsaw
+Environment=DATABASE_URL=/data/plaszczaki.db
+Exec=bun web/.output/alerts.mjs
+ReadOnly=true
+Tmpfs=/tmp:size=128m
+DropCapability=all
+NoNewPrivileges=true
+PidsLimit=128
+Memory=512m
+Network=default
+
+[Service]
+TimeoutStartSec=900
+Restart=no
+
+[Install]
+WantedBy=default.target

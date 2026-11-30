@@ -5,12 +5,13 @@ import {
 	CollapsibleTrigger,
 } from "#/components/ui/collapsible";
 import {
+	type ListingCenterCity,
 	type ListingFact,
 	listingDistanceFacts,
 	listingPrimaryFacts,
 	listingSecondaryFacts,
 } from "#/lib/listing-facts";
-import type { RankingCenterCity, RankingListing } from "#/lib/ranking-types";
+import type { ListingRecord } from "#/lib/listing-types";
 
 function FactGrid({ facts }: { facts: ListingFact[] }) {
 	return (
@@ -37,9 +38,9 @@ export default function ListingFacts({
 	distanceKm,
 	centerCity,
 }: {
-	listing: RankingListing;
+	listing: ListingRecord;
 	distanceKm: number | null;
-	centerCity: RankingCenterCity | null;
+	centerCity: ListingCenterCity | null;
 }) {
 	const distances = listingDistanceFacts(listing, distanceKm, centerCity);
 	const primary = listingPrimaryFacts(listing);

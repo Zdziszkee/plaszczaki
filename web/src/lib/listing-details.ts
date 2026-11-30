@@ -1,8 +1,4 @@
-export type ListingScoreReason = {
-	code: string;
-	label: string;
-	points: number;
-};
+import type { ListingFacts } from "#/lib/listing-types";
 
 /** Canonical listing fields returned by the map's on-demand detail endpoint. */
 export type ListingDetails = {
@@ -69,10 +65,5 @@ export type ListingDetails = {
 	auctionDate: string | null;
 	auctionRound: number | null;
 	caseNumber: string | null;
-	score: number | null;
-	scoreProfile: string | null;
-	scores: Record<string, number> | null;
-	scoreReasons: ListingScoreReason[] | null;
-	scoreBreakdown: unknown | null;
-	scoreVersion: string | null;
+	facts: ListingFacts | null;
 };

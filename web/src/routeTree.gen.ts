@@ -10,8 +10,13 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AdminRouteImport } from './routes/admin'
+import { Route as AlertyRouteImport } from './routes/alerty'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as MapRouteImport } from './routes/map'
 import { Route as OfertyRouteImport } from './routes/oferty'
+import { Route as RegisterRouteImport } from './routes/register'
+import { Route as AdminSourcesRouteImport } from './routes/admin/sources'
 import { Route as ApiListingsRouteImport } from './routes/api/listings'
 import { Route as ApiRcnRouteImport } from './routes/api/rcn'
 import { Route as ApiSourcesRouteImport } from './routes/api/sources'
@@ -27,6 +32,21 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AlertyRoute = AlertyRouteImport.update({
+  id: '/alerty',
+  path: '/alerty',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MapRoute = MapRouteImport.update({
   id: '/map',
   path: '/map',
@@ -36,6 +56,16 @@ const OfertyRoute = OfertyRouteImport.update({
   id: '/oferty',
   path: '/oferty',
   getParentRoute: () => rootRouteImport,
+} as any)
+const RegisterRoute = RegisterRouteImport.update({
+  id: '/register',
+  path: '/register',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminSourcesRoute = AdminSourcesRouteImport.update({
+  id: '/sources',
+  path: '/sources',
+  getParentRoute: () => AdminRoute,
 } as any)
 const ApiListingsRoute = ApiListingsRouteImport.update({
   id: '/api/listings',
@@ -85,8 +115,13 @@ const ApiListingsIdRcnRoute = ApiListingsIdRcnRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
+  '/alerty': typeof AlertyRoute
+  '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
+  '/register': typeof RegisterRoute
+  '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
   '/api/rcn': typeof ApiRcnRouteWithChildren
   '/api/sources': typeof ApiSourcesRoute
@@ -99,8 +134,13 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
+  '/alerty': typeof AlertyRoute
+  '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
+  '/register': typeof RegisterRoute
+  '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
   '/api/rcn': typeof ApiRcnRouteWithChildren
   '/api/sources': typeof ApiSourcesRoute
@@ -114,8 +154,13 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
+  '/alerty': typeof AlertyRoute
+  '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
+  '/register': typeof RegisterRoute
+  '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
   '/api/rcn': typeof ApiRcnRouteWithChildren
   '/api/sources': typeof ApiSourcesRoute
@@ -130,8 +175,13 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/admin'
+    | '/alerty'
+    | '/login'
     | '/map'
     | '/oferty'
+    | '/register'
+    | '/admin/sources'
     | '/api/listings'
     | '/api/rcn'
     | '/api/sources'
@@ -144,8 +194,13 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/admin'
+    | '/alerty'
+    | '/login'
     | '/map'
     | '/oferty'
+    | '/register'
+    | '/admin/sources'
     | '/api/listings'
     | '/api/rcn'
     | '/api/sources'
@@ -158,8 +213,13 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/admin'
+    | '/alerty'
+    | '/login'
     | '/map'
     | '/oferty'
+    | '/register'
+    | '/admin/sources'
     | '/api/listings'
     | '/api/rcn'
     | '/api/sources'
@@ -173,8 +233,12 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AdminRoute: typeof AdminRouteWithChildren
+  AlertyRoute: typeof AlertyRoute
+  LoginRoute: typeof LoginRoute
   MapRoute: typeof MapRoute
   OfertyRoute: typeof OfertyRoute
+  RegisterRoute: typeof RegisterRoute
   ApiListingsRoute: typeof ApiListingsRouteWithChildren
   ApiRcnRoute: typeof ApiRcnRouteWithChildren
   ApiSourcesRoute: typeof ApiSourcesRoute
@@ -190,6 +254,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/alerty': {
+      id: '/alerty'
+      path: '/alerty'
+      fullPath: '/alerty'
+      preLoaderRoute: typeof AlertyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/map': {
       id: '/map'
       path: '/map'
@@ -203,6 +288,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/oferty'
       preLoaderRoute: typeof OfertyRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/register': {
+      id: '/register'
+      path: '/register'
+      fullPath: '/register'
+      preLoaderRoute: typeof RegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/sources': {
+      id: '/admin/sources'
+      path: '/sources'
+      fullPath: '/admin/sources'
+      preLoaderRoute: typeof AdminSourcesRouteImport
+      parentRoute: typeof AdminRoute
     }
     '/api/listings': {
       id: '/api/listings'
@@ -270,6 +369,16 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AdminRouteChildren {
+  AdminSourcesRoute: typeof AdminSourcesRoute
+}
+
+const AdminRouteChildren: AdminRouteChildren = {
+  AdminSourcesRoute: AdminSourcesRoute,
+}
+
+const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
+
 interface ApiListingsIdRouteChildren {
   ApiListingsIdRcnRoute: typeof ApiListingsIdRcnRoute
 }
@@ -311,8 +420,12 @@ const ApiRcnRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AdminRoute: AdminRouteWithChildren,
+  AlertyRoute: AlertyRoute,
+  LoginRoute: LoginRoute,
   MapRoute: MapRoute,
   OfertyRoute: OfertyRoute,
+  RegisterRoute: RegisterRoute,
   ApiListingsRoute: ApiListingsRouteWithChildren,
   ApiRcnRoute: ApiRcnRouteWithChildren,
   ApiSourcesRoute: ApiSourcesRoute,

@@ -337,44 +337,6 @@ export default function MapControls({
 							</label>
 							<div className="grid grid-cols-2 gap-2">
 								<label
-									htmlFor="listing-min-score"
-									className="flex flex-col gap-1 text-xs"
-								>
-									<span className="text-muted-foreground">Minimalny score</span>
-									<Input
-										id="listing-min-score"
-										type="number"
-										inputMode="numeric"
-										min={0}
-										max={100}
-										placeholder="0–100"
-										value={filters.minScore ?? ""}
-										onChange={(event) =>
-											onFiltersChange({
-												minScore: priceValue(event.target.value),
-											})
-										}
-									/>
-								</label>
-								<label className="flex flex-col gap-1 text-xs">
-									<span className="text-muted-foreground">Sortowanie</span>
-									<select
-										id="listing-sort"
-										className={selectClass}
-										value={filters.sort ?? "newest"}
-										onChange={(event) =>
-											onFiltersChange({
-												sort: event.target.value as ListingFilters["sort"],
-											})
-										}
-									>
-										<option value="newest">Najnowsze</option>
-										<option value="score">Najwyżej oceniane</option>
-									</select>
-								</label>
-							</div>
-							<div className="grid grid-cols-2 gap-2">
-								<label
 									htmlFor="listing-min-price"
 									className="flex flex-col gap-1 text-xs"
 								>

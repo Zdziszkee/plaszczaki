@@ -14,6 +14,7 @@
     "lint": "biome lint",
     "data:planned-rail": "bun run --cwd web data:planned-rail",
     "data:kolej-plus": "bun run --cwd web data:kolej-plus",
+    "alerts": "bun run --cwd web alerts",
     "db:generate": "bun run --cwd web db:generate",
     "db:migrate": "bun run --cwd web db:migrate",
     "db:push": "bun run --cwd web db:push",

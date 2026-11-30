@@ -243,35 +243,6 @@ body {
   border-radius: 9999px;
 }
 
-.listing-popup-score {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 7px 0 5px;
-  padding: 7px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--secondary);
-}
-
-.listing-popup-score-value {
-  font-size: 18px;
-  font-weight: 800;
-}
-
-.listing-popup-score-profile {
-  color: var(--muted-foreground);
-  font-size: 10px;
-}
-
-.listing-popup-reasons {
-  margin: 0;
-  padding-left: 14px;
-  color: var(--muted-foreground);
-  font-size: 10px;
-}
-
 .listing-popup-price {
   margin-bottom: 1px;
   font-size: 16px;

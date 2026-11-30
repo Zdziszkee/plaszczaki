@@ -16,7 +16,7 @@ class FakeResponse:
             self.headers = {}
 
 
-def test_fingerprint_counts_listing_links_and_location_signals() -> None:
+def test_fingerprint_counts_listing_links_and_location_facts() -> None:
     body = (
         b"<html><head><title>Oferty</title>"
         b'<script type="application/ld+json">{"latitude": 50.1}</script></head>'

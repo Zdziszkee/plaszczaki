@@ -1,4 +1,4 @@
-import type { ListingDetails, ListingScoreReason } from "#/lib/listing-details";
+import type { ListingDetails } from "#/lib/listing-details";
 import {
 	BUILDING_MATERIAL_LABELS,
 	BUILDING_TYPE_LABELS,
@@ -15,7 +15,6 @@ import {
 	stringValue,
 	WINDOWS_LABELS,
 } from "#/lib/listing-labels";
-import { SCORE_PROFILE_LABELS } from "#/lib/ranking-spec";
 import type { RcnComparables } from "#/lib/rcn-types";
 import { sourceColor } from "#/lib/source-colors";
 
@@ -136,21 +135,8 @@ function withListingDetails(
 	details: ListingDetails,
 ): Record<string, unknown> {
 	const merged = { ...properties };
-	const scoringKeys = new Set([
-		"score",
-		"scoreProfile",
-		"scores",
-		"scoreReasons",
-		"scoreBreakdown",
-		"scoreVersion",
-	]);
 	for (const [key, value] of Object.entries(details)) {
-		if (
-			!scoringKeys.has(key) &&
-			value !== null &&
-			value !== undefined &&
-			value !== ""
-		) {
+		if (value !== null && value !== undefined && value !== "") {
 			merged[key] = value;
 		}
 	}
@@ -533,40 +519,6 @@ export function listingPopupHtml(
 		? `<div class="listing-popup-source"><span class="listing-popup-source-dot" style="background:${escapeHtml(color)}"></span><span>${escapeHtml(sourceLabel)}</span></div>`
 		: "";
 
-	const score = numberValue(summary.score);
-	const profile =
-		typeof summary.scoreProfile === "string"
-			? SCORE_PROFILE_LABELS.universal
-			: "";
-	const rawReasons = Array.isArray(summary.scoreReasons)
-		? summary.scoreReasons
-		: [];
-	const reasons = rawReasons
-		.filter((reason): reason is ListingScoreReason =>
-			Boolean(
-				reason &&
-					typeof reason === "object" &&
-					typeof reason.label === "string" &&
-					typeof reason.points === "number" &&
-					reason.points > 0,
-			),
-		)
-		.slice(0, 3);
-	const scoreColor =
-		score === null
-			? "#94a3b8"
-			: score >= 80
-				? "#22c55e"
-				: score >= 60
-					? "#84cc16"
-					: score >= 40
-						? "#f59e0b"
-						: "#ef4444";
-	const scoreHtml =
-		score === null
-			? ""
-			: `<div class="listing-popup-score"><div><span class="listing-popup-score-value" style="color:${scoreColor}">${score}/100</span>${profile ? `<div class="listing-popup-score-profile">${escapeHtml(profile)}</div>` : ""}</div>${reasons.length ? `<ul class="listing-popup-reasons">${reasons.map((reason) => `<li>${escapeHtml(reason.label)}</li>`).join("")}</ul>` : ""}</div>`;
-
 	const quickAttributes = quickAttributesHtml(summary);
 	const quickContent = quickAttributes
 		? `<section class="listing-popup-section" aria-labelledby="listing-quick-attributes-title"><h3 id="listing-quick-attributes-title" class="listing-popup-section-title">Najważniejsze cechy</h3>${quickAttributes}</section>`
@@ -583,7 +535,6 @@ export function listingPopupHtml(
 	return `<div class="listing-popup">
 		${image}
 		${sourceLine}
-		${scoreHtml}
 		<div class="listing-popup-price">${escapeHtml(price)}</div>
 		${pricePerM2 ? `<div class="listing-popup-price-per-m2">${escapeHtml(pricePerM2)}</div>` : ""}
 		<div class="listing-popup-title">${escapeHtml(title)}</div>
