@@ -45,6 +45,10 @@ _ADAPTERS: dict[str, tuple[str, str]] = {
         "plaszczaki_scraper.adapters.syndyksprzedaje",
         "SyndyksprzedajeAdapter",
     ),
+    "syndyksprzeda": (
+        "plaszczaki_scraper.adapters.syndyksprzeda",
+        "SyndyksprzedaAdapter",
+    ),
     "szukam-nieruchomosci": ("plaszczaki_scraper.adapters.szukam", "SzukamAdapter"),
     "tu-zamieszkam": ("plaszczaki_scraper.adapters.tu_zamieszkam", "TuZamieszkamAdapter"),
     "allegrolokalnie": (

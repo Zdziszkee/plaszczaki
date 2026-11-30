@@ -40,7 +40,7 @@ def test_implemented_sources_have_adapters() -> None:
     catalog = load_sources_config()
 
     implemented = catalog.implemented()
-    assert len(implemented) == 65
+    assert len(implemented) == 67
     for source in implemented:
         assert source.adapter is not None, f"{source.id} has no adapter"
 

@@ -35,7 +35,7 @@
 			"urls": [
 				"https://allegro.pl/dzial/nieruchomosci"
 			],
-			"notes": "DataDome returns 403 through Patchright stealth on 2026-11-30; there is no public API without OAuth.",
+			"notes": "Parked on 2026-11-30: DataDome serves a CAPTCHA 403 for every tested configuration (plain HTTP, Patchright stealth headless with 10s/20s waits and network_idle, stealth headful under Xvfb), and Allegro's public /offers/listing API no longer grants access. A future attempt needs Polish residential IPs plus a commercial unblocker or an Allegro partnership, so the source stays blocked for now.",
 			"last_verified": "2026-11-30",
 			"blocker": "waf"
 		},
@@ -687,14 +687,23 @@
 			"label": "DGLP Lasy Państwowe",
 			"kind": "government",
 			"tier": 3,
-			"status": "planned",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://www.gov.pl/web/dglp/nieruchomosci-przeznaczone-do-sprzedazy"
 			],
-			"notes": "Year pages under /web/dglp/rok-* list RDLP Katowice/Kraków art. 40a wykazy as PDFs. The PDFs use several table layouts, so the adapter still needs a dedicated column parser before it can be enabled.",
+			"notes": "Year pages under /web/dglp/rok-* link one art. 40a wykaz PDF per RDLP Katowice/Kraków property. The adapter reads the current and previous year pages, parses both published table layouts (with and without the Lp. column) and drops rows whose postal code places them outside Małopolskie/Śląskie (RDLP Katowice also covers Opolskie).",
 			"refresh_minutes": 1440,
-			"last_verified": "2026-11-30"
+			"last_verified": "2026-11-30",
+			"adapter": "dglp",
+			"rps": 0.3,
+			"incremental": true,
+			"incremental_pages": 1,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": false,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "luksusowemieszkania",
@@ -1401,14 +1410,23 @@
 			"label": "Syndyk Sprzeda",
 			"kind": "auction",
 			"tier": 4,
-			"status": "blocked",
-			"enabled": false,
+			"status": "implemented",
+			"enabled": true,
 			"urls": [
 				"https://www.syndyksprzeda.com"
 			],
-			"notes": "Wix single-page app; listings are not in the server HTML and there is no public data API.",
+			"notes": "Wix site whose property pages are server-rendered. The adapter follows the active sections of /nieruchomosci (stopping at ARCHIWUM), then reads the starting price, area, address and przetarg text from each page; only properties located in Małopolskie/Śląskie by city, county or gmina are kept.",
 			"last_verified": "2026-11-30",
-			"blocker": "spa"
+			"refresh_minutes": 180,
+			"adapter": "syndyksprzeda",
+			"rps": 1.0,
+			"incremental": true,
+			"incremental_pages": 1,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": false,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
 		},
 		{
 			"id": "syndyksprzedaje",

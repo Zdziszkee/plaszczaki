@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-from plaszczaki_scraper.adapters.base import Query
 from plaszczaki_scraper.adapters.dglp import DglpAdapter
 from plaszczaki_scraper.adapters.kbsbank import KbsbankAdapter
 from plaszczaki_scraper.adapters.luxuryestate import LuxuryEstateAdapter
@@ -145,22 +144,42 @@ def test_kbsbank_extracts_address_and_area_from_pdf_text() -> None:
     assert listing.voivodeship == "slaskie"
 
 
-def test_dglp_extracts_address_from_pdf_text() -> None:
+def test_dglp_extracts_address_from_the_table_row() -> None:
     adapter = DglpAdapter(source_id="dglp", regions=_regions())
-    listing = adapter._listing(
+    document = SimpleNamespace(
+        pages=[
+            SimpleNamespace(
+                tables=[
+                    [
+                        [
+                            "Nadleśnictwo\nObręb leśny\nOddział\ni pododdział",
+                            "Nazwa obrębu\newidencyjnego\nGmina\nAdres nieruchomości",
+                            "Numer ewidencyjny\ndziałki\nNumer KW\nPow. działki (m2)",
+                            "Rodzaj zabudowy i sposób\nzagospodarowania",
+                        ],
+                        [
+                            "Kobiór\nKobiór\n458 h",
+                            "Pawłowice\nPawłowice\nul. Aleja Lipowa 9\n43-250 Pawłowice",
+                            "123\nKA1M/00066912/0\n1016",
+                            "Budynek mieszkalny.\nPustostan.",
+                        ],
+                    ]
+                ]
+            )
+        ],
+        text="",
+    )
+    listings, candidates = adapter._listings(
         "https://www.gov.pl/attachment/abc",
         "wykaz nieruchomości - art. 40a ustawy o lasach, RDLP Katowice, Nadleśnictwo Kobiór",
-        "Nadleśnictwo Kobiór, gmina Pawłowice, pow. działki 1016 m2, "
-        "adres nieruchomości Aleja Lipowa 9, 43-250 Pawłowice, budynek mieszkalny.",
-        Query(
-            key="national:wykazy",
-            url="https://www.gov.pl/web/dglp/nieruchomosci-przeznaczone-do-sprzedazy",
-            region="malopolskie,slaskie",
-            offer_type="sale",
-            property_type="plot",
-        ),
+        "Katowice",
+        document,
     )
-    assert listing is not None
+    assert candidates == 1
+    assert len(listings) == 1
+    listing = listings[0]
     assert listing.property_type == "house"
-    assert listing.area_m2 == 1016
-    assert listing.street == "Lipowa"
+    assert listing.city == "Pawłowice"
+    assert listing.land_area_m2 == 1016
+    assert listing.voivodeship == "slaskie"
+    assert listing.street == "Aleja Lipowa"
