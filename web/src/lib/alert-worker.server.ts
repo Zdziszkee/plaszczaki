@@ -21,6 +21,7 @@ import {
 } from "#/db/schema";
 import { sendAlertEmail, smtpConfigured } from "#/lib/alert-email.server";
 import { matchesAlert } from "#/lib/alert-engine";
+import { normalizeStoredAlertDefinition } from "#/lib/alert-validation";
 import { toListingRecord } from "#/lib/listing-record.server";
 import type { ListingPreview, ListingRecord } from "#/lib/listing-types";
 
@@ -124,6 +125,8 @@ async function processRule(
 	let scanned = 0;
 	let created = 0;
 	let processedBatch = false;
+	// Rows saved before the flat-condition refactor still carry a group tree.
+	const definition = normalizeStoredAlertDefinition(rule.definition);
 
 	for (;;) {
 		const rows = await db
@@ -139,7 +142,7 @@ async function processRule(
 		const pending: NotificationInsert[] = [];
 		for (const row of rows) {
 			const record = toListingRecord(row.listing, row.sourceLabel);
-			if (!matchesAlert(rule.definition, record, runAt)) continue;
+			if (!matchesAlert(definition, record, runAt)) continue;
 			pending.push({
 				userId: rule.userId,
 				alertRuleId: rule.id,

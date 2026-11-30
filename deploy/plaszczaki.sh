@@ -2,7 +2,7 @@
 # Single deploy command: rebuild both images, then stop the running plaszczaki
 # containers and start them again. Building first means a failed build leaves
 # the previous deployment serving traffic. Also installs/enables the periodic
-# postprocess, nightly non-incremental full pass, RCN and review timers.
+# postprocess, nightly non-incremental full pass, RCN, review and alert timers.
 #
 #   bun run deploy        # or: ./deploy/plaszczaki.sh
 
@@ -25,6 +25,8 @@ POSTPROCESS_TIMER=plaszczaki-postprocess.timer
 RCN_UNIT=plaszczaki-rcn.service
 RCN_TIMER=plaszczaki-rcn.timer
 REVIEW_TIMER=plaszczaki-review.timer
+ALERTS_UNIT=plaszczaki-alerts.service
+ALERTS_TIMER=plaszczaki-alerts.timer
 
 log() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarn:\033[0m %s\n' "$*" >&2; }
@@ -137,6 +139,7 @@ stop_services() {
 		"$WEB_UNIT" "$SCRAPER_UNIT" "$SCRAPER_TIMER" "$FULL_UNIT" "$FULL_TIMER" \
 		"$POSTPROCESS_UNIT" "$POSTPROCESS_TIMER" \
 		"$RCN_UNIT" "$RCN_TIMER" "$REVIEW_TIMER" \
+		"$ALERTS_UNIT" "$ALERTS_TIMER" \
 		2>/dev/null || true
 }
 
@@ -196,6 +199,9 @@ start_services() {
 
 	log "enabling $REVIEW_TIMER (monthly parked-source review)"
 	systemctl --user enable --now "$REVIEW_TIMER"
+
+	log "enabling $ALERTS_TIMER (alert rules and email delivery)"
+	systemctl --user enable --now "$ALERTS_TIMER"
 }
 
 print_status() {
@@ -218,6 +224,9 @@ print_status() {
 	systemctl --user show "$RCN_TIMER" -p ActiveState -p SubState -p NextElapseUSecRealtime --value 2>/dev/null |
 		paste -sd' ' - |
 		awk '{printf "\033[1mRCN timer:\033[0m %s\n", $0}'
+	systemctl --user show "$ALERTS_TIMER" -p ActiveState -p SubState -p NextElapseUSecRealtime --value 2>/dev/null |
+		paste -sd' ' - |
+		awk '{printf "\033[1malerts timer:\033[0m %s\n", $0}'
 	podman ps -a --filter name=plaszczaki --format '  {{.Names}}  {{.Status}}  {{.Ports}}' || true
 	local code
 	code=$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:3000/ 2>/dev/null || true)

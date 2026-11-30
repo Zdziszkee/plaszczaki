@@ -359,3 +359,79 @@ export function isValidAlertDefinition(value: unknown): boolean {
 		return false;
 	}
 }
+
+type LegacyCondition = Record<string, unknown>;
+
+/**
+ * Collect the conditions of a pre-flattening definition.
+ *
+ * Rules created before alert definitions became flat lists stored an
+ * `AlertNode` tree (`root` with `and`/`or`/`not` groups). An `and` tree maps
+ * exactly onto the flat model; `or`/`not` branches cannot be represented, so
+ * the rule is reported as unconvertible instead of silently widening or
+ * narrowing its matches.
+ */
+function collectLegacyConditions(
+	node: unknown,
+	out: LegacyCondition[],
+): boolean {
+	if (!isRecord(node)) return false;
+	if (node.type === "condition") {
+		const condition: LegacyCondition = {
+			id: node.id,
+			type: "condition",
+			field: node.field,
+			operator: node.operator,
+		};
+		if (node.value !== undefined) condition.value = node.value;
+		if (node.valueTo !== undefined) condition.valueTo = node.valueTo;
+		out.push(condition);
+		return true;
+	}
+	if (node.type === "group") {
+		if (node.operator !== "and") return false;
+		const children = Array.isArray(node.children) ? node.children : [];
+		let convertible = true;
+		for (const child of children) {
+			if (!collectLegacyConditions(child, out)) convertible = false;
+		}
+		return convertible;
+	}
+	return false;
+}
+
+/**
+ * Read a definition persisted by an older alert editor.
+ *
+ * New definitions are validated as-is. Legacy `root` trees are flattened when
+ * possible; anything unreadable becomes an empty definition so the editor can
+ * show it and the user can rebuild it, instead of crashing the page or letting
+ * the worker silently match nothing.
+ */
+export function normalizeStoredAlertDefinition(
+	value: unknown,
+): AlertDefinition {
+	try {
+		if (isRecord(value) && Array.isArray(value.conditions)) {
+			return validateAlertDefinition(value);
+		}
+		if (isRecord(value) && isRecord(value.root)) {
+			const conditions: LegacyCondition[] = [];
+			if (
+				collectLegacyConditions(value.root, conditions) &&
+				conditions.length > 0
+			) {
+				return validateAlertDefinition({ version: 1, conditions });
+			}
+			console.warn(
+				"alert definition uses legacy or/not groups that the flat format cannot express; leaving it empty",
+			);
+		}
+	} catch (error) {
+		console.warn(
+			"could not read a stored alert definition; leaving it empty",
+			error,
+		);
+	}
+	return { version: 1, conditions: [] };
+}

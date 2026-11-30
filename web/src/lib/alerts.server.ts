@@ -17,7 +17,10 @@ import type {
 	AlertPreviewResult,
 	AlertRuleDto,
 } from "#/lib/alert-types";
-import { validateAlertDefinition } from "#/lib/alert-validation";
+import {
+	normalizeStoredAlertDefinition,
+	validateAlertDefinition,
+} from "#/lib/alert-validation";
 import { toListingRecord } from "#/lib/listing-record.server";
 import type { ListingPreview } from "#/lib/listing-types";
 
@@ -40,7 +43,7 @@ function ruleDto(
 	return {
 		id: row.id,
 		name: row.name,
-		definition: row.definition,
+		definition: normalizeStoredAlertDefinition(row.definition),
 		enabled: row.enabled,
 		emailEnabled: row.emailEnabled,
 		baselineListingId: row.baselineListingId,
