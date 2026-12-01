@@ -1,0 +1,38 @@
+{
+  "limit": 100,
+  "offset": 0,
+  "total": 2,
+  "listTitle": "Planowanie przestrzenne",
+  "hasArchived": false,
+  "mainArticleId": null,
+  "menuPath": [
+    {
+      "id": "292548",
+      "parentId": "113450",
+      "name": "Planowanie przestrzenne",
+      "url": "ugbabice,m,292548,planowanie-przestrzenne.html"
+    }
+  ],
+  "articles": [
+    {
+      "id": "2609374",
+      "link": "ugbabice,a,2609374,plan-ogolny-gminy-babice.html",
+      "aliasFields": [
+        {
+          "value": "Plan ogólny gminy Babice – obwieszczenie o przystąpieniu do sporządzenia",
+          "alias": "title"
+        }
+      ]
+    },
+    {
+      "id": "2609999",
+      "link": "ugbabice,a,2609999,miejscowy-plan-zagospodarowania.html",
+      "aliasFields": [
+        {
+          "value": "Miejscowy plan zagospodarowania przestrzennego",
+          "alias": "title"
+        }
+      ]
+    }
+  ]
+}

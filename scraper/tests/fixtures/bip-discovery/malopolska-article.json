@@ -1,0 +1,26 @@
+{
+  "id": "2609374",
+  "articleId": "2609374",
+  "link": "ugbabice,a,2609374,plan-ogolny-gminy-babice.html",
+  "actualLink": "ugbabice,a,2609374,plan-ogolny-gminy-babice.html",
+  "title": "Plan ogólny gminy Babice",
+  "content": "<p>Obwieszczenie Wójta Gminy Babice o przystąpieniu do sporządzenia planu ogólnego gminy Babice.</p><p>Projekt planu ogólnego zostanie wyłożony do publicznego wglądu.</p>",
+  "aliasFields": [
+    {
+      "value": "Plan ogólny gminy Babice",
+      "alias": "title"
+    },
+    {
+      "value": "Plan ogólny gminy Babice – projekt i konsultacje społeczne",
+      "alias": "lead"
+    }
+  ],
+  "menuPath": [
+    {
+      "id": "292548",
+      "parentId": "113450",
+      "name": "Planowanie przestrzenne",
+      "url": "ugbabice,m,292548,planowanie-przestrzenne.html"
+    }
+  ]
+}

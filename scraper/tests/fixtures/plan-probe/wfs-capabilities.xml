@@ -1,0 +1,16 @@
+<wfs:WFS_Capabilities version="2.0.0" xmlns:wfs="http://www.opengis.net/wfs/2.0">
+  <wfs:FeatureTypeList>
+    <wfs:FeatureType>
+      <wfs:Name>ms:app.AktPlanowaniaPrzestrzennego.MPZP</wfs:Name>
+      <wfs:Title>Zasięgi obowiązujących MPZP</wfs:Title>
+    </wfs:FeatureType>
+    <wfs:FeatureType>
+      <wfs:Name>ms:app.StrefaPlanistyczna</wfs:Name>
+      <wfs:Title>Strefy planistyczne</wfs:Title>
+    </wfs:FeatureType>
+    <wfs:FeatureType>
+      <wfs:Name>ms:app.RysunekAktuPlanowaniaPrzestrzennego.MPZP</wfs:Name>
+      <wfs:Title>Rysunki aktów MPZP</wfs:Title>
+    </wfs:FeatureType>
+  </wfs:FeatureTypeList>
+</wfs:WFS_Capabilities>

@@ -1,0 +1,23 @@
+<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms">
+  <Service>
+    <Name>WMS</Name>
+    <Title>Gminny serwis planistyczny</Title>
+  </Service>
+  <Capability>
+    <Layer>
+      <Title>Gmina</Title>
+      <Layer>
+        <Name>mpzp_uchwaly</Name>
+        <Title>MPZP - uchwały</Title>
+      </Layer>
+      <Layer>
+        <Name>pog_strefy</Name>
+        <Title>POG - strefy</Title>
+      </Layer>
+      <Layer>
+        <Name>granice_administracyjne</Name>
+        <Title>Granice administracyjne</Title>
+      </Layer>
+    </Layer>
+  </Capability>
+</WMS_Capabilities>

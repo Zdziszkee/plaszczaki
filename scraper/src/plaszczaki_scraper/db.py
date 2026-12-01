@@ -2590,6 +2590,61 @@ class Database:
                 )
         return len(prepared)
 
+    def plan_coverage(self) -> dict[str, Any]:
+        """Read-only plan coverage counts for ``plans coverage``."""
+
+        def scalar(sql: str) -> int:
+            row = self.conn.execute(sql).fetchone()
+            return int(row[0] or 0) if row is not None else 0
+
+        plot_listings = scalar("SELECT count(*) FROM listing WHERE property_type = 'plot'")
+        plot_with_parcel = scalar(
+            "SELECT count(*) FROM listing WHERE property_type = 'plot' AND parcel_id IS NOT NULL"
+        )
+        plot_with_coords = scalar(
+            "SELECT count(*) FROM listing WHERE property_type = 'plot' "
+            "AND parcel_id IS NOT NULL AND lat IS NOT NULL AND lng IS NOT NULL"
+        )
+        listings_with_plans = scalar("SELECT count(DISTINCT listing_id) FROM listing_plan")
+        plot_listings_with_plans = scalar(
+            "SELECT count(DISTINCT p.listing_id) FROM listing_plan AS p "
+            "JOIN listing AS l ON l.id = p.listing_id WHERE l.property_type = 'plot'"
+        )
+        plan_rows = scalar("SELECT count(*) FROM listing_plan")
+
+        by_kind: dict[str, int] = {}
+        by_kind_role: dict[str, dict[str, int]] = {}
+        for row in self.conn.execute(
+            "SELECT kind, role, count(*) AS n FROM listing_plan GROUP BY kind, role"
+        ).fetchall():
+            kind = str(row["kind"])
+            role = str(row["role"])
+            count = int(row["n"])
+            by_kind[kind] = by_kind.get(kind, 0) + count
+            by_kind_role.setdefault(kind, {})[role] = count
+
+        by_source = {
+            str(row["source"] or "unknown"): int(row["n"])
+            for row in self.conn.execute(
+                "SELECT source, count(*) AS n FROM listing_plan GROUP BY source "
+                "ORDER BY n DESC, source"
+            ).fetchall()
+        }
+
+        return {
+            "plot_listings": plot_listings,
+            "plot_listings_with_parcel": plot_with_parcel,
+            "plot_listings_with_coords": plot_with_coords,
+            "listings_with_plan_rows": listings_with_plans,
+            "plot_listings_with_plan_rows": plot_listings_with_plans,
+            "plan_rows": plan_rows,
+            "plan_rows_by_kind": dict(sorted(by_kind.items())),
+            "plan_rows_by_kind_role": {
+                kind: dict(sorted(roles.items())) for kind, roles in sorted(by_kind_role.items())
+            },
+            "plan_rows_by_source": by_source,
+        }
+
     def price_history_stats(self) -> dict[int, dict[str, Any]]:
         """Per-listing peak price and drop count from snapshot observations."""
         rows = self.conn.execute(

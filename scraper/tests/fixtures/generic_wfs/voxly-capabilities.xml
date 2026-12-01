@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wfs:WFS_Capabilities
+    version="2.0.0"
+    xmlns:wfs="http://www.opengis.net/wfs/2.0"
+    xmlns:ows="http://www.opengis.net/ows/1.1"
+    xmlns:voxly_app_1263011="http://voxly_app_1263011">
+  <ows:ServiceIdentification>
+    <ows:Title>Tarnów plans</ows:Title>
+  </ows:ServiceIdentification>
+  <wfs:FeatureTypeList>
+    <wfs:FeatureType>
+      <wfs:Name>voxly_app_1263011:app.AktPlanowaniaPrzestrzennego.POG</wfs:Name>
+      <wfs:Title>Obszar objęty planem ogólnym gminy</wfs:Title>
+    </wfs:FeatureType>
+    <wfs:FeatureType>
+      <wfs:Name>voxly_app_1263011:app.StrefaPlanistyczna</wfs:Name>
+      <wfs:Title>Strefy planistyczne</wfs:Title>
+    </wfs:FeatureType>
+    <wfs:FeatureType>
+      <wfs:Name>voxly_app_1263011:app.AktPlanowaniaPrzestrzennego.MPZP.elaboration</wfs:Name>
+      <wfs:Title>Zasięgi miejscowych planów w opracowaniu</wfs:Title>
+    </wfs:FeatureType>
+    <wfs:FeatureType>
+      <wfs:Name>voxly_app_1263011:app.AktPlanowaniaPrzestrzennego.MPZP</wfs:Name>
+      <wfs:Title>Zasięgi obowiązujących miejscowych planów</wfs:Title>
+    </wfs:FeatureType>
+  </wfs:FeatureTypeList>
+</wfs:WFS_Capabilities>

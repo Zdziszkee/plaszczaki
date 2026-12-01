@@ -1,17 +1,24 @@
 """Resolve plan documents for plot listings and persist ``listing_plan`` rows.
 
-Two independent sources feed the table:
+Four source families feed the table, in descending evidence order:
 
+* the gmina vector WFS advertised in ``config/plans.json``, first through the
+  generic provider adapter (:mod:`plaszczaki_scraper.plans.generic_wfs`) and
+  then through the GISon-compatible layer names in
+  :mod:`plaszczaki_scraper.plans.gison`,
+* gmina WMS GetFeatureInfo when the gmina publishes only a rendered plan map
+  (:mod:`plaszczaki_scraper.plans.wms`),
 * the national Rejestr Urbanistyczny (RU) through
   :func:`plaszczaki_scraper.parcels.plans.lookup_plans`,
-* the gmina WFS advertised in ``config/plans.json`` (GISon today) through
-  :mod:`plaszczaki_scraper.plans.gison`.
+* curated BIP pages when no service answers
+  (:mod:`plaszczaki_scraper.plans.bip`).
 
 MPZP and POG are resolved separately, so a plot covered by both a binding local
-plan and a general-plan project keeps both rows. The RU registry is the
-authoritative act list; the gmina WFS usually carries the richer status and
-raster drawing, so a gmina row replaces its RU duplicate when both describe the
-same uchwała.
+plan and a general-plan project keeps both rows. Duplicate acts are collapsed by
+uchwała/title/plan key inside one kind; the richest evidence wins, and a BIP
+link never replaces a registry or service row. Zones are attached only when the
+vector answer is unambiguous, and ``buildable_pct`` is left for an operator
+override.
 
 ``config/plan_overrides.json`` is an operator escape hatch for parcels where
 the published service is incomplete (for example a zone read from the raster
@@ -22,11 +29,14 @@ create a row when the service returns nothing. ``notes`` stays config-only: the
 
 from __future__ import annotations
 
+import hashlib
+import importlib
 import json
 import logging
 import re
 import time
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -41,8 +51,17 @@ from plaszczaki_scraper.parcels.plans import (
     PlansObservation,
     lookup_plans,
 )
+from plaszczaki_scraper.plans.bip import (
+    BipPlanLink,
+    BipSource,
+    BipSourceKind,
+    discover_bip,
+    filter_bip_links,
+    load_bip_sources,
+)
 from plaszczaki_scraper.plans.config import (
     PLAN_KINDS,
+    PLAN_SERVICES,
     PlanSourcesConfig,
 )
 from plaszczaki_scraper.plans.gison import (
@@ -50,10 +69,11 @@ from plaszczaki_scraper.plans.gison import (
     PlanAct,
     PlanKind,
     PlanZone,
-    covering_plans_for_point,
     point_to_3857,
-    resolve_zones,
 )
+from plaszczaki_scraper.plans.gison import resolve_plans as gison_resolve_plans
+from plaszczaki_scraper.plans.gison import resolve_zones as gison_resolve_zones
+from plaszczaki_scraper.plans.wms import PlanSourceDiagnostic, resolve_wms_plans
 from plaszczaki_scraper.ratelimit import HostRateLimiter
 
 logger = logging.getLogger(__name__)
@@ -62,6 +82,39 @@ PLAN_OVERRIDES_RELATIVE_PATH = Path("config") / "plan_overrides.json"
 
 RU_SOURCE = "Rejestr Urbanistyczny"
 GMINA_SOURCE = "gmina WFS"
+GMINA_WMS_SOURCE = "gmina WMS"
+BIP_SOURCE = "BIP"
+
+# Evidence richness used when several sources describe the same act. A vector
+# WFS row wins over a WMS attribute read, which in turn wins over the national
+# registry's coverage-only record. A BIP link is declared evidence only, so it
+# fills gaps but never replaces a registry or service row.
+_BIP_RICHNESS = 0
+_RU_RICHNESS = 1
+_WMS_RICHNESS = 2
+_WFS_RICHNESS = 3
+_OVERRIDE_RICHNESS = 4
+
+_WFS_ACT_KINDS = frozenset({"mpzp", "pog"})
+
+# BIP labels are coarse; project evidence is checked before binding evidence so
+# "projekt uchwały" is never promoted to an adopted plan.
+_BIP_PROJECT_TOKENS = (
+    "projekt",
+    "opracow",
+    "przyjmow",
+    "sporz",
+    "konsultac",
+    "wyloz",
+    "wyłoż",
+)
+_BIP_BINDING_TOKENS = (
+    "uchwalon",
+    "obowiaz",
+    "obowiąz",
+    "przyjet",
+    "przyjęt",
+)
 
 PLAN_ROLES = frozenset({"binding", "project", "study", "archived"})
 PLAN_METHODS = frozenset({"vector", "raster", "declared", "coverage_only"})
@@ -116,6 +169,32 @@ class PlanCandidate:
 
 
 @dataclass(frozen=True, slots=True)
+class GminaSource:
+    """One advertised gmina endpoint for a plan kind."""
+
+    kind: str
+    service: str
+    url: str
+    provider: str
+    adapter: str
+
+
+def _load_generic_wfs() -> Any:
+    """Return the optional generic WFS module without making it a hard import.
+
+    The module is developed alongside this resolver; keeping the import lazy
+    lets either side land first while tests can inject a fake implementation.
+    """
+    try:
+        return importlib.import_module("plaszczaki_scraper.plans.generic_wfs")
+    except ImportError:
+        return None
+
+
+generic_wfs: Any = _load_generic_wfs()
+
+
+@dataclass(frozen=True, slots=True)
 class PlanOverride:
     """One operator override, keyed by the parcel of the listing."""
 
@@ -155,6 +234,8 @@ class _PlanEntry:
     valid_from: str | None = None
     valid_to: str | None = None
     match_keys: tuple[str, ...] = ()
+    richness: int = _RU_RICHNESS
+    origin: str = "ru"
 
     def as_row(self, observed_at: int) -> dict[str, Any]:
         return {
@@ -317,49 +398,282 @@ def _cached_observation(
 
 
 # ---------------------------------------------------------------------------
-# Gmina WFS
+# Gmina WFS / WMS sources
 # ---------------------------------------------------------------------------
 
 
-def gmina_wfs_sources(plan_config: PlanSourcesConfig, teryt: str) -> list[tuple[str, str]]:
-    """Pick one WFS URL per plan kind for a gmina, preferring a GISon adapter."""
-    selected: dict[str, tuple[int, str]] = {}
+def gmina_sources(
+    plan_config: PlanSourcesConfig,
+    teryt: str,
+    kind: str,
+) -> list[GminaSource]:
+    """Return every WFS and WMS endpoint advertised for a gmina plan kind.
+
+    All endpoints are kept (not just the GISon one) so the resolver can try the
+    whole catalogue. Duplicate ``(service, url)`` pairs are collapsed, and the
+    result is ordered WFS first, then WMS; insertion order inside each service
+    follows ``plans.json`` so the output is deterministic.
+    """
+    sources: list[GminaSource] = []
+    seen: set[tuple[str, str]] = set()
     for source in plan_config.sources.values():
-        if source.teryt_gmina != teryt or source.kind not in {"mpzp", "pog"}:
+        if source.teryt_gmina != teryt or source.kind != kind:
             continue
-        urls = source.services.get("wfs")
-        if not urls:
-            continue
-        rank = 0 if source.adapter == "gison-wfs" else 1
-        current = selected.get(source.kind)
-        if current is None or rank < current[0]:
-            selected[source.kind] = (rank, urls[0])
-    return [(kind, url) for kind, (_rank, url) in sorted(selected.items())]
+        for service in ("wfs", "wms"):
+            for url in source.services.get(service, ()):
+                key = (service, url.rstrip("/"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                sources.append(
+                    GminaSource(
+                        kind=kind,
+                        service=service,
+                        url=url,
+                        provider=source.provider,
+                        adapter=source.adapter,
+                    )
+                )
+    sources.sort(key=lambda item: 0 if item.service == "wfs" else 1)
+    return sources
 
 
-def _gmina_entries(act: PlanAct) -> list[_PlanEntry]:
+def _act_entries(
+    act: PlanAct,
+    *,
+    source: str,
+    method: str,
+    confidence: str,
+    richness: int,
+    origin: str,
+    kind: str | None = None,
+) -> list[_PlanEntry]:
     status = _gmina_status(act.status)
     status_text = act.status.strip() or plan_status_label(status)
     return [
         _PlanEntry(
-            kind=act.kind,
+            kind=kind or act.kind,
             plan_key=_stable_plan_key(act),
             role=_role_for_status(status),
             status=status_text,
-            method="coverage_only",
-            confidence="high" if status == "binding" else "medium",
-            source=GMINA_SOURCE,
+            method=method,
+            confidence=confidence,
+            source=source,
             source_url=act.source_url or None,
             valid_from=act.valid_from,
             valid_to=act.valid_to,
             match_keys=_match_keys(act.uchwala, act.title, _stable_plan_key(act)),
+            richness=richness,
+            origin=origin,
         )
     ]
 
 
+def _gmina_entries(act: PlanAct, *, kind: str | None = None) -> list[_PlanEntry]:
+    return _act_entries(
+        act,
+        source=GMINA_SOURCE,
+        method="vector",
+        confidence="high" if _gmina_status(act.status) == "binding" else "medium",
+        richness=_WFS_RICHNESS,
+        origin="wfs",
+        kind=kind,
+    )
+
+
+def _wms_entries(act: PlanAct, *, kind: str | None = None) -> list[_PlanEntry]:
+    return _act_entries(
+        act,
+        source=GMINA_WMS_SOURCE,
+        method="coverage_only",
+        confidence="medium",
+        richness=_WMS_RICHNESS,
+        origin="wms",
+        kind=kind,
+    )
+
+
+def _load_bip_sources_safe() -> list[BipSource]:
+    try:
+        return load_bip_sources()
+    except Exception as exc:
+        logger.warning("BIP plan source registry unavailable: %s", _short_error(exc))
+        return []
+
+
+def _bip_sources_for(
+    sources: list[BipSource],
+    teryt: str,
+    kind: str,
+) -> list[BipSource]:
+    return [source for source in sources if source.teryt == teryt and source.kind in {kind, "both"}]
+
+
+def _bip_role(link: BipPlanLink) -> str | None:
+    haystack = f"{link.title} {link.status_text or ''}".casefold()
+    if any(token in haystack for token in _BIP_PROJECT_TOKENS):
+        return "project"
+    if any(token in haystack for token in _BIP_BINDING_TOKENS):
+        return "binding"
+    return None
+
+
+def _bip_plan_key(link: BipPlanLink, kind: str) -> str:
+    identity = link.uchwala or link.url
+    digest = hashlib.sha1(f"{kind}|{identity}".encode()).hexdigest()[:16]
+    return f"bip:{digest}"
+
+
+def _bip_entries(link: BipPlanLink, *, kind: str) -> list[_PlanEntry]:
+    title = (link.title or "").strip()
+    if (
+        not title
+        or title.casefold().startswith("http")
+        or title.casefold()
+        in {
+            "planowanie przestrzenne",
+            "planowanie przestrzenne.",
+        }
+    ):
+        return []
+    role = _bip_role(link)
+    if role is None:
+        return []
+    plan_key = _bip_plan_key(link, kind)
+    return [
+        _PlanEntry(
+            kind=kind,
+            plan_key=plan_key,
+            role=role,
+            status=link.status_text,
+            # BIP has no zone data; use the link title as the display heading.
+            zone_label=link.title,
+            method="declared",
+            confidence="low",
+            source=BIP_SOURCE,
+            source_url=link.url,
+            match_keys=_match_keys(link.uchwala, link.title, plan_key),
+            richness=_BIP_RICHNESS,
+            origin="bip",
+        )
+    ]
+
+
+_BIP_SKIP_TOKENS = (
+    "przystapieni",
+    "przystąpieni",
+    "obwieszczeni",
+    "wykaz wniosk",
+    "wykaz wniosków",
+    "wniosk o sporz",
+    "wniosków o sporz",
+)
+
+_BIP_PREFERRED_TOKENS = (
+    "plan ogólny",
+    "plan ogolny",
+    "miejscowy plan",
+    "miejscowe plany",
+    "rejestr uchwał",
+    "rejestr uchwal",
+    "mpzp",
+    "pog",
+)
+
+
+def _select_bip_links(links: list[BipPlanLink], *, kind: str, limit: int = 2) -> list[BipPlanLink]:
+    """Prefer the main plan list over navigation/notice sub-pages."""
+
+    def haystack(link: BipPlanLink) -> str:
+        return f"{link.title} {link.status_text or ''}".casefold()
+
+    def unusable(link: BipPlanLink) -> bool:
+        title = (link.title or "").strip().casefold()
+        return (
+            not title
+            or title.startswith("http")
+            or title in {"planowanie przestrzenne", "planowanie przestrzenne."}
+        )
+
+    candidates = [link for link in links if not unusable(link)]
+    preferred = [
+        link
+        for link in candidates
+        if any(token in haystack(link) for token in _BIP_PREFERRED_TOKENS)
+    ]
+    selected = [
+        link
+        for link in (preferred or candidates)
+        if not any(token in haystack(link) for token in _BIP_SKIP_TOKENS)
+    ]
+    if kind == "pog":
+        limit = 1
+    return (selected or candidates or links)[:limit]
+
+
+def _discover_bip_source(
+    client: httpx.Client,
+    source: BipSource,
+    *,
+    kind: str,
+    timeout: float,
+    limiter: HostRateLimiter | None,
+    rps: float | None,
+    store: Any = None,
+) -> tuple[list[BipPlanLink], PlanSourceDiagnostic]:
+    cache_key = f"bip:{source.url}:{kind}"
+    if store is not None:
+        cached = store.cache_get(cache_key)
+        if isinstance(cached, dict):
+            try:
+                cached_links = [BipPlanLink(**item) for item in cached.get("links", [])]
+                cached_diagnostic = PlanSourceDiagnostic(**cached["diagnostic"])
+                return cached_links, cached_diagnostic
+            except TypeError, KeyError:
+                logger.debug("ignoring malformed BIP cache entry for %s", source.url)
+
+    try:
+        discovery = discover_bip(
+            client,
+            source,
+            timeout=timeout,
+            limiter=limiter,
+            rps=rps,
+        )
+    except Exception as exc:
+        diagnostic = PlanSourceDiagnostic(BIP_SOURCE, source.url, "error", _short_error(exc))
+        if store is not None:
+            store.cache_set(cache_key, {"links": [], "diagnostic": asdict(diagnostic)}, 86400)
+        return [], diagnostic
+
+    links = filter_bip_links(
+        discovery.links,
+        kind=cast("BipSourceKind", kind),
+        limit=20,
+    )
+    links = _select_bip_links(links, kind=kind, limit=2)
+    diagnostic = discovery.diagnostic
+    status = diagnostic.status
+    reason = diagnostic.reason
+    if status == "ok" and not links:
+        status = "empty"
+        reason = f"{reason}; no {kind} link on the page"
+    diagnostic = PlanSourceDiagnostic(BIP_SOURCE, source.url, status, reason)
+    if store is not None:
+        store.cache_set(
+            cache_key,
+            {
+                "links": [asdict(link) for link in links],
+                "diagnostic": asdict(diagnostic),
+            },
+            86400,
+        )
+    return links, diagnostic
+
+
 def _assign_zones(entries: list[_PlanEntry], zones: list[PlanZone]) -> None:
     """Attach a vector zone when the match is unambiguous; otherwise leave null."""
-    gmina = [entry for entry in entries if entry.source == GMINA_SOURCE]
+    gmina = [entry for entry in entries if entry.origin == "wfs"]
     if not gmina or not zones:
         return
     usable = [zone for zone in zones if zone.symbol or zone.designation]
@@ -381,28 +695,52 @@ def _assign_zones(entries: list[_PlanEntry], zones: list[PlanZone]) -> None:
 
 def _zones_for_point(
     client: httpx.Client,
-    urls: list[str],
-    lat: float,
-    lng: float,
+    refs: list[GminaSource],
     *,
+    bbox_3857: tuple[float, float, float, float],
     limiter: HostRateLimiter | None,
     rps: float | None,
+    timeout: float,
 ) -> list[PlanZone]:
-    if not urls:
+    if not refs:
         return []
-    x, y = point_to_3857(lat, lng)
-    bbox = (
-        x - DEFAULT_RADIUS_M,
-        y - DEFAULT_RADIUS_M,
-        x + DEFAULT_RADIUS_M,
-        y + DEFAULT_RADIUS_M,
-    )
     zones: list[PlanZone] = []
-    for url in urls:
+    for ref in refs:
+        generic = generic_wfs
+        if generic is not None:
+            try:
+                generic_zones = list(
+                    generic.resolve_zones(
+                        client,
+                        ref.url,
+                        bbox_3857=bbox_3857,
+                        limit=200,
+                        limiter=limiter,
+                        rps=rps,
+                        timeout=timeout,
+                    )
+                )
+                if generic_zones:
+                    zones.extend(generic_zones)
+                    continue
+            except Exception:
+                logger.debug("generic WFS zones failed for %s", ref.url, exc_info=True)
+        if ref.adapter != "gison-wfs" and generic is not None:
+            # The GISon layer names only make sense on a GISon endpoint.
+            continue
         try:
-            zones.extend(resolve_zones(client, url, bbox_3857=bbox, limiter=limiter, rps=rps))
+            zones.extend(
+                gison_resolve_zones(
+                    client,
+                    ref.url,
+                    bbox_3857=bbox_3857,
+                    limiter=limiter,
+                    rps=rps,
+                    timeout=timeout,
+                )
+            )
         except Exception:
-            logger.warning("plan zone lookup failed for %s", url, exc_info=True)
+            logger.warning("plan zone lookup failed for %s", ref.url, exc_info=True)
     return zones
 
 
@@ -412,25 +750,48 @@ def _zones_for_point(
 
 
 def _dedupe(entries: list[_PlanEntry]) -> list[_PlanEntry]:
-    """Drop RU duplicates of a gmina act; never merge MPZP with POG."""
-    gmina_keys: dict[str, set[str]] = {}
-    for entry in entries:
-        if entry.source == GMINA_SOURCE:
-            gmina_keys.setdefault(entry.kind, set()).update(entry.match_keys)
+    """Collapse duplicate acts by uchwała/title/key, keeping the richest row.
 
-    seen: set[tuple[str, str]] = set()
+    Sources are visited richest first, so a vector WFS act replaces a WMS or
+    Rejestr Urbanistyczny record for the same uchwała. MPZP and POG never merge
+    because the match key is scoped to the plan kind.
+    """
+    ordered = sorted(enumerate(entries), key=lambda item: (-item[1].richness, item[0]))
+    claimed: dict[tuple[str, str], _PlanEntry] = {}
     result: list[_PlanEntry] = []
-    for entry in entries:
-        if entry.source == RU_SOURCE and any(
-            key in gmina_keys.get(entry.kind, set()) for key in entry.match_keys
-        ):
-            continue
-        identity = (entry.kind, _normalize_key(entry.plan_key))
-        if identity in seen:
-            continue
-        seen.add(identity)
-        result.append(entry)
+    for _index, entry in ordered:
+        target: _PlanEntry | None = None
+        for key in entry.match_keys:
+            target = claimed.get((entry.kind, key))
+            if target is not None:
+                break
+        if target is None:
+            target = entry
+            result.append(entry)
+        else:
+            _fill_missing(target, entry)
+        for key in entry.match_keys:
+            claimed.setdefault((entry.kind, key), target)
     return result
+
+
+def _fill_missing(target: _PlanEntry, other: _PlanEntry) -> None:
+    """Copy details the richer row did not carry, never overwrite it."""
+    unknown_status = plan_status_label("unknown")
+    for name in (
+        "status",
+        "zone_symbol",
+        "zone_label",
+        "source_url",
+        "valid_from",
+        "valid_to",
+    ):
+        current = getattr(target, name)
+        incoming = getattr(other, name)
+        missing = not current or (name == "status" and current == unknown_status)
+        if missing and incoming:
+            setattr(target, name, incoming)
+    target.match_keys = tuple(dict.fromkeys((*target.match_keys, *other.match_keys)))
 
 
 def _override_matches(override: PlanOverride, entry: _PlanEntry) -> bool:
@@ -498,6 +859,8 @@ def _entry_from_override(override: PlanOverride) -> _PlanEntry | None:
         valid_from=override.valid_from,
         valid_to=override.valid_to,
         match_keys=_match_keys(override.uchwala, override.title, plan_key),
+        richness=_OVERRIDE_RICHNESS,
+        origin="override",
     )
 
 
@@ -643,6 +1006,102 @@ def resolve_http_client(client: object) -> httpx.Client | None:
     return underlying if isinstance(underlying, httpx.Client) else None
 
 
+def _short_error(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"[:160]
+
+
+def _resolve_wfs_source(
+    client: httpx.Client,
+    ref: GminaSource,
+    *,
+    bbox_3857: tuple[float, float, float, float],
+    kind: str,
+    limiter: HostRateLimiter | None,
+    rps: float | None,
+    timeout: float,
+) -> tuple[list[PlanAct], bool, str]:
+    """Try the generic WFS first, then the GISon-compatible MapServer path."""
+    errors: list[str] = []
+    answered = False
+    generic = generic_wfs
+    if generic is not None:
+        try:
+            acts = list(
+                generic.resolve_plans(
+                    client,
+                    ref.url,
+                    bbox_3857=bbox_3857,
+                    kind=kind,
+                    limit=100,
+                    limiter=limiter,
+                    rps=rps,
+                    timeout=timeout,
+                )
+            )
+        except Exception as exc:
+            errors.append(f"generic: {_short_error(exc)}")
+            logger.debug("generic WFS lookup failed for %s", ref.url, exc_info=True)
+        else:
+            answered = True
+            if acts:
+                return acts, True, "vector WFS"
+    if kind not in _WFS_ACT_KINDS:
+        return [], answered, "; ".join(errors) or "unsupported WFS plan kind"
+    try:
+        acts = list(
+            gison_resolve_plans(
+                client,
+                ref.url,
+                bbox_3857=bbox_3857,
+                kind=cast("PlanKind", kind),
+                limit=50,
+                limiter=limiter,
+                rps=rps,
+            )
+        )
+    except Exception as exc:
+        errors.append(f"gison: {_short_error(exc)}")
+        logger.warning("GISon WFS lookup failed for %s", ref.url, exc_info=True)
+        return [], answered, "; ".join(errors)
+    if acts:
+        return acts, True, "vector WFS (GISon fallback)"
+    return [], True, "no matching act"
+
+
+def _resolve_wms_source(
+    client: httpx.Client,
+    ref: GminaSource,
+    *,
+    lat: float,
+    lng: float,
+    kind: str,
+    timeout: float,
+    limiter: HostRateLimiter | None,
+    rps: float | None,
+) -> tuple[list[PlanAct], list[PlanSourceDiagnostic]]:
+    if limiter is not None:
+        limiter.wait(ref.url, rps)
+    diagnostics: list[PlanSourceDiagnostic] = []
+    acts = resolve_wms_plans(
+        client,
+        ref.url,
+        lat=lat,
+        lng=lng,
+        kind=kind,
+        timeout=timeout,
+        provider=ref.provider,
+        diagnostics=diagnostics,
+    )
+    return acts, diagnostics
+
+
+def _plan_kinds(parcel_config: ParcelConfig) -> tuple[str, ...]:
+    kinds = tuple(
+        dict.fromkeys(group.key for group in parcel_config.plan_groups if group.key in PLAN_KINDS)
+    )
+    return kinds or ("mpzp", "pog")
+
+
 def resolve_listing_plans(
     plan_config: PlanSourcesConfig,
     parcel_config: ParcelConfig,
@@ -654,19 +1113,25 @@ def resolve_listing_plans(
     store: Any = None,
     wfs_client: httpx.Client | None = None,
     limiter: HostRateLimiter | None = None,
+    diagnostics: list[PlanSourceDiagnostic] | None = None,
+    bip_sources: list[BipSource] | None = None,
 ) -> list[dict[str, Any]]:
     """Resolve every MPZP/POG document covering one plot listing.
 
-    Both sources are queried independently. A source failure is logged and the
-    other source still contributes rows; only when every attempted source fails
-    does :class:`PlanResolveError` propagate, so the writer can keep the
-    previous rows instead of deleting them.
+    The national registry is queried first, then every WFS advertised for the
+    gmina and kind. Only when no WFS yields an act are the WMS endpoints tried,
+    which keeps raster-only gminas from producing a false "no plan". If neither
+    service answers, the curated BIP pages for the gmina are read as declared
+    coverage. A source failure is logged and the other sources still contribute
+    rows; only when every attempted source fails does :class:`PlanResolveError`
+    propagate, so the writer can keep the previous rows instead of deleting them.
     """
     current = _ms_now() if now is None else now
     entries: list[_PlanEntry] = []
     attempts = 0
     successes = 0
     failures = 0
+    sink = diagnostics if diagnostics is not None else []
 
     if listing.parcel_id:
         observation = _cached_observation(store, parcel_config, listing.parcel_id, current)
@@ -674,53 +1139,166 @@ def resolve_listing_plans(
             attempts += 1
             try:
                 observation = lookup_plans(client, parcel_config, listing.parcel_id)
-            except Exception:
+            except Exception as exc:
                 failures += 1
                 logger.warning("RU plan lookup failed for %s", listing.parcel_id, exc_info=True)
+                sink.append(
+                    PlanSourceDiagnostic(
+                        RU_SOURCE,
+                        parcel_config.plans_query_url,
+                        "error",
+                        _short_error(exc),
+                    )
+                )
             else:
                 successes += 1
-                entries.extend(_ru_entries(observation))
+                ru_entries = _ru_entries(observation)
+                entries.extend(ru_entries)
+                sink.append(
+                    PlanSourceDiagnostic(
+                        RU_SOURCE,
+                        parcel_config.plans_query_url,
+                        "ok" if ru_entries else "empty",
+                        f"{len(ru_entries)} act(s)",
+                    )
+                )
         else:
             attempts += 1
             successes += 1
-            entries.extend(_ru_entries(observation))
+            ru_entries = _ru_entries(observation)
+            entries.extend(ru_entries)
+            sink.append(
+                PlanSourceDiagnostic(
+                    RU_SOURCE,
+                    parcel_config.plans_query_url,
+                    "ok" if ru_entries else "empty",
+                    f"{len(ru_entries)} act(s) (cached)",
+                )
+            )
 
     http = wfs_client if wfs_client is not None else resolve_http_client(client)
     if http is not None and listing.parcel_id:
         teryt = parcel_teryt(listing.parcel_id)
         rps = plan_config.defaults.rps if limiter is not None else None
-        used_urls: list[str] = []
-        for kind, url in gmina_wfs_sources(plan_config, teryt):
-            attempts += 1
-            try:
-                acts = covering_plans_for_point(
+        timeout = plan_config.defaults.timeout_seconds
+        x, y = point_to_3857(listing.lat, listing.lng)
+        bbox = (
+            x - DEFAULT_RADIUS_M,
+            y - DEFAULT_RADIUS_M,
+            x + DEFAULT_RADIUS_M,
+            y + DEFAULT_RADIUS_M,
+        )
+        for kind in _plan_kinds(parcel_config):
+            kind_had_rows = any(entry.kind == kind for entry in entries)
+            refs = gmina_sources(plan_config, teryt, kind)
+            wfs_refs = [ref for ref in refs if ref.service == "wfs"]
+            wms_refs = [ref for ref in refs if ref.service == "wms"]
+            used_zones: list[GminaSource] = []
+            wfs_found = False
+
+            for ref in wfs_refs:
+                attempts += 1
+                acts, answered, reason = _resolve_wfs_source(
                     http,
-                    url,
-                    listing.lat,
-                    listing.lng,
-                    kind=cast("PlanKind", kind),
+                    ref,
+                    bbox_3857=bbox,
+                    kind=kind,
                     limiter=limiter,
                     rps=rps,
+                    timeout=timeout,
                 )
-            except Exception:
-                failures += 1
-                logger.warning("gmina WFS lookup failed for %s", url, exc_info=True)
+                if answered:
+                    successes += 1
+                else:
+                    failures += 1
+                if acts:
+                    wfs_found = True
+                    used_zones.append(ref)
+                    for act in acts:
+                        entries.extend(_gmina_entries(act, kind=kind))
+                sink.append(
+                    PlanSourceDiagnostic(
+                        ref.provider,
+                        ref.url,
+                        "ok" if acts else ("empty" if answered else "error"),
+                        reason,
+                    )
+                )
+
+            if used_zones:
+                zones = _zones_for_point(
+                    http,
+                    used_zones,
+                    bbox_3857=bbox,
+                    limiter=limiter,
+                    rps=rps,
+                    timeout=timeout,
+                )
+                _assign_zones(entries, zones)
+
+            if wfs_found:
                 continue
-            successes += 1
-            if url not in used_urls:
-                used_urls.append(url)
-            for act in acts:
-                entries.extend(_gmina_entries(act))
-        if used_urls:
-            zones = _zones_for_point(
-                http,
-                used_urls,
-                listing.lat,
-                listing.lng,
-                limiter=limiter,
-                rps=rps,
-            )
-            _assign_zones(entries, zones)
+
+            wms_found = False
+            for ref in wms_refs:
+                attempts += 1
+                try:
+                    acts, local = _resolve_wms_source(
+                        http,
+                        ref,
+                        lat=listing.lat,
+                        lng=listing.lng,
+                        kind=kind,
+                        timeout=timeout,
+                        limiter=limiter,
+                        rps=rps,
+                    )
+                except Exception as exc:
+                    failures += 1
+                    logger.warning("WMS plan lookup failed for %s", ref.url, exc_info=True)
+                    sink.append(
+                        PlanSourceDiagnostic(ref.provider, ref.url, "error", _short_error(exc))
+                    )
+                    continue
+                sink.extend(local)
+                status = local[-1].status if local else ("ok" if acts else "empty")
+                if status == "error":
+                    failures += 1
+                else:
+                    successes += 1
+                if acts:
+                    wms_found = True
+                    for act in acts:
+                        entries.extend(_wms_entries(act, kind=kind))
+
+            if wms_found:
+                continue
+
+            if kind_had_rows:
+                # The registry already provided act(s) for this kind; BIP is a
+                # declared fallback for otherwise empty kinds only.
+                continue
+
+            if bip_sources is None:
+                bip_sources = _load_bip_sources_safe()
+            for source in _bip_sources_for(bip_sources, teryt, kind):
+                attempts += 1
+                links, diagnostic = _discover_bip_source(
+                    http,
+                    source,
+                    kind=kind,
+                    timeout=timeout,
+                    limiter=limiter,
+                    rps=rps,
+                    store=store,
+                )
+                sink.append(diagnostic)
+                if diagnostic.status == "error":
+                    failures += 1
+                else:
+                    successes += 1
+                for link in links:
+                    entries.extend(_bip_entries(link, kind=kind))
 
     if attempts and not successes:
         raise PlanResolveError(
@@ -742,6 +1320,76 @@ def _candidate_from_row(row: Any) -> PlanCandidate:
         lat=float(row["lat"]),
         lng=float(row["lng"]),
     )
+
+
+def _diagnostics_report(counts: Counter[tuple[str, str]]) -> dict[str, Any]:
+    """Aggregate source attempts without leaking one entry per listing."""
+    by_status = {"ok": 0, "empty": 0, "error": 0}
+    by_provider: dict[str, dict[str, int]] = {}
+    for (provider, status), count in counts.items():
+        if status not in by_status:
+            continue
+        by_status[status] += count
+        row = by_provider.setdefault(
+            provider,
+            {"ok": 0, "empty": 0, "error": 0, "total": 0},
+        )
+        row[status] += count
+        row["total"] += count
+    return {
+        "by_status": by_status,
+        "by_provider": dict(sorted(by_provider.items())),
+    }
+
+
+def _source_matrix(plan_config: PlanSourcesConfig) -> list[dict[str, Any]]:
+    """Sources grouped by kind/provider/adapter with per-service counts."""
+    groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for source in plan_config.sources.values():
+        key = (source.kind, source.provider, source.adapter)
+        row = groups.setdefault(
+            key,
+            {
+                "sources": 0,
+                "services": dict.fromkeys(PLAN_SERVICES, 0),
+                "urls": dict.fromkeys(PLAN_SERVICES, 0),
+            },
+        )
+        row["sources"] += 1
+        for service, urls in source.services.items():
+            if urls:
+                row["services"][service] += 1
+                row["urls"][service] += len(urls)
+    matrix = [
+        {
+            "kind": kind,
+            "provider": provider,
+            "adapter": adapter,
+            "sources": row["sources"],
+            "services": row["services"],
+            "urls": row["urls"],
+        }
+        for (kind, provider, adapter), row in groups.items()
+    ]
+    matrix.sort(
+        key=lambda row: (
+            str(row["kind"]),
+            -int(row["sources"]),
+            str(row["provider"]),
+            str(row["adapter"]),
+        )
+    )
+    return matrix
+
+
+def build_plan_coverage(
+    plan_config: PlanSourcesConfig,
+    database: dict[str, Any],
+) -> dict[str, Any]:
+    """Combine the static source catalogue with read-only DB coverage."""
+    sources = plan_config.summary()
+    sources["matrix"] = _source_matrix(plan_config)
+    return {"sources": sources, "database": database}
 
 
 def refresh_plans(
@@ -777,6 +1425,7 @@ def refresh_plans(
         "failed": 0,
         "dry_run": dry_run,
         "errors": {},
+        "diagnostics": _diagnostics_report(Counter()),
     }
     if dry_run:
         report["due"] = len(
@@ -797,8 +1446,11 @@ def refresh_plans(
 
     http = wfs_client if wfs_client is not None else resolve_http_client(client)
     limiter = HostRateLimiter(plan_config.defaults.rps)
+    bip_sources = _load_bip_sources_safe()
+    diagnostic_counts: Counter[tuple[str, str]] = Counter()
     for row in candidates:
         listing = _candidate_from_row(row)
+        local: list[PlanSourceDiagnostic] = []
         try:
             rows = resolve_listing_plans(
                 plan_config,
@@ -810,26 +1462,43 @@ def refresh_plans(
                 store=store,
                 wfs_client=http,
                 limiter=limiter,
+                diagnostics=local,
+                bip_sources=bip_sources,
             )
         except Exception as exc:
             report["failed"] += 1
             report["errors"][type(exc).__name__] = str(exc)[:200]
+            _count_diagnostics(diagnostic_counts, local)
             continue
+        _count_diagnostics(diagnostic_counts, local)
         report["processed"] += 1
         report["rows"] += db.replace_listing_plans(listing.listing_id, rows, now=current)
+    report["diagnostics"] = _diagnostics_report(diagnostic_counts)
     return report
 
 
+def _count_diagnostics(
+    counts: Counter[tuple[str, str]],
+    diagnostics: list[PlanSourceDiagnostic],
+) -> None:
+    for diagnostic in diagnostics:
+        counts[(diagnostic.provider, diagnostic.status)] += 1
+
+
 __all__ = [
+    "BIP_SOURCE",
     "GMINA_SOURCE",
+    "GMINA_WMS_SOURCE",
     "PLAN_CONFIDENCES",
     "PLAN_METHODS",
     "PLAN_ROLES",
     "RU_SOURCE",
+    "GminaSource",
     "PlanCandidate",
     "PlanOverride",
     "PlanResolveError",
-    "gmina_wfs_sources",
+    "build_plan_coverage",
+    "gmina_sources",
     "load_plan_overrides",
     "parcel_teryt",
     "parse_plan_overrides",

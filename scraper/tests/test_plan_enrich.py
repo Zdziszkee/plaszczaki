@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -12,6 +12,8 @@ import pytest
 from plaszczaki_scraper.config import ConfigError, repo_root
 from plaszczaki_scraper.db import Database
 from plaszczaki_scraper.parcels.config import parse_parcels_config
+from plaszczaki_scraper.plans import enrich
+from plaszczaki_scraper.plans.bip import BipSource, BipSourceKind
 from plaszczaki_scraper.plans.config import (
     PlanDefaults,
     PlanSourceConfig,
@@ -19,17 +21,28 @@ from plaszczaki_scraper.plans.config import (
     PlanVoivodeship,
 )
 from plaszczaki_scraper.plans.enrich import (
+    BIP_SOURCE,
     GMINA_SOURCE,
+    GMINA_WMS_SOURCE,
     RU_SOURCE,
     PlanCandidate,
     PlanResolveError,
-    gmina_wfs_sources,
+    build_plan_coverage,
+    gmina_sources,
     load_plan_overrides,
     parse_plan_overrides,
     refresh_plans,
     resolve_listing_plans,
 )
-from plaszczaki_scraper.plans.gison import MPZP_LAYER, POG_LAYER, ZONE_LAYER
+from plaszczaki_scraper.plans.gison import (
+    MPZP_LAYER,
+    POG_LAYER,
+    ZONE_LAYER,
+    PlanAct,
+    PlanKind,
+    PlanZone,
+)
+from plaszczaki_scraper.plans.wms import PlanSourceDiagnostic
 
 FIXTURE = Path(__file__).parent / "fixtures" / "gison" / "krzeszowice-mpzp.gml"
 WFS_URL = "https://administracja.gison.pl/zasiegi_mpzp_wfs_nazwa/krzeszowice"
@@ -91,10 +104,16 @@ def plan_source(
     *,
     kind: str = "mpzp",
     wfs: str | None = WFS_URL,
+    wms: str | None = None,
     adapter: str = "gison-wfs",
+    provider: str = "gison",
     source_id: str = "PL.ZIPPZP.6066",
 ) -> PlanSourceConfig:
-    services: dict[str, tuple[str, ...]] = {"wfs": (wfs,)} if wfs else {}
+    services: dict[str, tuple[str, ...]] = {}
+    if wfs:
+        services["wfs"] = (wfs,)
+    if wms:
+        services["wms"] = (wms,)
     return PlanSourceConfig(
         id=f"{source_id}-{kind}",
         kind=kind,
@@ -107,7 +126,7 @@ def plan_source(
         jednostka="Gmina Krzeszowice",
         regon="351555750",
         numer="6066",
-        provider="gison",
+        provider=provider,
         adapter=adapter,
         services=services,
         data_zgloszenia=None,
@@ -183,6 +202,19 @@ class ExplodingClient(FakeParcelClient):
         raise AssertionError("network must not be used")
 
 
+WFS_CAPABILITIES = b"""<?xml version="1.0" encoding="UTF-8"?>
+<wfs:WFS_Capabilities version="2.0.0"
+    xmlns:wfs="http://www.opengis.net/wfs/2.0"
+    xmlns:ms="http://mapserver.gis.umn.edu/mapserver">
+  <wfs:FeatureTypeList>
+    <wfs:FeatureType><wfs:Name>ms:app.AktPlanowaniaPrzestrzennego.MPZP</wfs:Name></wfs:FeatureType>
+    <wfs:FeatureType><wfs:Name>ms:app.AktPlanowaniaPrzestrzennego.POG</wfs:Name></wfs:FeatureType>
+    <wfs:FeatureType><wfs:Name>ms:app.StrefaPlanistyczna</wfs:Name></wfs:FeatureType>
+  </wfs:FeatureTypeList>
+</wfs:WFS_Capabilities>
+"""
+
+
 def wfs_client(
     *,
     mpzp: bytes | None = None,
@@ -190,6 +222,8 @@ def wfs_client(
     zones: bytes | None = None,
 ) -> httpx.Client:
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("REQUEST") == "GetCapabilities":
+            return httpx.Response(200, content=WFS_CAPABILITIES)
         type_name = request.url.params.get("TYPENAMES", "")
         if type_name == ZONE_LAYER:
             return httpx.Response(200, content=zones or b"")
@@ -199,6 +233,111 @@ def wfs_client(
         return httpx.Response(200, content=mpzp if mpzp is not None else FIXTURE.read_bytes())
 
     return httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+
+
+BIP_HTML = """<!doctype html>
+<html><body><ul>
+  <li><a href="/plany/pog-projekt.pdf">Plan ogólny gminy Krzeszowice w sporządzeniu - projekt</a></li>
+  <li><a href="/plany/mpzp-2017.pdf">Miejscowy plan zagospodarowania przestrzennego uchwalony
+      uchwałą nr XXXVII/458/2017</a></li>
+</ul></body></html>
+"""
+
+
+def bip_client(body: str = BIP_HTML) -> httpx.Client:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            text=body,
+            headers={"content-type": "text/html; charset=utf-8"},
+        )
+
+    return httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+
+
+def bip_source(*, kind: str = "both", teryt: str = "120606") -> BipSource:
+    return BipSource(
+        teryt=teryt,
+        gmina="Krzeszowice",
+        kind=cast("BipSourceKind", kind),
+        url="https://bip.test/plany",
+        provider="bip",
+        notes="test source",
+    )
+
+
+class FakeGenericWfs:
+    """Minimal stand-in for the concurrently delivered generic WFS module."""
+
+    def __init__(
+        self,
+        *,
+        acts: list[PlanAct] | None = None,
+        zones: list[PlanZone] | None = None,
+        error: Exception | None = None,
+        by_url: dict[str, list[PlanAct]] | None = None,
+    ) -> None:
+        self.acts = acts or []
+        self.zones = zones or []
+        self.error = error
+        self.by_url = by_url or {}
+        self.calls: list[tuple[str, str, str]] = []
+
+    def resolve_plans(
+        self,
+        client: httpx.Client,
+        wfs_url: str,
+        *,
+        bbox_3857: tuple[float, float, float, float],
+        kind: str,
+        limit: int = 100,
+        **_: Any,
+    ) -> list[PlanAct]:
+        self.calls.append(("plans", wfs_url, kind))
+        if self.error is not None:
+            raise self.error
+        return list(self.by_url.get(wfs_url, self.acts))
+
+    def resolve_zones(
+        self,
+        client: httpx.Client,
+        wfs_url: str,
+        *,
+        bbox_3857: tuple[float, float, float, float],
+        limit: int = 200,
+        **_: Any,
+    ) -> list[PlanZone]:
+        self.calls.append(("zones", wfs_url, ""))
+        return list(self.zones)
+
+
+def act(
+    *,
+    act_id: str = "PL.ZIPPZP.6066_120606-MPZP_2017_458_XXXVII_14120",
+    title: str = "Miejscowy plan (uchwała nr XXXVII/458/2017)",
+    uchwala: str | None = "XXXVII/458/2017",
+    status: str = "obowiązujący",
+    kind: str = "mpzp",
+    source_url: str = WFS_URL,
+    valid_from: str | None = "2017-12-07",
+) -> PlanAct:
+    return PlanAct(
+        id=act_id,
+        title=title,
+        uchwala=uchwala,
+        status=status,
+        valid_from=valid_from,
+        valid_to=None,
+        kind=cast("PlanKind", kind),
+        source_url=source_url,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _disable_generic_wfs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep GISon compatibility tests deterministic; generic tests opt back in."""
+    monkeypatch.setattr(enrich, "generic_wfs", None)
+    monkeypatch.setattr(enrich, "load_bip_sources", lambda: [])
 
 
 def candidate(parcel_id: str = KRZESZOWICE_PARCEL, listing_id: int = 1) -> PlanCandidate:
@@ -322,7 +461,7 @@ def test_gmina_mapping_uses_stable_keys() -> None:
         assert row["role"] == "binding"
         assert row["status"] == "prawnie wiążący lub realizowany"
         assert row["source"] == GMINA_SOURCE
-        assert row["method"] == "coverage_only"
+        assert row["method"] == "vector"
         assert row["confidence"] == "high"
         assert "_2026" not in row["plan_key"]
     assert rows[1]["valid_from"] == "2017-12-07"
@@ -365,23 +504,296 @@ def test_gmina_status_label_obowiazujacy_maps_to_binding() -> None:
     assert rows[0]["confidence"] == "high"
 
 
-def test_gmina_source_without_wfs_is_skipped() -> None:
+def test_gmina_sources_lists_every_service_deduped() -> None:
     config = plan_config(
-        plan_source(kind="mpzp", wfs=None),
-        plan_source(kind="pog", wfs="https://pog.test/wfs", adapter="igeomap-wfs"),
+        plan_source(
+            kind="mpzp",
+            wfs=None,
+            wms="https://wms.test/plan",
+            adapter="other-wms",
+            provider="other",
+        ),
+        plan_source(
+            kind="mpzp",
+            wfs="https://other.test/wfs",
+            wms="https://wms.test/plan/",
+            adapter="other-wfs",
+            provider="other",
+            source_id="2",
+        ),
+        plan_source(
+            kind="pog",
+            wfs="https://pog.test/wfs",
+            adapter="igeomap-wfs",
+            provider="igeomap",
+            source_id="3",
+        ),
     )
 
-    assert gmina_wfs_sources(config, "120606") == [("pog", "https://pog.test/wfs")]
-    assert gmina_wfs_sources(config, "999999") == []
+    refs = gmina_sources(config, "120606", "mpzp")
+    assert [(ref.service, ref.url) for ref in refs] == [
+        ("wfs", "https://other.test/wfs"),
+        ("wms", "https://wms.test/plan"),
+    ]
+    assert refs[0].provider == "other"
+    assert gmina_sources(config, "120606", "pog")[0].adapter == "igeomap-wfs"
+    assert gmina_sources(config, "999999", "mpzp") == []
 
 
-def test_gison_is_preferred_over_other_adapters() -> None:
+def test_gmina_sources_are_not_limited_to_gison() -> None:
     config = plan_config(
-        plan_source(kind="mpzp", wfs="https://other.test/wfs", adapter="other-wfs", source_id="1"),
-        plan_source(kind="mpzp", wfs=WFS_URL, adapter="gison-wfs", source_id="2"),
+        plan_source(
+            kind="mpzp",
+            wfs="https://other.test/wfs",
+            adapter="other-wfs",
+            provider="other",
+            source_id="1",
+        ),
+        plan_source(
+            kind="mpzp",
+            wfs=WFS_URL,
+            adapter="gison-wfs",
+            source_id="2",
+        ),
     )
 
-    assert gmina_wfs_sources(config, "120606") == [("mpzp", WFS_URL)]
+    assert {ref.url for ref in gmina_sources(config, "120606", "mpzp")} == {
+        "https://other.test/wfs",
+        WFS_URL,
+    }
+
+
+def test_generic_wfs_is_preferred_over_gison(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    generic = FakeGenericWfs(acts=[act(act_id="generic-plan", source_url="https://generic.test")])
+    monkeypatch.setattr(enrich, "generic_wfs", generic)
+
+    def fail_gison(*_: Any, **__: Any) -> list[PlanAct]:
+        raise AssertionError("GISon fallback must not run when the generic WFS answers")
+
+    monkeypatch.setattr(enrich, "gison_resolve_plans", fail_gison)
+
+    rows = resolve_listing_plans(
+        plan_config(
+            plan_source(
+                wfs="https://generic.test/wfs",
+                adapter="other-wfs",
+                provider="other",
+            )
+        ),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=wfs_client(),
+    )
+
+    assert [row["plan_key"] for row in rows] == ["generic-plan"]
+    assert rows[0]["source"] == GMINA_SOURCE
+    assert rows[0]["method"] == "vector"
+    assert generic.calls[0][0] == "plans"
+    assert generic.calls[0][2] == "mpzp"
+
+
+def test_generic_wfs_error_falls_back_to_gison(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    generic = FakeGenericWfs(error=RuntimeError("not an APP WFS"))
+    monkeypatch.setattr(enrich, "generic_wfs", generic)
+
+    rows = resolve_listing_plans(
+        plan_config(plan_source(kind="mpzp")),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=wfs_client(),
+    )
+
+    assert [row["plan_key"] for row in rows] == [STABLE_2014, STABLE_2017]
+    assert all(row["method"] == "vector" for row in rows)
+
+
+def test_wms_is_used_when_no_wfs_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str, str]] = []
+
+    def fake_wms(
+        client: httpx.Client,
+        url: str,
+        *,
+        lat: float,
+        lng: float,
+        kind: str,
+        timeout: float = 30,
+        provider: str = "wms",
+        diagnostics: list[PlanSourceDiagnostic] | None = None,
+    ) -> list[PlanAct]:
+        calls.append((url, kind, provider))
+        assert lat == pytest.approx(50.135)
+        assert lng == pytest.approx(19.633)
+        if diagnostics is not None:
+            diagnostics.append(PlanSourceDiagnostic(provider, url, "ok", "1 act"))
+        return [act(act_id="wms-plan", source_url=url)]
+
+    monkeypatch.setattr(enrich, "resolve_wms_plans", fake_wms)
+
+    rows = resolve_listing_plans(
+        plan_config(
+            plan_source(
+                wfs=None,
+                wms="https://wms.test/mpzp",
+                adapter="other-wms",
+                provider="other",
+            )
+        ),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=wfs_client(),
+    )
+
+    assert calls == [("https://wms.test/mpzp", "mpzp", "other")]
+    assert [row["plan_key"] for row in rows] == ["wms-plan"]
+    assert rows[0]["source"] == GMINA_WMS_SOURCE
+    assert rows[0]["method"] == "coverage_only"
+    assert rows[0]["confidence"] == "medium"
+
+
+def test_wms_is_skipped_when_wfs_returns_acts(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_wms(*_: Any, **__: Any) -> list[PlanAct]:
+        raise AssertionError("WMS must not run when a WFS already answered")
+
+    monkeypatch.setattr(enrich, "resolve_wms_plans", fail_wms)
+
+    rows = resolve_listing_plans(
+        plan_config(plan_source(wms="https://wms.test/mpzp")),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=wfs_client(),
+    )
+
+    assert {row["source"] for row in rows} == {GMINA_SOURCE}
+
+
+def test_bip_is_the_last_fallback_for_an_empty_kind() -> None:
+    diagnostics: list[PlanSourceDiagnostic] = []
+
+    rows = resolve_listing_plans(
+        plan_config(plan_source(kind="pog", wfs=None)),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=bip_client(),
+        diagnostics=diagnostics,
+        bip_sources=[bip_source(kind="pog")],
+    )
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["kind"] == "pog"
+    assert row["role"] == "project"
+    assert row["status"] == "projekt"
+    assert row["source"] == BIP_SOURCE
+    assert row["source_url"].endswith("/plany/pog-projekt.pdf")
+    assert row["method"] == "declared"
+    assert row["confidence"] == "low"
+    assert row["plan_key"].startswith("bip:")
+    assert row["zone_symbol"] is None
+    assert row["zone_label"] is not None
+    assert "Plan ogólny" in row["zone_label"]
+    assert row["buildable_pct"] is None
+    assert (BIP_SOURCE, "ok") in {(item.provider, item.status) for item in diagnostics}
+
+
+def test_bip_marks_an_adopted_act_as_binding() -> None:
+    rows = resolve_listing_plans(
+        plan_config(plan_source(kind="mpzp", wfs=None)),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=bip_client(),
+        bip_sources=[bip_source(kind="mpzp")],
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["kind"] == "mpzp"
+    assert rows[0]["role"] == "binding"
+    assert rows[0]["status"] == "uchwalony"
+    assert rows[0]["method"] == "declared"
+
+
+def test_bip_does_not_run_when_the_registry_has_an_act(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_bip(*_: Any, **__: Any) -> Any:
+        raise AssertionError("BIP must not run when the registry already has an act")
+
+    monkeypatch.setattr(enrich, "discover_bip", fail_bip)
+    client = FakeParcelClient(ru_payload(ru_mpzp(act_id=555)))
+
+    rows = resolve_listing_plans(
+        plan_config(plan_source(kind="mpzp", wfs=None)),
+        build_parcel_config(),
+        client,
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=bip_client(),
+        bip_sources=[bip_source(kind="mpzp")],
+    )
+
+    assert [row["plan_key"] for row in rows] == ["555"]
+    assert rows[0]["source"] == RU_SOURCE
+
+
+def test_wfs_data_wins_over_bip(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_bip(*_: Any, **__: Any) -> Any:
+        raise AssertionError("BIP must not run when a WFS already answered")
+
+    monkeypatch.setattr(enrich, "discover_bip", fail_bip)
+
+    rows = resolve_listing_plans(
+        plan_config(plan_source(wfs=WFS_URL)),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=wfs_client(),
+        bip_sources=[bip_source(kind="both")],
+    )
+
+    assert rows
+    assert {row["source"] for row in rows} == {GMINA_SOURCE}
+
+
+def test_wms_data_wins_over_bip(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_bip(*_: Any, **__: Any) -> Any:
+        raise AssertionError("BIP must not run when a WMS already answered")
+
+    monkeypatch.setattr(enrich, "discover_bip", fail_bip)
+    monkeypatch.setattr(
+        enrich,
+        "resolve_wms_plans",
+        lambda *_, **__: [act(act_id="wms-plan", source_url="https://wms.test/mpzp")],
+    )
+
+    rows = resolve_listing_plans(
+        plan_config(plan_source(wfs=None, wms="https://wms.test/mpzp")),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=wfs_client(),
+        bip_sources=[bip_source(kind="both")],
+    )
+
+    assert [row["plan_key"] for row in rows] == ["wms-plan"]
+    assert rows[0]["source"] == GMINA_WMS_SOURCE
 
 
 def test_vector_zone_is_attached_only_when_unambiguous() -> None:
@@ -397,7 +809,7 @@ def test_vector_zone_is_attached_only_when_unambiguous() -> None:
     assert len(rows) == 1
     assert rows[0]["zone_symbol"] == "MN"
     assert rows[0]["zone_label"] == "1MN"
-    assert rows[0]["method"] == "coverage_only"
+    assert rows[0]["method"] == "vector"
     assert rows[0]["buildable_pct"] is None
 
 
@@ -439,6 +851,114 @@ def test_ru_duplicate_of_gmina_act_is_dropped_but_kinds_stay_separate() -> None:
     pog = [row for row in rows if row["kind"] == "pog"]
     assert len(pog) == 1
     assert pog[0]["source"] == RU_SOURCE
+
+
+def test_two_wfs_sources_dedupe_and_keep_the_richer_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    generic = FakeGenericWfs(
+        by_url={
+            "https://a.test/wfs": [
+                act(act_id="same-plan", status="", source_url="https://a.test", valid_from=None)
+            ],
+            "https://b.test/wfs": [
+                act(
+                    act_id="same-plan",
+                    status="obowiązujący",
+                    source_url="https://b.test",
+                    valid_from="2017-12-07",
+                )
+            ],
+        }
+    )
+    monkeypatch.setattr(enrich, "generic_wfs", generic)
+    config = plan_config(
+        plan_source(
+            wfs="https://a.test/wfs",
+            adapter="other-wfs",
+            provider="a",
+            source_id="1",
+        ),
+        plan_source(
+            wfs="https://b.test/wfs",
+            adapter="other-wfs",
+            provider="b",
+            source_id="2",
+        ),
+    )
+
+    rows = resolve_listing_plans(
+        config,
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=wfs_client(),
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["plan_key"] == "same-plan"
+    assert rows[0]["valid_from"] == "2017-12-07"
+    assert rows[0]["source_url"] == "https://a.test"
+
+
+def test_wms_row_is_richer_than_the_registry_duplicate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = FakeParcelClient(
+        ru_payload(
+            ru_mpzp(
+                act_id=555,
+                title="Miejscowy plan (uchwała nr XXXVII/458/2017)",
+                status="prawnie wiążący lub realizowany",
+            )
+        )
+    )
+    monkeypatch.setattr(
+        enrich,
+        "resolve_wms_plans",
+        lambda *_, **__: [act(act_id="wms-plan", source_url="https://wms.test/mpzp")],
+    )
+
+    rows = resolve_listing_plans(
+        plan_config(
+            plan_source(
+                wfs=None,
+                wms="https://wms.test/mpzp",
+                adapter="other-wms",
+                provider="other",
+            )
+        ),
+        build_parcel_config(),
+        client,
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=wfs_client(),
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["plan_key"] == "wms-plan"
+    assert rows[0]["source"] == GMINA_WMS_SOURCE
+    assert rows[0]["method"] == "coverage_only"
+
+
+def test_resolution_diagnostics_name_each_source() -> None:
+    diagnostics: list[PlanSourceDiagnostic] = []
+
+    resolve_listing_plans(
+        plan_config(plan_source(kind="mpzp")),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        wfs_client=wfs_client(),
+        diagnostics=diagnostics,
+    )
+
+    outcomes = {(item.provider, item.status) for item in diagnostics}
+    assert (RU_SOURCE, "empty") in outcomes
+    assert ("gison", "ok") in outcomes
+    assert all(item.url for item in diagnostics)
 
 
 # ---------------------------------------------------------------------------
@@ -697,6 +1217,9 @@ def test_refresh_plans_writes_rows_then_skips_fresh(tmp_path: Path) -> None:
         assert report["processed"] == 1
         assert report["failed"] == 0
         assert report["rows"] == 2
+        assert report["diagnostics"]["by_status"] == {"ok": 1, "empty": 1, "error": 0}
+        assert report["diagnostics"]["by_provider"]["gison"]["ok"] == 1
+        assert report["diagnostics"]["by_provider"][RU_SOURCE]["empty"] == 1
         rows = db.conn.execute(
             "SELECT plan_key, kind, role, zone_symbol, buildable_pct, method "
             "FROM listing_plan ORDER BY plan_key"
@@ -745,4 +1268,96 @@ def test_refresh_plans_dry_run_does_not_touch_network(tmp_path: Path) -> None:
         assert report["dry_run"] is True
         assert report["due"] == 1
         assert report["processed"] == 0
+        assert report["diagnostics"]["by_status"] == {"ok": 0, "empty": 0, "error": 0}
         assert db.conn.execute("SELECT count(*) AS n FROM listing_plan").fetchone()["n"] == 0
+
+
+def test_refresh_plans_records_bip_diagnostics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(enrich, "load_bip_sources", lambda: [bip_source(kind="pog")])
+    with database(tmp_path) as db:
+        db.conn.execute(
+            "INSERT INTO listing (property_type, parcel_id, lat, lng) VALUES ('plot', ?, ?, ?)",
+            (KRZESZOWICE_PARCEL, 50.135, 19.633),
+        )
+        db.conn.commit()
+
+        report = refresh_plans(
+            db,
+            None,
+            FakeParcelClient(),
+            plan_config(plan_source(kind="pog", wfs=None)),
+            build_parcel_config(),
+            limit=5,
+            now=1_700_000_000_000,
+            overrides={},
+            wfs_client=bip_client(),
+        )
+
+        assert report["processed"] == 1
+        assert report["rows"] == 1
+        assert report["diagnostics"]["by_provider"][BIP_SOURCE]["ok"] == 1
+        row = db.conn.execute("SELECT kind, role, method, source FROM listing_plan").fetchone()
+        assert dict(row) == {
+            "kind": "pog",
+            "role": "project",
+            "method": "declared",
+            "source": BIP_SOURCE,
+        }
+
+
+def test_plan_coverage_counts_plots_and_rows(tmp_path: Path) -> None:
+    with database(tmp_path) as db:
+        db.conn.executemany(
+            "INSERT INTO listing (property_type, parcel_id, lat, lng) VALUES (?, ?, ?, ?)",
+            [
+                ("plot", KRZESZOWICE_PARCEL, 50.135, 19.633),
+                ("plot", "120606_4.0020.174/16", None, None),
+                ("flat", "120606_4.0020.175/16", 50.1, 19.6),
+            ],
+        )
+        db.conn.commit()
+        db.replace_listing_plans(
+            1,
+            [
+                plan_row(),
+                plan_row(
+                    plan_key="PL.ZIPPZP.6066_120606-MPZP_2014_532_XLV_14116",
+                    role="archived",
+                    source=GMINA_WMS_SOURCE,
+                ),
+            ],
+            now=1_700_000_000_000,
+        )
+
+        coverage = db.plan_coverage()
+
+    assert coverage["plot_listings"] == 2
+    assert coverage["plot_listings_with_parcel"] == 2
+    assert coverage["plot_listings_with_coords"] == 1
+    assert coverage["listings_with_plan_rows"] == 1
+    assert coverage["plot_listings_with_plan_rows"] == 1
+    assert coverage["plan_rows"] == 2
+    assert coverage["plan_rows_by_kind"] == {"mpzp": 2}
+    assert coverage["plan_rows_by_kind_role"] == {"mpzp": {"archived": 1, "binding": 1}}
+    assert coverage["plan_rows_by_source"] == {GMINA_SOURCE: 1, GMINA_WMS_SOURCE: 1}
+
+
+def test_build_plan_coverage_includes_source_matrix() -> None:
+    report = build_plan_coverage(
+        plan_config(
+            plan_source(kind="mpzp", wms="https://wms.test/plan"),
+            plan_source(kind="pog", wfs="https://pog.test/wfs", adapter="igeomap-wfs"),
+        ),
+        {"plot_listings": 0},
+    )
+
+    assert report["database"] == {"plot_listings": 0}
+    matrix = report["sources"]["matrix"]
+    mpzp = next(row for row in matrix if row["kind"] == "mpzp")
+    pog = next(row for row in matrix if row["kind"] == "pog")
+    assert mpzp["services"]["wfs"] == 1
+    assert mpzp["services"]["wms"] == 1
+    assert pog["adapter"] == "igeomap-wfs"

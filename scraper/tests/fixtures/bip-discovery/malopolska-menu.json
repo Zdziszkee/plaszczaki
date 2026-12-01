@@ -1,0 +1,30 @@
+[
+  {
+    "id": "240613",
+    "link": "ugbabice,m,240613,strona-glowna.html",
+    "name": "Strona główna",
+    "parent": 113450,
+    "type": "S"
+  },
+  {
+    "id": "292548",
+    "link": "ugbabice,m,292548,planowanie-przestrzenne.html",
+    "name": "Planowanie przestrzenne",
+    "parent": 113450,
+    "type": "D"
+  },
+  {
+    "id": "365972",
+    "link": "ugbabice,m,365972,plan-dzialania.html",
+    "name": "Plan działania",
+    "parent": 113450,
+    "type": "N"
+  },
+  {
+    "id": "300001",
+    "link": "ugbabice,m,300001,plan-ogolny.html",
+    "name": "Plan ogólny",
+    "parent": 113450,
+    "type": "D"
+  }
+]

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wfs:WFS_Capabilities
+    version="2.0.0"
+    xmlns:wfs="http://www.opengis.net/wfs/2.0"
+    xmlns:ows="http://www.opengis.net/ows/1.1"
+    xmlns:ms="http://mapserver.gis.umn.edu/mapserver">
+  <ows:ServiceIdentification>
+    <ows:Title>igeomap plans</ows:Title>
+  </ows:ServiceIdentification>
+  <wfs:FeatureTypeList>
+    <wfs:FeatureType>
+      <wfs:Name>ms:app.AktPlanowaniaPrzestrzennego.MPZP</wfs:Name>
+      <wfs:Title>Zasięgi obowiązujących miejscowych planów zagospodarowania przestrzennego</wfs:Title>
+    </wfs:FeatureType>
+    <wfs:FeatureType>
+      <wfs:Name>ms:app.DokumentFormalny.MPZP</wfs:Name>
+      <wfs:Title>Dokument powiązany z aktem planowania przestrzennego</wfs:Title>
+    </wfs:FeatureType>
+    <wfs:FeatureType>
+      <wfs:Name>ms:app.RysunekAktuPlanowaniaPrzestrzennego.MPZP</wfs:Name>
+      <wfs:Title>Rysunek Aktu Planowania Przestrzennego</wfs:Title>
+    </wfs:FeatureType>
+    <wfs:FeatureType>
+      <wfs:Name>ms:app.StrefaPlanistyczna</wfs:Name>
+      <wfs:Title>Strefy planistyczne</wfs:Title>
+    </wfs:FeatureType>
+  </wfs:FeatureTypeList>
+</wfs:WFS_Capabilities>

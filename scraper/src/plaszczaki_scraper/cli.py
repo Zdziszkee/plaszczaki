@@ -46,7 +46,11 @@ from plaszczaki_scraper.parcels.client import ParcelClient
 from plaszczaki_scraper.parcels.config import load_parcels_config
 from plaszczaki_scraper.parcels.store import ParcelStore
 from plaszczaki_scraper.plans.config import load_plans_config, plans_config_path
-from plaszczaki_scraper.plans.enrich import load_plan_overrides, refresh_plans
+from plaszczaki_scraper.plans.enrich import (
+    build_plan_coverage,
+    load_plan_overrides,
+    refresh_plans,
+)
 from plaszczaki_scraper.plans.eziudp import EziudpClient
 from plaszczaki_scraper.plans.sources import build_payload, collect_sources
 from plaszczaki_scraper.probe import probe_sources
@@ -493,6 +497,11 @@ def _parser() -> argparse.ArgumentParser:
         help="show plan source counts and service coverage",
     )
     plans_status.add_argument("--config", type=Path, help="path to plans.json")
+    plans_coverage = plans_sub.add_parser(
+        "coverage",
+        help="show plan sources and read-only DB plan coverage",
+    )
+    plans_coverage.add_argument("--config", type=Path, help="path to plans.json")
 
     subparsers.add_parser("verify-schema", help="check the SQLite schema")
     subparsers.add_parser("sync-sources", help="persist the source catalog and refresh schedules")
@@ -1528,6 +1537,18 @@ def _cmd_plans(args: argparse.Namespace) -> int:
     if args.plans_command == "status":
         config = load_plans_config(Path(args.config) if args.config else None)
         print(json.dumps(config.summary(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.plans_command == "coverage":
+        plan_config = load_plans_config(Path(args.config) if args.config else None)
+        db = Database(default_database_path())
+        try:
+            db.verify_schema()
+            database = db.plan_coverage()
+        finally:
+            db.close()
+        report = build_plan_coverage(plan_config, database)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
 
     if args.plans_command == "refresh":

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WFS_Capabilities
+    version="1.1.0"
+    xmlns="http://www.opengis.net/wfs"
+    xmlns:ows="http://www.opengis.net/ows">
+  <ows:ServiceIdentification>
+    <ows:Title>DobczyceWFS2</ows:Title>
+  </ows:ServiceIdentification>
+  <FeatureTypeList>
+    <FeatureType>
+      <Name>Zbior_APP_Dobczyce_MPZP___AktPlanowaniaPrzestrzennego</Name>
+      <Title>Zbior_APP_Dobczyce_MPZP — AktPlanowaniaPrzestrzennego</Title>
+    </FeatureType>
+    <FeatureType>
+      <Name>Zbior_APP_Dobczyce_MPZP___DokumentFormalny</Name>
+      <Title>Zbior_APP_Dobczyce_MPZP — DokumentFormalny</Title>
+    </FeatureType>
+    <FeatureType>
+      <Name>Zbior_APP_Dobczyce_MPZP___RysunekAktuPlanowaniaPrzestrzennego</Name>
+      <Title>Zbior_APP_Dobczyce_MPZP — RysunekAktuPlanowaniaPrzestrzennego</Title>
+    </FeatureType>
+    <FeatureType>
+      <Name>Zbior_APP_Dobczyce_SUIKZP___AktPlanowaniaPrzestrzennego</Name>
+      <Title>Zbior_APP_Dobczyce_SUIKZP — AktPlanowaniaPrzestrzennego</Title>
+    </FeatureType>
+    <FeatureType>
+      <Name>Zbior_APP_Dobczyce_SUIKZP___DokumentFormalny</Name>
+      <Title>Zbior_APP_Dobczyce_SUIKZP — DokumentFormalny</Title>
+    </FeatureType>
+    <FeatureType>
+      <Name>Zbior_APP_Dobczyce_SUIKZP___RysunekAktuPlanowaniaPrzestrzennego</Name>
+      <Title>Zbior_APP_Dobczyce_SUIKZP — RysunekAktuPlanowaniaPrzestrzennego</Title>
+    </FeatureType>
+  </FeatureTypeList>
+</WFS_Capabilities>

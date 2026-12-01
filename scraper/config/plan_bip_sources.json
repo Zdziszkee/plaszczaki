@@ -1,0 +1,357 @@
+{
+  "schema_version": 1,
+  "notes": [
+    "Explicitly curated fallback pages for gminas whose MPZP/POG has no WMS/WFS/ATOM service in plans.json.",
+    "Only official municipal pages (BIP or the gmina's own site) and public map portals are listed here.",
+    "One entry describes one page: teryt is the 6-digit gmina TERYT (without the plans.json '_N' suffix).",
+    "kind is the plan family the page is expected to cover: 'mpzp', 'pog' or 'both'.",
+    "provider is 'bip' for a municipal information page (BIP or gmina site) and 'geoportal' for a map portal.",
+    "To add a gmina: open the candidate page in a browser, confirm it lists planning acts or links, then copy the exact URL.",
+    "Do not add search-result, aggregator or mpzp24/OnGeo URLs: this registry is official-source only.",
+    "The HTML adapter is best effort. Set \"render\": true for pages whose content is produced only by JavaScript (for example the bip.malopolska.pl Angular SPA). Marked pages are retried through the project's stealth Chromium (Patchright) when a plain HTTP fetch yields no planning links. Browser rendering is best effort: it needs an installed Chromium and can still return an empty shell.",
+    "Entries whose notes start with 'Discovered by bip_discovery' were appended by the automated Małopolska/AkcessNet discovery (scripts are in src/plaszczaki_scraper/plans/bip_discovery.py). Each one passed the planning-term plus plan-ogólny content check on its official BIP and records the verification date."
+  ],
+  "sources": [
+    {
+      "teryt": "120606",
+      "gmina": "Krzeszowice",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/umkrzeszowice,m,438900,3-plan-ogolny-gminy-krzeszowice-w-sporzadzeniu.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Official Urząd Miejski w Krzeszowicach BIP, section '3. Plan ogólny Gminy Krzeszowice - w sporządzeniu'. Verified 2026-12-02 (page shell and title via search; the BIP is an Angular SPA, so a plain HTML fetch returns no links and the source is marked render: true). The MPZP section '4. Miejscowe plany zagospodarowania przestrzennego' exists but its exact URL is not confirmed yet."
+    },
+    {
+      "teryt": "120606",
+      "gmina": "Krzeszowice",
+      "kind": "pog",
+      "url": "https://www.gminakrzeszowice.pl/aktualnosci/index/Obwieszczenie-w-sprawie-sporzadzenia-planu-ogolnego-Gminy-Krzeszowice/idn:3689",
+      "provider": "bip",
+      "notes": "Official gmina news notice for the plan ogólny (5 September 2024), linking to the BIP obwieszczenie. Server-rendered and parseable, but it is a single notice rather than a plan list; use it to confirm the BIP section path. The gmina site has no dedicated planning landing page in its menu (verified 2026-12-02)."
+    },
+    {
+      "teryt": "120101",
+      "gmina": "Bochnia",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/umbochnia,m,457995,plan-ogolny.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: PLAN OGÓLNY. Verification: plan ogolny menu podmiotowe formularz uwagi dotyczacej planu ogolnego formularz uwagi dotyc."
+    },
+    {
+      "teryt": "120201",
+      "gmina": "Borzęcin",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugborzecin,a,2609374,plan-ogolny-gminy-borzecin.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan ogólny gminy Borzęcin O G Ł O S Z E N I E w sprawie przystąpienia do sporządzenia planu ogólnego gminy Borzęcin. Verification: plan ogolny gminy borzecin plan ogolny gminy borzecin o g o s z e n i e w sprawie przystapi."
+    },
+    {
+      "teryt": "120202",
+      "gmina": "Brzesko",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/umbrzeska,m,440309,plan-ogolny-gminy-brzesko.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan ogólny Gminy Brzesko. Verification: plan ogolny gminy brzesko menu podmiotowe plan ogolny gminy brzesko uchwalony raport podsum."
+    },
+    {
+      "teryt": "121802",
+      "gmina": "Brzeźnica",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugbrzeznica,m,448228,plan-ogolny-gminy-brzeznica.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan Ogólny Gminy Brzeźnica. Verification: plan ogolny gminy brzeznica menu podmiotowe."
+    },
+    {
+      "teryt": "121601",
+      "gmina": "Ciężkowice",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugciezkowice,m,439714,wniosek.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan Ogólny. Verification: wniosek plan ogolny menu podmiotowe wniosek plan ogolny wniosek plan ogolny."
+    },
+    {
+      "teryt": "121103",
+      "gmina": "Czarny Dunajec",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugczarnydunajec,m,470274,plan-ogolny-miasta-i-gminy-czarny-dunajec.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan Ogólny Miasta i Gminy Czarny Dunajec. Verification: plan ogolny miasta i gminy czarny dunajec menu podmiotowe planowanie przestrzenne plan ogol."
+    },
+    {
+      "teryt": "120203",
+      "gmina": "Czchów",
+      "kind": "both",
+      "url": "https://bip.malopolska.pl/czchow,m,440284,plan-ogolny.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: PLAN OGÓLNY. Verification: plan ogolny menu podmiotowe wzor pisma dotyczacego aktu planowania przestrzennego plan ogol."
+    },
+    {
+      "teryt": "121104",
+      "gmina": "Czorsztyn",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugczorsztyn,a,2576909,ogloszenie-nr-gpi-672012024-z-dnia-10122024-r-wojta-gminy-czorsztyn-o-przystapieniu-do-sporzadzania-.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: OGŁOSZENIE nr GPI. 6720.1.2024 z dnia 10.12.2024 r. WÓJTA GMINY CZORSZTYN o przystąpieniu do sporządzania planu ogólnego Gminy Czorsztyn i możliwości składania…. Verification: 024 r wojta gminy czorsztyn o przystapieniu do sporzadzania planu ogolnego gminy czorsztyn i mozliwosci sk adania wnioskow og oszenie nr gpi 6720 1 2024 z."
+    },
+    {
+      "teryt": "120103",
+      "gmina": "Drwinia",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugdrwinia,a,2674227,uchwala-nr-viii722024-rady-gminy-w-drwini-z-dnia-28-listopada-2024-r-w-sprawie-przystapienia-do-spor.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Uchwała nr VIII/72/2024 Rady Gminy w Drwini z dnia 28 listopada 2024 r. w sprawie przystąpienia do sporządzenia planu ogólnego Gminy Drwinia. Verification: 28 listopada 2024 r w sprawie przystapienia do sporzadzenia planu ogolnego gminy drwinia uchwa a nr viii 72 2024 rady gminy w drwini z dnia 28 listopada 2."
+    },
+    {
+      "teryt": "121602",
+      "gmina": "Gromnik",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/uggromnik,m,478599,plan-ogolny-gminy-gromnik.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: PLAN OGÓLNY GMINY GROMNIK. Verification: plan ogolny gminy gromnik plan ogolny gminy gromnik menu podmiotowe plan ogolny gminy gromn."
+    },
+    {
+      "teryt": "120603",
+      "gmina": "Iwanowice",
+      "kind": "both",
+      "url": "https://bip.malopolska.pl/ugiwanowice,m,473262,2025.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan Ogólny, Zmiana MPZP i Studium. Verification: 2025 plan ogolny plan ogolny zmiana mpzp i studium menu podmiotowe uchwa a nr xi 102 2025 rady g."
+    },
+    {
+      "teryt": "121105",
+      "gmina": "Jabłonka",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugjablonka,m,459663,plan-ogolny-gminy-jablonka.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan Ogólny Gminy Jabłonka. Verification: plan ogolny gminy jab onka menu podmiotowe."
+    },
+    {
+      "teryt": "121006",
+      "gmina": "Korzenna",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugkorzenna,m,443653,wniosek.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan ogólny. Verification: wniosek plan ogolny menu podmiotowe wniosek plan ogolny."
+    },
+    {
+      "teryt": "121304",
+      "gmina": "Kęty",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugkety,a,2601325,ogloszenie-burmistrza-gminy-kety-o-przystapieniu-do-sporzadzenia-planu-ogolnego-gminy-kety.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Ogłoszenie Burmistrza Gminy Kęty o przystąpieniu do sporządzenia planu ogólnego gminy Kęty Ogłoszenie Burmistrza Gminy Kęty o podjęciu przez Radę Miejską w Kęt…. Verification: zenie burmistrza gminy kety o przystapieniu do sporzadzenia planu ogolnego gminy kety og oszenie burmistrza gminy kety o przystapieniu do sporzadzenia pla."
+    },
+    {
+      "teryt": "120707",
+      "gmina": "Limanowa",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/uglimanowa,m,478475,plan-ogolny-gminy-limanowa.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan ogólny Gminy Limanowa. Verification: plan ogolny gminy limanowa menu podmiotowe plan ogolny gminy limanowa uchwa a nr xxxiv 381."
+    },
+    {
+      "teryt": "121603",
+      "gmina": "Lisia Góra",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/uglisiagora,m,448514,plan-ogolny.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan ogólny. Verification: plan ogolny menu podmiotowe projekt do ponownych opinii i uzgodnien."
+    },
+    {
+      "teryt": "120902",
+      "gmina": "Lubień",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/uglubien,a,2661487,ogloszenie-wojta-gminy-lubien-o-przedluzeniu-terminu-skladania-wnioskow-do-planu-ogolnego-gminy-lubi.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Ogłoszenie Wójta Gminy Lubień o przedłużeniu terminu składania wniosków do planu ogólnego Gminy Lubień - do dnia 30.05.2025 r. Treść ogłoszenia dostępna jest d…. Verification: a gminy lubien o przed uzeniu terminu sk adania wnioskow do planu ogolnego gminy lubien do dnia 30 05 2025 r og oszenie wojta gminy lubien o przed uzeniu."
+    },
+    {
+      "teryt": "120404",
+      "gmina": "Mędrzechów",
+      "kind": "both",
+      "url": "https://bip.malopolska.pl/ugmedrzechow,a,2950611,obowiazujacy-plan-ogolny-gminy-medrzechow.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Obowiązujący Plan Ogólny Gminy Mędrzechów Co to jest plan ogólny?Plan ogólny to obowiązkowy dokument planistyczny obowiązujący obszar gminy, który zastąpi doty…. Verification: obowiazujacy plan ogolny gminy medrzechow obowiazujacy plan ogolny gminy medrzechow co to jest plan ogol."
+    },
+    {
+      "teryt": "121403",
+      "gmina": "Nowe Brzesko",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugimnowebrzesko,m,478713,uchwala-rady-miejskiej.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: PLAN OGÓLNY GMINY. Verification: uchwa a rady miejskiej plan ogolny gminy menu podmiotowe uchwa a nr xxviii 157 2026 rady miejskiej nowe brzesko z."
+    },
+    {
+      "teryt": "121109",
+      "gmina": "Nowy Targ",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugnowytarg,a,2825912,plan-ogolny-gminy-nowy-targ.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: PLAN OGÓLNY GMINY NOWY TARG. Verification: plan ogolny gminy nowy targ plan ogolny gminy nowy targ plan ogolny gminy nowy targ."
+    },
+    {
+      "teryt": "121112",
+      "gmina": "Rabka-Zdrój",
+      "kind": "both",
+      "url": "https://bip.malopolska.pl/grabkazdroj,a,2400360,informacja-o-prowadzonych-procedurach-planistycznych.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: INFORMACJA O PROWADZONYCH PROCEDURACH PLANISTYCZNYCH Obecnie prowadzona jest procedura opracowania miejscowych planów zagospodarowania przestrzennego obszarów…. Verification: i rdzawki jak rowniez prowadzona jest procedura opracowania planu ogolnego gminy rabka zdroj mpzp rdzawka projekt planu zosta wy ozony do publicznego wgla."
+    },
+    {
+      "teryt": "120406",
+      "gmina": "Radgoszcz",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugradgoszcz,m,478344,plan-ogolny.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan ogólny Gminy Radgoszcz. Verification: plan ogolny plan ogolny gminy radgoszcz menu podmiotowe og oszenie wojta gminy radgoszcz o."
+    },
+    {
+      "teryt": "120713",
+      "gmina": "Szczawa",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugszczawa,m,453015,plan-ogolny-gminy-szczawa.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: PLAN OGÓLNY GMINY SZCZAWA. Verification: plan ogolny gminy szczawa menu podmiotowe projekt do opiniowania i uzgodnien z instytucjami."
+    },
+    {
+      "teryt": "120407",
+      "gmina": "Szczucin",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/umigszczucin,m,432768,plan-ogolny-gminy-szczucin.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan ogólny Gminy Szczucin. Verification: plan ogolny gminy szczucin menu podmiotowe uchwa a nr xxvii 191 26 rady miejskiej w szczuci."
+    },
+    {
+      "teryt": "120509",
+      "gmina": "Sękowa",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugsekowa,a,2589616,rejestr-wnioskow-o-sporzadzenie-lub-zmiane-planu-ogolnego-gminy-sekowa.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Rejestr wniosków o sporządzenie lub zmianę planu ogólnego Gminy Sękowa. Verification: rejestr wnioskow o sporzadzenie lub zmiane planu ogolnego gminy sekowa rejestr wnioskow o sporzadzenie lub zmiane planu ogolnego gminy se."
+    },
+    {
+      "teryt": "120807",
+      "gmina": "Słaboszów",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugslaboszow,m,459013,plan-ogolny-gminy-slaboszow.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan Ogólny Gminy Słaboszów. Verification: plan ogolny gminy s aboszow menu podmiotowe projekt planu ogolnego gminy s aboszow w wersji."
+    },
+    {
+      "teryt": "121609",
+      "gmina": "Tarnów",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugt,m,464186,plan-ogolny-gminy-tarnow.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan Ogólny Gminy Tarnów. Verification: plan ogolny gminy tarnow menu podmiotowe og oszenie wojta gminy tarnow z dnia 4 czerwca 202."
+    },
+    {
+      "teryt": "120510",
+      "gmina": "Uście Gorlickie",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/ugusciegorlickie,a,2569039,plan-ogolny-gminy-uscie-gorlickie.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan ogólny gminy Uście Gorlickie. Verification: plan ogolny gminy uscie gorlickie plan ogolny gminy uscie gorlickie plan ogolny gminy uscie."
+    },
+    {
+      "teryt": "121614",
+      "gmina": "Zakliczyn",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/umzakliczyn,m,443469,plan-ogolny.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan ogólny. Verification: plan ogolny menu podmiotowe projekt planu ogolnego uzgadnianie i opiniowanie przez w asciwe."
+    },
+    {
+      "teryt": "121108",
+      "gmina": "Łapsze Niżne",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/uglapszenizne,m,477479,2026.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan ogólny. Verification: 2026 plan ogolny menu podmiotowe projekt planu ogolnego do opiniowania i uzgodnien."
+    },
+    {
+      "teryt": "121010",
+      "gmina": "Łososina Dolna",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/uglososinadolna,m,474527,plan-ogolny.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: PLAN OGÓLNY. Verification: plan ogolny menu podmiotowe projekt planu ogolnego gminy ososina dolna do uzgodnienia i zao."
+    },
+    {
+      "teryt": "240605",
+      "gmina": "Opatów",
+      "kind": "pog",
+      "url": "http://www.bip.opatow.akcessnet.net/index.php?idg=3&id=1019&x=82",
+      "provider": "bip",
+      "render": false,
+      "notes": "Discovered by bip_discovery (akcessnet-4bip) on 2026-12-02. Page title: Plan ogólny. Verification: plan ogolny bip gmina opatow deklaracja dostepnosci przejdz do u atwien dostepu przejdz do."
+    },
+    {
+      "teryt": "240414",
+      "gmina": "Przyrów",
+      "kind": "pog",
+      "url": "http://www.bip.przyrow.akcessnet.net/index.php?idg=7&id=1120&x=10",
+      "provider": "bip",
+      "render": false,
+      "notes": "Discovered by bip_discovery (akcessnet-4bip) on 2026-12-02. Page title: Plan ogólny. Verification: plan ogolny bip miasto i gmina przyrow deklaracja dostepnosci przejdz do u atwien dostepu p."
+    },
+    {
+      "teryt": "240415",
+      "gmina": "Rędziny",
+      "kind": "both",
+      "url": "http://www.bip.redziny.pl/index.php?idg=24&id=382&x=4",
+      "provider": "bip",
+      "render": false,
+      "notes": "Discovered by bip_discovery (akcessnet-4bip) on 2026-12-02. Page title: Plan Ogólny Gminy. Verification: plan ogolny gminy bip gmina redziny deklaracja dostepnosci przejdz do u atwien dostepu prze."
+    },
+    {
+      "teryt": "240609",
+      "gmina": "Wręczyca Wielka",
+      "kind": "pog",
+      "url": "http://www.bip.wreczyca-wielka.akcessnet.net/index.php?idg=3&id=587&x=65&y=10",
+      "provider": "bip",
+      "render": false,
+      "notes": "Discovered by bip_discovery (akcessnet-4bip) on 2026-12-02. Page title: Plan Ogólny. Verification: plan ogolny bip gmina wreczyca wielka deklaracja dostepnosci przejdz do u atwien dostepu pr."
+    },
+    {
+      "teryt": "120503",
+      "gmina": "Bobowa",
+      "kind": "pog",
+      "url": "https://bip.malopolska.pl/umbobowa,m,478219,konsultacje-spoleczne.html",
+      "provider": "bip",
+      "render": true,
+      "notes": "Discovered by bip_discovery (malopolska-bip) on 2026-12-02. Page title: Plan Ogólny. Verification: konsultacje spo eczne plan ogolny menu podmiotowe plan ogolny po konsultacjach raport z konsultacji spo ecznych o."
+    }
+  ]
+}

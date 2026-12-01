@@ -1,0 +1,65 @@
+[
+  {
+    "id": 21,
+    "departmentTypeId": 655,
+    "shortName": "Urząd Gminy Babice",
+    "fullName": "Urząd Gminy Babice",
+    "friendlyUrl": "ugbabice",
+    "isExternal": false,
+    "externalLink": "http://www.babice.pl"
+  },
+  {
+    "id": 22,
+    "departmentTypeId": 688,
+    "shortName": "Urząd Miejski w Brzesku",
+    "fullName": "Urząd Miejski w Brzesku",
+    "friendlyUrl": "umbrzeska",
+    "isExternal": false,
+    "externalLink": "http://www.brzesko.pl"
+  },
+  {
+    "id": 23,
+    "departmentTypeId": 688,
+    "shortName": "Urząd Gminy i Miasta Nowe Brzesko",
+    "fullName": "Urząd Gminy i Miasta Nowe Brzesko",
+    "friendlyUrl": "ugimnowebrzesko",
+    "isExternal": false,
+    "externalLink": "http://www.nowebrzesko.pl"
+  },
+  {
+    "id": 24,
+    "departmentTypeId": 709,
+    "shortName": "Urząd Miasta Bochnia",
+    "fullName": "Urząd Miasta Bochnia",
+    "friendlyUrl": "umbochnia",
+    "isExternal": false,
+    "externalLink": "http://bochnia.eu"
+  },
+  {
+    "id": 25,
+    "departmentTypeId": 709,
+    "shortName": "Urząd Gminy Bochnia",
+    "fullName": "Urząd Gminy Bochnia",
+    "friendlyUrl": "ugbochnia",
+    "isExternal": false,
+    "externalLink": "http://www.bochnia-gmina.pl"
+  },
+  {
+    "id": 26,
+    "departmentTypeId": 1104,
+    "shortName": "Wodociągi Babice",
+    "fullName": "Wodociągi i Kanalizacja Babice sp. z o.o.",
+    "friendlyUrl": "wikkbabice",
+    "isExternal": false,
+    "externalLink": "http://wodociagi.example"
+  },
+  {
+    "id": 27,
+    "departmentTypeId": 688,
+    "shortName": "Urząd Miejski w Bobowej",
+    "fullName": "Urząd Miejski w Bobowej",
+    "friendlyUrl": "umbobowa",
+    "isExternal": false,
+    "externalLink": "http://www.bobowa.pl"
+  }
+]
