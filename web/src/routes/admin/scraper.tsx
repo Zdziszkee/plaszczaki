@@ -10,20 +10,12 @@ import { Button } from "#/components/ui/button";
 import { Skeleton } from "#/components/ui/skeleton";
 import { getScraperMonitor } from "#/lib/scraper-monitor.functions";
 
-const SUMMARY_SLOTS = [
-	"summary-1",
-	"summary-2",
-	"summary-3",
-	"summary-4",
-	"summary-5",
-	"summary-6",
-];
 const ROW_SLOTS = ["row-1", "row-2", "row-3", "row-4", "row-5", "row-6"];
 
 export const Route = createFileRoute("/admin/scraper")({
 	head: () => ({
 		meta: [
-			{ title: "Przebieg scrapowania — Plaszczaki" },
+			{ title: "Źródła — Plaszczaki" },
 			{ name: "robots", content: "noindex, nofollow" },
 		],
 	}),
@@ -59,12 +51,13 @@ function ScraperPending() {
 				<Skeleton className="h-9 w-80 max-w-full" />
 				<Skeleton className="h-5 w-full max-w-xl" />
 			</div>
-			<div className="grid grid-cols-2 gap-3 sm:grid-cols-2 xl:grid-cols-6">
-				{SUMMARY_SLOTS.map((slot) => (
-					<Skeleton key={slot} className="h-28 w-full" />
-				))}
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<Skeleton className="h-7 w-48" />
+				<div className="flex flex-wrap items-center gap-2">
+					<Skeleton className="h-9 w-full sm:w-64" />
+					<Skeleton className="h-9 w-full sm:w-48" />
+				</div>
 			</div>
-			<Skeleton className="h-20 w-full" />
 			<div className="overflow-hidden rounded-xl border border-border">
 				<Skeleton className="h-12 w-full rounded-none" />
 				{ROW_SLOTS.map((slot) => (
@@ -85,7 +78,7 @@ function ScraperError({ error }: ErrorComponentProps) {
 		<section className="flex flex-col gap-4">
 			<Alert variant="destructive">
 				<CircleAlertIcon />
-				<AlertTitle>Nie udało się pobrać monitora scrapera</AlertTitle>
+				<AlertTitle>Nie udało się pobrać monitora źródeł</AlertTitle>
 				<AlertDescription>
 					{import.meta.env.DEV && error instanceof Error
 						? error.message

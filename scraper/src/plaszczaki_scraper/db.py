@@ -91,7 +91,7 @@ FACT_INPUT_COLUMNS = (
 )
 
 MINUTE_MS = 60_000
-DEFAULT_REFRESH_MINUTES = 60
+DEFAULT_REFRESH_MINUTES = 30
 DEFAULT_STALE_RUN_MS = 15 * MINUTE_MS
 RUN_STATUSES = frozenset({"ok", "partial", "failed", "blocked", "empty", "deferred", "interrupted"})
 
@@ -711,7 +711,13 @@ class Database:
                 if source.incremental and source.adapter is not None:
                     self._ensure_schedule_row(source.id, "incremental", now)
                 if source.adapter is not None:
-                    self._ensure_scraper_source_state_row(source.id, now)
+                    state = self._ensure_scraper_source_state_row(source.id, now)
+                    self._reconcile_scraper_source_state(
+                        source.id,
+                        state,
+                        source.refresh_minutes or DEFAULT_REFRESH_MINUTES,
+                        now,
+                    )
 
         return {
             "present": len(sources),
@@ -936,6 +942,62 @@ class Database:
     # ------------------------------------------------------------------
     # Source-level scraper state
     # ------------------------------------------------------------------
+
+    def _reconcile_scraper_source_state(
+        self,
+        source_id: str,
+        state: sqlite3.Row,
+        configured_minutes: int,
+        now_ms: int,
+    ) -> None:
+        """Align an existing state row with the configured recrawl interval.
+
+        The config catalog is the source of truth for the interval, but a state
+        row written by an older config keeps its old ``recrawl_minutes`` and a
+        stale ``next_run_at``. Rewriting both keeps existing deployments from
+        waiting out a previous 3h/24h cadence. A cycle that is currently running
+        owns its claimed ``next_run_at``, so only the interval is updated there.
+        """
+        current_minutes = state["recrawl_minutes"]
+        if current_minutes is not None and int(current_minutes) == configured_minutes:
+            return
+
+        active_run = self.conn.execute(
+            "SELECT 1 FROM scraper_run WHERE source_id = ? AND status = 'running' LIMIT 1",
+            (source_id,),
+        ).fetchone()
+        if active_run is not None:
+            self.conn.execute(
+                """
+                UPDATE scraper_source_state
+                SET recrawl_minutes = ?, updated_at = ?
+                WHERE source_id = ?
+                """,
+                (configured_minutes, now_ms, source_id),
+            )
+            return
+
+        base = state["last_finished_at"] or state["last_run_at"]
+        if base is None:
+            self.conn.execute(
+                """
+                UPDATE scraper_source_state
+                SET recrawl_minutes = ?, updated_at = ?
+                WHERE source_id = ?
+                """,
+                (configured_minutes, now_ms, source_id),
+            )
+            return
+
+        next_run_at = max(now_ms, int(base) + configured_minutes * MINUTE_MS)
+        self.conn.execute(
+            """
+            UPDATE scraper_source_state
+            SET recrawl_minutes = ?, next_run_at = ?, updated_at = ?
+            WHERE source_id = ?
+            """,
+            (configured_minutes, next_run_at, now_ms, source_id),
+        )
 
     def _ensure_scraper_source_state_row(
         self,

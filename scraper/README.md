@@ -93,7 +93,8 @@ uv run python -m plaszczaki_scraper verify-schema
 ```
 
 `watch` polls only sources whose `incremental` flag is set in
-`config/sources.json`, at their `refresh_minutes` cadence from the same file. Each
+`config/sources.json`, at the `defaults.refresh_minutes` cadence (30 minutes) from
+the same file; a per-source `refresh_minutes` overrides it. Each
 cycle reads the newest pages
 (`incremental_pages`, default 2), skips listings already in the database, and
 hydrates only new detail pages. `watch --once` is suitable for a systemd timer.
@@ -172,10 +173,12 @@ stay unlocated. Geocoding data © OpenStreetMap contributors.
 with `crawl_delay_mode: "defer"` and `hydrate_details: false`. Its robots.txt asks
 for a 20-minute crawl delay, so the client records the last request time per host
 and a pass makes at most one request, stopping with a `deferred` stat when the
-delay has not elapsed. The adapter rotates one category per pass/day, and
-`refresh_minutes: 1440` in `config/sources.json` spreads the fourteen categories
-over two weeks. Detail hydration is skipped because search cards already carry
-coordinates and the address.
+delay has not elapsed. The adapter rotates one category per pass. Under the
+30-minute `defaults.refresh_minutes` the slow lane is due again every half hour,
+so the 20-minute crawl delay is what actually bounds requests; the fourteen
+categories rotate in under a day instead of taking two weeks at the old
+1440-minute cadence. Detail hydration is skipped because search cards already
+carry coordinates and the address.
 
 PDF-backed sources use `pdf.py`: attachments are fetched through the same
 polite HTTP client, cached by SHA-256 under `data/cache/pdf/`, and parsed with
@@ -256,10 +259,12 @@ geodezyjnego i kartograficznego”.
 
 ## Configuration
 
-- `config/sources.json` — the single config file: `defaults.rps` (rate fallback)
+- `config/sources.json` — the single config file: `defaults.rps` (rate fallback),
+  `defaults.refresh_minutes` (30-minute recrawl cadence for implemented sources)
   plus one entry per source. Catalog fields are `id`, `label`, `kind`, `tier`,
-  `status`, `enabled`, `urls`, `notes`, `last_verified`, `recheck_days` and
-  `refresh_minutes`; `implemented` entries add their adapter settings in the same
+  `status`, `enabled`, `urls`, `notes`, `last_verified`, `recheck_days` and an
+  optional per-source `refresh_minutes`; `implemented` entries add their adapter
+  settings in the same
   object: `adapter`, `rps`, `incremental`, `incremental_pages`, `newest_param`,
   `newest_value`, `hydrate_details`, `fetch_mode` (`http`, or `stealth` for
   Scrapling's Patchright Chromium session), `browser_headless` (default `true`),

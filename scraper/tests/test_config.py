@@ -43,6 +43,7 @@ def test_implemented_sources_have_adapters() -> None:
     assert len(implemented) == 67
     for source in implemented:
         assert source.adapter is not None, f"{source.id} has no adapter"
+        assert source.refresh_minutes == 30, f"{source.id} does not use the 30-minute default"
 
     for source in catalog.sources.values():
         if source.status != "implemented":
@@ -57,7 +58,7 @@ def test_adapter_settings() -> None:
     assert otodom.adapter == "otodom"
     assert otodom.enabled is True
     assert otodom.rps == 1.0
-    assert otodom.refresh_minutes == 10
+    assert otodom.refresh_minutes == 30
     assert otodom.incremental is True
     assert otodom.incremental_pages == 2
     assert otodom.hydrate_details is True
@@ -75,7 +76,7 @@ def test_adapter_settings() -> None:
     assert gdom.incremental is True
     assert gdom.hydrate_details is False
     assert gdom.crawl_delay_mode == "defer"
-    assert gdom.refresh_minutes == 1440
+    assert gdom.refresh_minutes == 30
     assert sum(1 for source in config.sources.values() if source.incremental) >= 15
 
 

@@ -114,8 +114,8 @@ def file_lock(path: Path) -> Generator[bool]:
 
 
 def _refresh_minutes(source: SourceConfig) -> int:
-    """The configured fallback period; adapter sources default to one hour."""
-    return source.refresh_minutes or 60
+    """The configured fallback period; adapter sources default to 30 minutes."""
+    return source.refresh_minutes or 30
 
 
 def is_due(

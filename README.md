@@ -20,7 +20,7 @@ and `implemented` entries add their adapter fields in the same object:
 
 ```json
 {
-  "defaults": { "rps": 1.0 },
+  "defaults": { "rps": 1.0, "refresh_minutes": 30 },
   "sources": [
     {
       "id": "otodom",
@@ -30,7 +30,6 @@ and `implemented` entries add their adapter fields in the same object:
       "status": "implemented",
       "enabled": true,
       "urls": ["https://www.otodom.pl"],
-      "refresh_minutes": 10,
       "adapter": "otodom",
       "rps": 1.0,
       "incremental": true,
@@ -44,9 +43,11 @@ and `implemented` entries add their adapter fields in the same object:
 ```
 
 Parked sources keep only catalog fields. `defaults.rps` is the rate fallback and
-`refresh_minutes` is the per-source refresh cadence. The file is loaded and
-validated by `scraper/src/plaszczaki_scraper/config.py`; the geographic scope is
-separate in `scraper/config/regions.json`, and the web app does not read any of it.
+`defaults.refresh_minutes` (30) is the refresh cadence applied to every
+implemented source; a per-source `refresh_minutes` still overrides it. The file is
+loaded and validated by `scraper/src/plaszczaki_scraper/config.py`; the geographic
+scope is separate in `scraper/config/regions.json`, and the web app does not read
+any of it.
 
 ## Requirements
 
@@ -267,8 +268,9 @@ bun run py:check
 `scraper/config/sources.json` holds the whole catalog and each implemented
 source's adapter settings in one entry — RPS, incremental mode, newest-sort
 parameters, detail hydration, fetch mode and crawl-delay mode — with
-`defaults.rps` as the fallback. `refresh_minutes` in the same file is the default
-source-level recrawl interval. The Małopolskie/Śląskie scope is in
+`defaults.rps` as the fallback and `defaults.refresh_minutes` (30) as the default
+source-level recrawl interval; a per-source `refresh_minutes` still overrides it.
+The Małopolskie/Śląskie scope is in
 `scraper/config/regions.json`. `load_sources_config()` validates the inventory
 (https only, no unknown keys, adapter fields only on `implemented` sources, no
 normalized duplicates).
@@ -400,14 +402,17 @@ notifications, `plaszczaki-rcn.timer` runs the daily official RCN sync, and
 separate gdom unit. The scraper image installs Patchright Chromium for the
 stealth lane.
 
-Refresh cadence lives in `scraper/config/sources.json` (`refresh_minutes`) and
-`cycle` reads it directly. `gdom` is not a separate service or quadlet: it runs
-inside `cycle` with `crawl_delay_mode: "defer"` and `hydrate_details: false`.
-Because its robots.txt asks for a 20-minute crawl delay, the client records the
-last request time per host, makes at most one request per pass, and stops with a
-`deferred` stat until the delay elapses. It rotates one category per pass
-(`refresh_minutes: 1440`) and skips detail hydration because its search cards
-already carry coordinates and the address.
+Refresh cadence lives in `scraper/config/sources.json`
+(`defaults.refresh_minutes`, 30 minutes for every implemented source) and `cycle`
+reads it directly. `gdom` is not a separate service or quadlet: it runs inside
+`cycle` with `crawl_delay_mode: "defer"` and `hydrate_details: false`. Because its
+robots.txt asks for a 20-minute crawl delay, the client records the last request
+time per host, makes at most one request per pass, and stops with a `deferred`
+stat until the delay elapses. It rotates one category per due pass; the 20-minute
+crawl delay still bounds actual requests, but the 30-minute default now cycles
+through the categories in under a day instead of waiting a full day per category.
+Detail hydration stays off because its search cards already carry coordinates and
+the address.
 
 ## Checks
 

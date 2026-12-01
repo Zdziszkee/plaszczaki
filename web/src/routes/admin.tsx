@@ -81,7 +81,7 @@ function AdminLayout() {
 							Zarządzanie scraperem
 						</h1>
 						<p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-							Sprawdzaj kondycję źródeł, harmonogramy i historię prób pobierania
+							Sprawdzaj kondycję źródeł, harmonogram i ostatnie błędy pobierania
 							ogłoszeń.
 						</p>
 					</div>
@@ -92,7 +92,7 @@ function AdminLayout() {
 							to="/admin/scraper"
 							activeProps={{ className: "bg-accent text-accent-foreground" }}
 						>
-							Przebieg
+							Źródła
 						</Link>
 					</Button>
 					<span className="hidden max-w-56 truncate text-xs text-muted-foreground sm:inline">

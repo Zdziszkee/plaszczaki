@@ -513,6 +513,60 @@ def test_sync_catalog_preserves_user_schedule_and_marks_missing_sources(tmp_path
         assert db.due_source_ids(now_ms=now + 3) == []
 
 
+def test_sync_catalog_reconciles_scraper_state_refresh_interval(tmp_path: Path) -> None:
+    now = 1_700_000_000_000
+    source = _source(refresh_minutes=30)
+    last_finished = now - 10 * MINUTE_MS
+    with _database(tmp_path) as db:
+        db.sync_source_catalog([source], now_ms=now)
+        db.conn.execute(
+            """
+            UPDATE scraper_source_state
+            SET recrawl_minutes = 180, last_finished_at = ?, next_run_at = ?
+            WHERE source_id = 'otodom'
+            """,
+            (last_finished, last_finished + 180 * MINUTE_MS),
+        )
+        db.conn.commit()
+
+        db.sync_source_catalog([source], now_ms=now)
+
+        state = db.get_scraper_source_state("otodom")
+        assert state is not None
+        assert state["recrawl_minutes"] == 30
+        assert state["next_run_at"] == last_finished + 30 * MINUTE_MS
+
+
+def test_sync_catalog_reconciles_running_state_without_moving_claimed_run(
+    tmp_path: Path,
+) -> None:
+    now = 1_700_000_000_000
+    source = _source(refresh_minutes=30)
+    claimed_next_run = now + 90 * MINUTE_MS
+    with _database(tmp_path) as db:
+        db.sync_source_catalog([source], now_ms=now)
+        db.conn.execute(
+            """
+            UPDATE scraper_source_state
+            SET recrawl_minutes = 180, next_run_at = ?
+            WHERE source_id = 'otodom'
+            """,
+            (claimed_next_run,),
+        )
+        db.conn.commit()
+        assert (
+            db.start_run(source_id="otodom", mode="run", worker_id="worker-1", now_ms=now)
+            is not None
+        )
+
+        db.sync_source_catalog([source], now_ms=now)
+
+        state = db.get_scraper_source_state("otodom")
+        assert state is not None
+        assert state["recrawl_minutes"] == 30
+        assert state["next_run_at"] == claimed_next_run
+
+
 def test_schedule_claim_is_atomic_and_audits_optimistic_edits(tmp_path: Path) -> None:
     now = 1_700_000_000_000
     with _database(tmp_path) as db:

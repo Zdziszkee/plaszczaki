@@ -1,6 +1,7 @@
 {
 	"defaults": {
-		"rps": 1.0
+		"rps": 1.0,
+		"refresh_minutes": 30
 	},
 	"sources": [
 		{
@@ -14,7 +15,6 @@
 				"https://adresowo.pl"
 			],
 			"notes": "Server-rendered cards; detail schema.org Place geo + labelled parameter list. Path pagination (_l2, _l3), region aliases fma/fsl.",
-			"refresh_minutes": 30,
 			"adapter": "adresowo",
 			"rps": 0.5,
 			"incremental": false,
@@ -51,7 +51,6 @@
 			],
 			"notes": "City paths only; street from structured Lokalizacja block; no coordinates, geocoder required. The site serves a JS/429 challenge under HTTP bursts, so it runs on the stealth browser lane at a low rate.",
 			"last_verified": "2026-11-25",
-			"refresh_minutes": 60,
 			"adapter": "allegrolokalnie",
 			"rps": 0.1,
 			"incremental": true,
@@ -74,7 +73,6 @@
 				"https://www.domiporta.pl/nieruchomosci-premium"
 			],
 			"notes": "Schema.org JSON-LD for regular and premium listings; detail pages expose geo coordinates and full descriptions.",
-			"refresh_minutes": 10,
 			"adapter": "domiporta",
 			"rps": 1.0,
 			"incremental": true,
@@ -96,7 +94,6 @@
 				"https://domy.pl"
 			],
 			"notes": "Server-rendered HTML; detail pages expose coordinates and full descriptions.",
-			"refresh_minutes": 30,
 			"adapter": "domy",
 			"rps": 1.0,
 			"incremental": true,
@@ -118,7 +115,6 @@
 				"https://flats.pl"
 			],
 			"notes": "Allowed listings sitemap (the complete active inventory; city pages embed only the first 16 cards) + detail lat/lng and description; every configured city in both regions is kept.",
-			"refresh_minutes": 30,
 			"adapter": "flats",
 			"rps": 0.5,
 			"incremental": false,
@@ -141,7 +137,6 @@
 			],
 			"notes": "Slow lane inside watch: robots.txt Crawl-delay is 1200 (20 min/request), so a pass stops after one rotated category page and defers when the delay has not elapsed. Search cards carry coordinates and the address, so detail hydration is disabled.",
 			"last_verified": "2026-11-25",
-			"refresh_minutes": 1440,
 			"adapter": "gdom",
 			"rps": 0.1,
 			"incremental": true,
@@ -163,7 +158,6 @@
 				"https://gethome.pl"
 			],
 			"notes": "window.__INITIAL_STATE__ JSON on search+detail; coordinates and descriptions present. robots.txt caps pagination at ?page=6.",
-			"refresh_minutes": 30,
 			"adapter": "gethome",
 			"rps": 0.5,
 			"incremental": false,
@@ -186,7 +180,6 @@
 				"https://gratka.pl/nieruchomosci"
 			],
 			"notes": "Nuxt __NUXT_DATA__; detail pages expose coordinates + description; robots allows only ?page=2..10.",
-			"refresh_minutes": 10,
 			"adapter": "gratka",
 			"rps": 1.0,
 			"incremental": false,
@@ -209,7 +202,6 @@
 				"https://homeportal.pl/wynajem/mieszkania"
 			],
 			"notes": "Server-rendered listings with RealEstateListing JSON-LD; geo coordinates on detail pages.",
-			"refresh_minutes": 30,
 			"adapter": "homeportal",
 			"rps": 1.0,
 			"incremental": false,
@@ -232,7 +224,6 @@
 			],
 			"notes": "Server-rendered listing cards; the detail title/slug and page text carry the street address; the geocoder resolves coordinates.",
 			"adapter": "kazo",
-			"refresh_minutes": 180,
 			"rps": 1.0,
 			"incremental": false,
 			"incremental_pages": 2,
@@ -253,7 +244,6 @@
 				"https://www.kupbezposrednio.pl"
 			],
 			"notes": "Next.js flight payload exposes coordinates and descriptions; detail pages confirm them via JSON-LD.",
-			"refresh_minutes": 30,
 			"adapter": "kupbezposrednio",
 			"rps": 1.0,
 			"incremental": false,
@@ -275,7 +265,6 @@
 				"https://www.morizon.pl"
 			],
 			"notes": "Same Nuxt platform as Gratka; detail pages expose coordinates + description; robots allows only ?page=2..10.",
-			"refresh_minutes": 10,
 			"adapter": "morizon",
 			"rps": 1.0,
 			"incremental": false,
@@ -297,7 +286,6 @@
 				"https://www.nieruchomosci-online.pl"
 			],
 			"notes": "Schema.org JSON-LD; detail pages expose geo coordinates and full descriptions.",
-			"refresh_minutes": 10,
 			"adapter": "nieruchomosci-online",
 			"rps": 1.0,
 			"incremental": true,
@@ -319,7 +307,6 @@
 				"https://nieruchomosciowi.pl"
 			],
 			"notes": "Public /api/v1 JSON API (coords + description); 60 req/min, nationwide feed.",
-			"refresh_minutes": 30,
 			"adapter": "nieruchomosciowi",
 			"rps": 0.9,
 			"incremental": false,
@@ -341,7 +328,6 @@
 				"https://nportal.pl"
 			],
 			"notes": "Legacy server-rendered frontend; queries use HTTP because the TLS certificate does not match the hostname.",
-			"refresh_minutes": 30,
 			"adapter": "nportal",
 			"rps": 0.5,
 			"incremental": true,
@@ -363,7 +349,6 @@
 				"https://www.oferty.net"
 			],
 			"notes": "Region paths plus data-lat/data-lng on detail pages.",
-			"refresh_minutes": 30,
 			"adapter": "oferty-net",
 			"rps": 1.0,
 			"incremental": false,
@@ -385,7 +370,6 @@
 				"https://www.okolica.pl"
 			],
 			"notes": "City-level search paths only (no voivodeship URL); detail has data-lat/data-lng and full description. /pokoj/ is disallowed by robots.",
-			"refresh_minutes": 30,
 			"adapter": "okolica",
 			"rps": 0.5,
 			"incremental": false,
@@ -407,7 +391,6 @@
 				"https://www.olx.pl/nieruchomosci/"
 			],
 			"notes": "Server-rendered __PRERENDERED_STATE__; detail pages expose map coordinates and descriptions; 13 categories per region.",
-			"refresh_minutes": 10,
 			"adapter": "olx",
 			"rps": 0.5,
 			"incremental": true,
@@ -429,7 +412,6 @@
 				"https://www.otodom.pl"
 			],
 			"notes": "Structured __NEXT_DATA__; detail pages expose coordinates.",
-			"refresh_minutes": 10,
 			"adapter": "otodom",
 			"rps": 1.0,
 			"incremental": true,
@@ -451,7 +433,6 @@
 				"https://rentola.pl"
 			],
 			"notes": "JSON-LD SearchResultsPage/RealEstateListing; geo on search and detail. City pages only, so every configured city in each region is crawled.",
-			"refresh_minutes": 30,
 			"adapter": "rentola",
 			"rps": 0.5,
 			"incremental": true,
@@ -473,7 +454,6 @@
 				"https://rentumo.pl"
 			],
 			"notes": "Server-rendered cards; JSON-LD detail + map lat/lng. City pages only, so every configured city in each region is crawled.",
-			"refresh_minutes": 30,
 			"adapter": "rentumo",
 			"rps": 1.0,
 			"incremental": false,
@@ -495,7 +475,6 @@
 				"https://sprzedajemy.pl/nieruchomosci"
 			],
 			"notes": "Server-rendered HTML + schema.org; detail pages expose data-coordinates and descriptions; 12 categories per region.",
-			"refresh_minutes": 30,
 			"adapter": "sprzedajemy",
 			"rps": 0.5,
 			"incremental": false,
@@ -517,7 +496,6 @@
 				"https://szybko.pl"
 			],
 			"notes": "Server-rendered listings + JSON-LD; coordinates in map links.",
-			"refresh_minutes": 30,
 			"adapter": "szybko",
 			"rps": 1.0,
 			"incremental": true,
@@ -539,7 +517,6 @@
 				"https://noweinwestycje.pl"
 			],
 			"notes": "Homsters server-rendered cards; path pagination only (robots disallows query strings); detail exposes map coords and GmgDevelopmentEventData.",
-			"refresh_minutes": 60,
 			"adapter": "noweinwestycje",
 			"rps": 0.5,
 			"incremental": false,
@@ -561,7 +538,6 @@
 				"https://rynekpierwotny.pl"
 			],
 			"notes": "Server-rendered __INITIAL_STATE__; investment detail exposes geo_point, description and the cheapest unit price.",
-			"refresh_minutes": 60,
 			"adapter": "rynekpierwotny",
 			"rps": 0.5,
 			"incremental": false,
@@ -584,7 +560,6 @@
 			],
 			"notes": "Commercial leaf categories under /oferty/* with /page/N/ pagination; detail pages carry the street address.",
 			"adapter": "szukam-nieruchomosci",
-			"refresh_minutes": 180,
 			"rps": 0.5,
 			"incremental": false,
 			"incremental_pages": 2,
@@ -605,7 +580,6 @@
 				"https://tabelaofert.pl/nowe-mieszkania"
 			],
 			"notes": "Next.js flight payload; investment detail exposes Product JSON-LD with unit geo, lowPrice and full description.",
-			"refresh_minutes": 60,
 			"adapter": "tabelaofert",
 			"rps": 0.5,
 			"incremental": false,
@@ -627,7 +601,6 @@
 				"https://wybierzdewelopera.pl"
 			],
 			"notes": "WordPress, REST API disabled. Server-rendered cards; detail exposes Product JSON-LD, data-lat/data-lng and price per m² only (no total price).",
-			"refresh_minutes": 60,
 			"adapter": "wybierzdewelopera",
 			"rps": 0.5,
 			"incremental": true,
@@ -649,7 +622,6 @@
 				"https://www.axiimmo.com"
 			],
 			"notes": "WordPress + schema.org JSON-LD; precise map-marker coordinates; /page/N/ pagination.",
-			"refresh_minutes": 60,
 			"adapter": "axiimmo",
 			"rps": 0.5,
 			"incremental": true,
@@ -672,7 +644,6 @@
 			],
 			"notes": "Category cards under /ogloszenia/*; detail pages expose the street address; the geocoder resolves coordinates.",
 			"adapter": "dzialkinasprzedaz",
-			"refresh_minutes": 360,
 			"rps": 0.5,
 			"incremental": false,
 			"incremental_pages": 2,
@@ -693,7 +664,6 @@
 				"https://www.gov.pl/web/dglp/nieruchomosci-przeznaczone-do-sprzedazy"
 			],
 			"notes": "Year pages under /web/dglp/rok-* link one art. 40a wykaz PDF per RDLP Katowice/Kraków property. The adapter reads the current and previous year pages, parses both published table layouts (with and without the Lp. column) and drops rows whose postal code places them outside Małopolskie/Śląskie (RDLP Katowice also covers Opolskie).",
-			"refresh_minutes": 1440,
 			"last_verified": "2026-11-30",
 			"adapter": "dglp",
 			"rps": 0.3,
@@ -716,7 +686,6 @@
 				"https://luksusowemieszkania.pl"
 			],
 			"notes": "schema.org Product/AggregateOffer JSON-LD; geo on search and detail pages.",
-			"refresh_minutes": 60,
 			"adapter": "luksusowemieszkania",
 			"rps": 0.5,
 			"incremental": false,
@@ -739,7 +708,6 @@
 			],
 			"notes": "tracking-hydration JSON on /pl/poland carries lat/lng, price, area and type; ?page=N pagination. Details are not hydrated: their pages sit behind an AWS WAF challenge that the stealth browser cannot clear, and the search payload already carries the usable fields.",
 			"adapter": "luxuryestate",
-			"refresh_minutes": 180,
 			"rps": 0.5,
 			"incremental": true,
 			"incremental_pages": 2,
@@ -761,7 +729,6 @@
 				"https://magazyny.online"
 			],
 			"notes": "Warehouse-park directory; JSON-LD Place.geo coordinates, floor size and full description on detail pages. Price on request.",
-			"refresh_minutes": 60,
 			"adapter": "magazyny-online",
 			"rps": 1.0,
 			"incremental": false,
@@ -783,7 +750,6 @@
 				"https://partnersinternational.pl"
 			],
 			"notes": "Server-rendered cards; source coordinates when present, missing street addresses are geocoded.",
-			"refresh_minutes": 180,
 			"adapter": "partnersinternational",
 			"rps": 1.0,
 			"incremental": false,
@@ -806,7 +772,6 @@
 			],
 			"notes": "PGE group property portal backed by the public datahub.gkpge.pl geo JSON feed; coordinates, address, price and area are in the feed. TLS chain on datahub is handled by the browser lane. voivodeshipCode=12/24 keeps the scope.",
 			"last_verified": "2026-11-26",
-			"refresh_minutes": 180,
 			"adapter": "pge",
 			"rps": 0.2,
 			"incremental": true,
@@ -829,7 +794,6 @@
 				"https://sprzedambiznes.pl/nieruchomosci-komercyjne"
 			],
 			"notes": "Server-rendered commercial cards; JSON-LD Product offers.areaServed.geo coordinates and full description. Legacy details without JSON-LD are skipped.",
-			"refresh_minutes": 60,
 			"adapter": "sprzedambiznes",
 			"rps": 0.5,
 			"incremental": false,
@@ -851,7 +815,6 @@
 				"https://szybkokomercyjne.pl"
 			],
 			"notes": "Server-rendered search cards; detail JSON-LD + full description; OpenStreetMap iframe provides coordinates.",
-			"refresh_minutes": 60,
 			"adapter": "szybkokomercyjne",
 			"rps": 0.5,
 			"incremental": true,
@@ -873,7 +836,6 @@
 				"https://terenyprzemyslowe.pl"
 			],
 			"notes": "Server-rendered HTML; detail pages embed a GeoJSON polygon. Filter by wojewodztwo + rodzaj; all results arrive on one page.",
-			"refresh_minutes": 60,
 			"adapter": "terenyprzemyslowe",
 			"rps": 1.0,
 			"incremental": true,
@@ -895,7 +857,6 @@
 				"https://vilea.pl"
 			],
 			"notes": "Server-rendered JSON-LD; source coordinates when present, missing street addresses are geocoded.",
-			"refresh_minutes": 180,
 			"adapter": "vilea",
 			"rps": 1.0,
 			"incremental": false,
@@ -931,7 +892,6 @@
 				"https://amw.com.pl/pl/nieruchomosci/przetargi-nieruchomosci"
 			],
 			"notes": "National tender list, path pagination; street address on detail, no source coordinates, geocoder required.",
-			"refresh_minutes": 180,
 			"adapter": "amw-nieruchomosci",
 			"rps": 0.5,
 			"incremental": false,
@@ -954,7 +914,6 @@
 			],
 			"notes": "KAS e-auctions. Imperva challenge clears in Patchright Chromium after a page wait; the adapter POSTs the JSON announcement API through the browser context and parses rendered /auction/announcements/{uuid} details.",
 			"last_verified": "2026-11-26",
-			"refresh_minutes": 180,
 			"adapter": "elicytacje_mf",
 			"rps": 0.2,
 			"incremental": true,
@@ -978,7 +937,6 @@
 			],
 			"notes": "Prose page plus one PDF regulation per property; the PDF text carries the address and usable/land area; price stays call when absent.",
 			"adapter": "kbsbank",
-			"refresh_minutes": 1440,
 			"rps": 0.5,
 			"incremental": false,
 			"incremental_pages": 2,
@@ -1000,7 +958,6 @@
 			],
 			"notes": "Search __NUXT_DATA__ decomposes street/buildingNo/flatNo/zipCode/province; lat/lon are 0,0 so street-level geocoding is required. Detail route is WAF-blocked and not used; pagination is offset-based (20 per page).",
 			"last_verified": "2026-11-25",
-			"refresh_minutes": 180,
 			"adapter": "komornik",
 			"rps": 0.5,
 			"incremental": true,
@@ -1023,7 +980,6 @@
 			],
 			"notes": "Property category lists under /ogloszenia/kategoria-nieruchomosci/N; detail notices carry the address and price.",
 			"adapter": "komunikaty",
-			"refresh_minutes": 180,
 			"rps": 0.5,
 			"incremental": true,
 			"incremental_pages": 2,
@@ -1046,7 +1002,6 @@
 			],
 			"notes": "KOWR property sales. Server-rendered list with location=88 (małopolskie) and location=94 (śląskie), page=N pagination and detail pages. Imperva clears in Patchright Chromium after a 15s page wait.",
 			"last_verified": "2026-11-26",
-			"refresh_minutes": 180,
 			"adapter": "kowr",
 			"rps": 0.2,
 			"incremental": true,
@@ -1070,7 +1025,6 @@
 			],
 			"notes": "Server-rendered announcement cards; /ogloszenie-<slug>/ details carry the address and starting price.",
 			"adapter": "licytacjesyndyka",
-			"refresh_minutes": 180,
 			"rps": 0.5,
 			"incremental": true,
 			"incremental_pages": 2,
@@ -1092,7 +1046,6 @@
 			],
 			"notes": "JSON-LD about.address + per-offer about.geo. Listing paths are /wojewodztwo/<slug>; pagination uses ?strona=N. Street addresses omit the building number by design.",
 			"last_verified": "2026-11-25",
-			"refresh_minutes": 180,
 			"adapter": "mapalicytacji",
 			"rps": 0.5,
 			"incremental": true,
@@ -1114,7 +1067,6 @@
 				"https://ogloszeniasyndyka.pl"
 			],
 			"notes": "Server-rendered cards; detail pages expose data-latitude/data-longitude. Very small inventory in małopolskie/śląskie.",
-			"refresh_minutes": 180,
 			"adapter": "ogloszeniasyndyka",
 			"rps": 1.0,
 			"incremental": true,
@@ -1137,7 +1089,6 @@
 			],
 			"notes": "Announcement PDFs under /zbycie-nieruchomosci; each PDF is a table with location, voivodeship, area, starting price and deposit.",
 			"adapter": "orlen",
-			"refresh_minutes": 1440,
 			"rps": 0.4,
 			"incremental": false,
 			"incremental_pages": 2,
@@ -1158,7 +1109,6 @@
 				"https://www.otoprzetargi.pl/nieruchomosci"
 			],
 			"notes": "Search + notice details; detail pages expose full text and map-centre coordinates.",
-			"refresh_minutes": 180,
 			"adapter": "otoprzetargi",
 			"rps": 1.0,
 			"incremental": true,
@@ -1180,7 +1130,6 @@
 				"https://nieruchomosci.pkobp.pl"
 			],
 			"notes": "JSON search API exposes lat/lng; detail pages carry descriptions in __NEXT_DATA__ accordions.",
-			"refresh_minutes": 180,
 			"adapter": "pkobp-nieruchomosci",
 			"rps": 1.0,
 			"incremental": true,
@@ -1216,7 +1165,6 @@
 				"https://www.pkp.pl/pl/sprzedaz"
 			],
 			"notes": "GeoJSON offers on the sale page; coordinates on every offer; detail pages have full descriptions.",
-			"refresh_minutes": 180,
 			"adapter": "pkp",
 			"rps": 1.0,
 			"incremental": false,
@@ -1239,7 +1187,6 @@
 			],
 			"notes": "Single /nieruchomosci-pkp-cargo/ list of <li> property lines; the geocoder resolves the address.",
 			"adapter": "pkp-cargo",
-			"refresh_minutes": 1440,
 			"rps": 1.0,
 			"incremental": false,
 			"incremental_pages": 2,
@@ -1260,7 +1207,6 @@
 				"https://nieruchomosci.poczta-polska.pl"
 			],
 			"notes": "Sale/lease lists filtered server-side by ?locationId= for each configured region; street address on detail, no source coordinates, geocoder required.",
-			"refresh_minutes": 180,
 			"adapter": "poczta-polska",
 			"rps": 0.5,
 			"incremental": false,
@@ -1283,7 +1229,6 @@
 			],
 			"notes": "Municipal notices under /ogloszenia with ?strona=N pagination; detail pages carry the address and price.",
 			"adapter": "portalurzedowy",
-			"refresh_minutes": 180,
 			"rps": 0.5,
 			"incremental": true,
 			"incremental_pages": 2,
@@ -1305,7 +1250,6 @@
 			],
 			"notes": "Joomla przetargi category (id=9); Sosnowiec flats and commercial units; detail articles carry the address.",
 			"adapter": "smlokum",
-			"refresh_minutes": 1440,
 			"rps": 0.5,
 			"incremental": false,
 			"incremental_pages": 2,
@@ -1328,7 +1272,6 @@
 			],
 			"notes": "Śląskie-only tender tables and sale catalogue; street address in the row/title, no coordinates, geocoder required. ?strona=N pagination. Prices only on oferty-nieruchomosci cards.",
 			"last_verified": "2026-11-25",
-			"refresh_minutes": 180,
 			"adapter": "srk",
 			"rps": 0.5,
 			"incremental": false,
@@ -1351,7 +1294,6 @@
 			],
 			"notes": "WordPress category /category/nieruchomosci/ with /page/N/ pagination; post text carries the street address.",
 			"adapter": "syndyk-licytacje",
-			"refresh_minutes": 180,
 			"rps": 1.0,
 			"incremental": true,
 			"incremental_pages": 2,
@@ -1373,7 +1315,6 @@
 			],
 			"notes": "Kadence/WordPress cards; detail text carries the street address and starting price; the geocoder resolves coordinates.",
 			"adapter": "syndyk-org",
-			"refresh_minutes": 180,
 			"rps": 1.0,
 			"incremental": true,
 			"incremental_pages": 2,
@@ -1394,7 +1335,6 @@
 				"https://syndykaukcje.pl"
 			],
 			"notes": "Listivo cards + OpenStreetMap :position coordinates on detail pages. Coordinate coverage is template-dependent.",
-			"refresh_minutes": 180,
 			"adapter": "syndykaukcje",
 			"rps": 1.0,
 			"incremental": true,
@@ -1417,7 +1357,6 @@
 			],
 			"notes": "Wix site whose property pages are server-rendered. The adapter follows the active sections of /nieruchomosci (stopping at ARCHIWUM), then reads the starting price, area, address and przetarg text from each page; only properties located in Małopolskie/Śląskie by city, county or gmina are kept.",
 			"last_verified": "2026-11-30",
-			"refresh_minutes": 180,
 			"adapter": "syndyksprzeda",
 			"rps": 1.0,
 			"incremental": true,
@@ -1440,7 +1379,6 @@
 			],
 			"notes": "Server-rendered cards; /ogloszenie/<id>-<slug> details carry the city and price.",
 			"adapter": "syndyksprzedaje",
-			"refresh_minutes": 180,
 			"rps": 1.0,
 			"incremental": true,
 			"incremental_pages": 2,
@@ -1461,7 +1399,6 @@
 				"https://nieruchomosci.tauron.pl"
 			],
 			"notes": "Regional sale/lease list; detail pages expose data-latitude/data-longitude, descriptions and galleries. A minority of offers publish empty coordinates.",
-			"refresh_minutes": 180,
 			"adapter": "tauron",
 			"rps": 1.0,
 			"incremental": true,
@@ -1484,7 +1421,6 @@
 			],
 			"notes": "Region tender pages /przetargi/wojewodztwo/{region} with ?strona=N pagination; detail pages carry the address and auction date.",
 			"adapter": "tu-zamieszkam",
-			"refresh_minutes": 180,
 			"rps": 0.5,
 			"incremental": true,
 			"incremental_pages": 2,
@@ -1506,7 +1442,6 @@
 			],
 			"notes": "Municipal auction wykazy published as one PDF per flat; the adapter extracts the lokal table row, skips scanned PDFs and relies on the geocoder for coordinates.",
 			"last_verified": "2026-11-25",
-			"refresh_minutes": 1440,
 			"adapter": "zgm_gliwice",
 			"rps": 0.5,
 			"incremental": false,
@@ -1528,7 +1463,6 @@
 				"https://alertyprzetargowe.pl"
 			],
 			"notes": "Server-rendered Otoprzetargi register; detail pages expose source coordinates and full descriptions.",
-			"refresh_minutes": 180,
 			"adapter": "alertyprzetargowe",
 			"rps": 0.5,
 			"incremental": true,

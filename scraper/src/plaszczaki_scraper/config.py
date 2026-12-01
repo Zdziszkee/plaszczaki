@@ -249,7 +249,7 @@ def load_sources_config(path: Path | None = None) -> SourcesConfig:
     defaults = payload.get("defaults", {})
     if not isinstance(defaults, dict):
         raise ConfigError("'defaults' must be an object")
-    unknown = set(defaults) - {"rps"}
+    unknown = set(defaults) - {"rps", "refresh_minutes"}
     if unknown:
         raise ConfigError(f"Unknown keys in defaults: {sorted(unknown)}")
 
@@ -260,6 +260,14 @@ def load_sources_config(path: Path | None = None) -> SourcesConfig:
         or defaults_rps <= 0
     ):
         raise ConfigError("defaults.rps must be a positive number")
+
+    defaults_refresh_minutes = defaults.get("refresh_minutes", 30)
+    if (
+        not isinstance(defaults_refresh_minutes, int)
+        or isinstance(defaults_refresh_minutes, bool)
+        or defaults_refresh_minutes < 1
+    ):
+        raise ConfigError("defaults.refresh_minutes must be a positive integer")
 
     raw_sources = payload.get("sources")
     if not isinstance(raw_sources, list) or not raw_sources:
@@ -404,7 +412,7 @@ def load_sources_config(path: Path | None = None) -> SourcesConfig:
 
         refresh_minutes = raw.get("refresh_minutes")
         if refresh_minutes is None:
-            refresh_minutes = 60 if adapter is not None else None
+            refresh_minutes = defaults_refresh_minutes if adapter is not None else None
         elif not isinstance(refresh_minutes, int) or isinstance(refresh_minutes, bool):
             raise ConfigError(f"{context}.refresh_minutes must be an integer")
         elif refresh_minutes < 1:
