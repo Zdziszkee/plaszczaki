@@ -42,9 +42,11 @@ class ParcelConfig:
     timeout_seconds: float
     retries: int
     per_run: int
+    workers: int
     plan_watch_minutes: int
     max_gminas_per_run: int
     ttl: ParcelTtl
+    host_rps: dict[str, float]
     uldk_url: str
     egib_url: str
     egib_type_name: str
@@ -98,6 +100,7 @@ def parse_parcels_config(payload: dict[str, Any]) -> ParcelConfig:
         timeout_seconds=float(payload.get("timeout_seconds", 45)),
         retries=max(1, int(payload.get("retries", 3))),
         per_run=max(1, int(budget.get("per_run", 25))),
+        workers=max(1, int(budget.get("workers", 1))),
         plan_watch_minutes=max(1, int(budget.get("plan_watch_minutes", 60))),
         max_gminas_per_run=max(1, int(budget.get("max_gminas_per_run", 40))),
         ttl=ParcelTtl(
@@ -107,6 +110,11 @@ def parse_parcels_config(payload: dict[str, Any]) -> ParcelConfig:
             plan_in_progress_days=int(ttl.get("mpzp_in_progress", ttl.get("plan_in_progress", 1))),
             missing_days=int(ttl.get("missing", 7)),
         ),
+        host_rps={
+            str(host): float(rate)
+            for host, rate in (payload.get("host_rps") or {}).items()
+            if float(rate) > 0
+        },
         uldk_url=str(uldk.get("url", "https://uldk.gugik.gov.pl/")),
         egib_url=str(
             egib.get(

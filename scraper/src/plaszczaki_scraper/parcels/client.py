@@ -53,8 +53,9 @@ class ParcelClient:
 
     def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         last_error: Exception | None = None
+        host = HostRateLimiter.host_of(url)
         for attempt in range(self.config.retries):
-            self.limiter.wait(url)
+            self.limiter.wait(url, self.config.host_rps.get(host))
             try:
                 response = self._client.request(method, url, **kwargs)
             except httpx.HTTPError as exc:
@@ -64,6 +65,8 @@ class ParcelClient:
                     response.raise_for_status()
                     return response
                 last_error = ParcelFetchError(f"{method} {url} returned {response.status_code}")
+                if response.status_code == 429:
+                    self.limiter.backoff(url, 1.0 + attempt)
             self._sleep(min(8.0, 0.5 * (2**attempt)))
         raise ParcelFetchError(f"{method} {url} failed after retries: {last_error}")
 

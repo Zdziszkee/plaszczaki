@@ -5,14 +5,20 @@ import sqlite3
 from pathlib import Path
 
 import httpx
+import pytest
 
 from plaszczaki_scraper.parcels.codes import (
     land_category,
     normalize_land_use,
     plan_status,
 )
-from plaszczaki_scraper.parcels.config import parse_parcels_config
-from plaszczaki_scraper.parcels.enrich import enrich_parcel, watch_plans
+from plaszczaki_scraper.parcels.config import ParcelConfig, parse_parcels_config
+from plaszczaki_scraper.parcels.enrich import (
+    ParcelProfile,
+    enrich_parcel,
+    refresh_parcels,
+    watch_plans,
+)
 from plaszczaki_scraper.parcels.store import ParcelStore
 
 PARCEL_ID = "126102_9.0053.212/1"
@@ -23,6 +29,8 @@ def build_config():
         {
             "rps": 1000,
             "retries": 2,
+            "budget": {"workers": 2},
+            "ttl_days": {"plan": 7, "plan_in_progress": 1, "missing": 7},
             "uldk": {"url": "https://uldk.test/"},
             "egib_wfs": {"url": "https://egib.test/wfs", "type_name": "ms:dzialki"},
             "kieg_wms": {"url": "https://kieg.test/wms", "layers": ["uzytki", "kontury"]},
@@ -66,33 +74,29 @@ def wfs_response(land_use: str = "Ls") -> dict:
 
 
 def plans_response(plans_group: str) -> dict:
-    if plans_group == "MUNICIPAL_GENERAL_PLAN":
-        return {
-            "publishedActs": [
-                {
-                    "publishedActId": 19613,
-                    "planType": plans_group,
-                    "publishDate": "2026-11-30",
-                    "spatialPlanningActStatus": "w opracowaniu",
-                    "validFrom": "2026-03-30",
-                    "title": "Plan ogólny gminy Kraków",
-                }
-            ],
-            "pageInfo": {"totalElements": 1},
-        }
-    return {
-        "publishedActs": [
-            {
-                "publishedActId": 10432,
-                "planType": plans_group,
-                "publishDate": "2026-11-18",
-                "spatialPlanningActStatus": "prawnie wiążący lub realizowany",
-                "validFrom": "2024-09-24",
-                "title": "Zmiana MPZP",
-            }
-        ],
-        "pageInfo": {"totalElements": 1},
+    mpzp = {
+        "publishedActId": 10432,
+        "planType": "LOCAL_SPATIAL_DEVELOPMENT_PLAN",
+        "publishDate": "2026-11-18",
+        "spatialPlanningActStatus": "prawnie wiążący lub realizowany",
+        "validFrom": "2024-09-24",
+        "title": "Zmiana MPZP",
     }
+    pog = {
+        "publishedActId": 19613,
+        "planType": "MUNICIPAL_GENERAL_PLAN",
+        "publishDate": "2026-11-30",
+        "spatialPlanningActStatus": "w opracowaniu",
+        "validFrom": "2026-03-30",
+        "title": "Plan ogólny gminy Kraków",
+    }
+    if plans_group == "MUNICIPAL_GENERAL_PLAN":
+        acts = [pog]
+    elif plans_group == "LOCAL_SPATIAL_DEVELOPMENT_PLAN":
+        acts = [mpzp]
+    else:
+        acts = [pog, mpzp]
+    return {"publishedActs": acts, "pageInfo": {"totalElements": len(acts)}}
 
 
 def transport(request: httpx.Request) -> httpx.Response:
@@ -287,3 +291,71 @@ def test_watch_plans_enqueues_on_new_publication(tmp_path: Path) -> None:
         assert all(job.force_plans for job in due)
     finally:
         store.close()
+
+
+def test_refresh_groups_identical_coordinates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plaszczaki_scraper.parcels.enrich as enrich_module
+
+    monkeypatch.setenv("PLASZCZAKI_CACHE_DIR", str(tmp_path / "cache"))
+    config = build_config()
+    store = ParcelStore(tmp_path / "parcel.db")
+    now = 1_900_000_000_000
+    store.sync_jobs([1, 2, 3], now=now)
+    updates: list[int] = []
+    calls: list[tuple[float, float]] = []
+
+    class FakeDb:
+        def iter_parcel_listing_ids(self):
+            return [1, 2, 3]
+
+        def parcel_rows(self, ids):
+            return [
+                {"id": 1, "lat": 50.0, "lng": 19.0},
+                {"id": 2, "lat": 50.0, "lng": 19.0},
+                {"id": 3, "lat": 50.1, "lng": 19.1},
+            ]
+
+        def update_parcel_profile(self, listing_id, facts):
+            updates.append(listing_id)
+            return {"kind": "unchanged", "before": None, "after": None}
+
+    def fake_enrich(
+        client: ParcelClient,
+        store: ParcelStore,
+        config: ParcelConfig,
+        lat: float,
+        lng: float,
+        *,
+        force_plans: bool = False,
+        now: int | None = None,
+    ) -> ParcelProfile:
+        calls.append((lat, lng))
+        return ParcelProfile(
+            parcel_id="test",
+            region=None,
+            commune=None,
+            land_use="R",
+            land_category="agricultural",
+            land_source="egib_wfs",
+            land_source_date=None,
+            area_ha=None,
+            plans={},
+            checked_at=now or 1_900_000_000_000,
+        )
+
+    from plaszczaki_scraper.parcels.client import ParcelClient
+
+    monkeypatch.setattr(enrich_module, "enrich_parcel", fake_enrich)
+    try:
+        with ParcelClient(config, client=client_for(), sleep=lambda _: None) as client:
+            report = refresh_parcels(FakeDb(), store, client, config, limit=10, now=now)
+    finally:
+        store.close()
+
+    assert report["unique"] == 2
+    assert report["processed"] == 2
+    assert report["updated"] == 3
+    assert len(calls) == 2
+    assert sorted(updates) == [1, 2, 3]

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -353,7 +355,14 @@ def refresh_parcels(
     dry_run: bool = False,
     now: int | None = None,
 ) -> dict[str, Any]:
-    """Drain the refresh queue for plot listings."""
+    """Drain the refresh queue for plot listings.
+
+    Listings that share the same coordinates are one work item: the registers
+    only need one lookup per point, and the resulting profile is copied to
+    every sibling listing. Independent points are fetched concurrently, while
+    a single ``HostRateLimiter`` keeps each public register at its configured
+    request rate.
+    """
     current = _ms_now() if now is None else now
     listing_ids = db.iter_parcel_listing_ids()
     queued = store.job_stats(now=current)["total"]
@@ -365,10 +374,12 @@ def refresh_parcels(
     report: dict[str, Any] = {
         "queued": len(listing_ids),
         "due": len(due),
+        "unique": 0,
         "processed": 0,
         "updated": 0,
         "changed": 0,
         "failed": 0,
+        "workers": config.workers,
         "dry_run": dry_run,
         "errors": {},
     }
@@ -376,54 +387,73 @@ def refresh_parcels(
         return report
 
     rows = {int(row["id"]): row for row in db.parcel_rows([job.listing_id for job in due])}
+    groups: dict[tuple[float, float], list[tuple[Any, Any]]] = {}
     for job in due:
         row = rows.get(job.listing_id)
         if row is None or row["lat"] is None or row["lng"] is None:
             if not dry_run:
                 store.mark_done(job.listing_id)
             continue
-        try:
-            profile = enrich_parcel(
-                client,
-                store,
-                config,
-                float(row["lat"]),
-                float(row["lng"]),
-                force_plans=job.force_plans,
-                now=current,
-            )
-        except Exception as exc:
-            report["failed"] += 1
-            report["errors"][type(exc).__name__] = str(exc)[:200]
-            if not dry_run:
-                store.mark_failed(job.listing_id, str(exc), now=current)
-            continue
+        key = (float(row["lat"]), float(row["lng"]))
+        groups.setdefault(key, []).append((job, row))
+    report["unique"] = len(groups)
+    if dry_run:
+        return report
 
-        report["processed"] += 1
-        if dry_run:
-            continue
-        change = db.update_parcel_profile(job.listing_id, profile.facts())
-        report["updated"] += 1
-        if change["kind"] != "unchanged":
-            report["changed"] += 1
-            store.add_observation(
-                job.listing_id,
-                profile.parcel_id,
-                change["kind"],
-                {"before": change["before"], "after": change["after"]},
-                now=current,
-            )
-        in_progress = any(group.in_progress for group in profile.plans.values())
-        next_due = (
-            current
-            + (
-                config.ttl.seconds("plan_in_progress")
-                if in_progress
-                else config.ttl.seconds("plan")
-            )
-            * 1000
+    thread_state = threading.local()
+
+    def enrich_group(key: tuple[float, float], members: list[tuple[Any, Any]]) -> Any:
+        if not hasattr(thread_state, "store"):
+            thread_state.store = ParcelStore()
+        return enrich_parcel(
+            client,
+            thread_state.store,
+            config,
+            key[0],
+            key[1],
+            force_plans=any(job.force_plans for job, _row in members),
+            now=current,
         )
-        store.schedule(job.listing_id, next_due, force_plans=False)
+
+    with ThreadPoolExecutor(max_workers=config.workers) as pool:
+        futures = {pool.submit(enrich_group, key, members): key for key, members in groups.items()}
+        for future in as_completed(futures):
+            key = futures[future]
+            members = groups[key]
+            try:
+                profile = future.result()
+            except Exception as exc:
+                report["failed"] += 1
+                report["errors"][type(exc).__name__] = str(exc)[:200]
+                for job, _row in members:
+                    store.mark_failed(job.listing_id, str(exc), now=current)
+                continue
+
+            report["processed"] += 1
+            facts = profile.facts()
+            in_progress = any(group.in_progress for group in profile.plans.values())
+            next_due = (
+                current
+                + (
+                    config.ttl.seconds("plan_in_progress")
+                    if in_progress
+                    else config.ttl.seconds("plan")
+                )
+                * 1000
+            )
+            for job, _row in members:
+                change = db.update_parcel_profile(job.listing_id, facts)
+                report["updated"] += 1
+                if change["kind"] != "unchanged":
+                    report["changed"] += 1
+                    store.add_observation(
+                        job.listing_id,
+                        profile.parcel_id,
+                        change["kind"],
+                        {"before": change["before"], "after": change["after"]},
+                        now=current,
+                    )
+                store.schedule(job.listing_id, next_due, force_plans=False)
     store.prune_cache(now=current)
     store.prune_observations(now=current)
     return report

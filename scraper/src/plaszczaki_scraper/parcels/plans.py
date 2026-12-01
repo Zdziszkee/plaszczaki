@@ -127,20 +127,36 @@ def lookup_plans(
     config: ParcelConfig,
     parcel_id: str,
 ) -> PlansObservation:
-    """Return every configured plan family covering ``parcel_id``."""
+    """Return every configured plan family covering ``parcel_id``.
+
+    The registry accepts ``plansGroup: "ALL"`` and returns MPZP and POG acts in
+    one response, which halves the number of requests per parcel.
+    """
     teryt = parcel_id.split("_", 1)[0][:6] or None
+    by_group = {group.group: group for group in config.plan_groups}
+    data = _query(
+        client,
+        config,
+        _criteria(
+            "ALL",
+            parcelIdentifier=parcel_id,
+            planTypeList=[group.group for group in config.plan_groups],
+        ),
+    )
+    collected: dict[str, list[PlanRecord]] = {group.key: [] for group in config.plan_groups}
+    for raw in data.get("publishedActs") or []:
+        if not isinstance(raw, dict):
+            continue
+        plan_group = by_group.get(str(raw.get("planType") or ""))
+        if plan_group is None:
+            continue
+        plan = _parse_plan(raw, plan_group)
+        if plan is not None:
+            collected[plan_group.key].append(plan)
+
     observation = PlansObservation()
     for plan_group in config.plan_groups:
-        data = _query(
-            client,
-            config,
-            _criteria(plan_group.group, parcelIdentifier=parcel_id),
-        )
-        plans = [
-            plan
-            for raw in data.get("publishedActs") or []
-            if isinstance(raw, dict) and (plan := _parse_plan(raw, plan_group)) is not None
-        ]
+        plans = collected[plan_group.key]
         dates = [plan.publish_date for plan in plans if plan.publish_date]
         observation.groups[plan_group.key] = PlanGroupObservation(
             key=plan_group.key,
