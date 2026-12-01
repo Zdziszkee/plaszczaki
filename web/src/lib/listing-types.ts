@@ -67,6 +67,59 @@ export type ListingFacts = {
 };
 
 /** Canonical listing fields used by alerts, filters, result cards and map popups. */
+export type ParcelLandCategory =
+	| "agricultural"
+	| "forest"
+	| "built_up"
+	| "water"
+	| "other"
+	| "unknown";
+
+export type ParcelPlanStatus =
+	| "binding"
+	| "adoption"
+	| "in_progress"
+	| "obsolete"
+	| "none"
+	| "unknown";
+
+export type ListingParcelPlan = {
+	id: string;
+	title: string;
+	status: ParcelPlanStatus;
+	validFrom: string | null;
+	validTo: string | null;
+	publishDate: string | null;
+	url: string;
+};
+
+export type ListingParcelPlanGroup = {
+	key: string;
+	group: string;
+	label: string;
+	status: ParcelPlanStatus;
+	sourceDate: string | null;
+	plans: ListingParcelPlan[];
+};
+
+/** Parcel identity, EGiB land class and local plans, as observed by the scraper. */
+export type ListingParcelFacts = {
+	version: "parcels-v1";
+	parcelId: string | null;
+	region: string | null;
+	commune: string | null;
+	landUse: string | null;
+	landCategory: ParcelLandCategory;
+	landSource: "egib_wfs" | "kieg_wms" | null;
+	landSourceDate: string | null;
+	areaHa: number | null;
+	plans: Record<string, ListingParcelPlanGroup>;
+	checkedAt: number;
+	sourceUpdatedAt: number | null;
+	confidence: "low" | "medium" | "high";
+	notes: string[];
+};
+
 export type ListingRecord = {
 	id: number;
 	externalId: string;
@@ -139,6 +192,18 @@ export type ListingRecord = {
 	extractionModel: string | null;
 	extra: Record<string, unknown>;
 	facts: ListingFacts | null;
+	parcelId?: string | null;
+	parcelLandUse?: string | null;
+	parcelLandCategory?: ParcelLandCategory | null;
+	parcelMpzpStatus?: ParcelPlanStatus | null;
+	parcelMpzpRef?: string | null;
+	parcelMpzpChangedAt?: ListingDate | null;
+	parcelPogStatus?: ParcelPlanStatus | null;
+	parcelPogRef?: string | null;
+	parcelPogChangedAt?: ListingDate | null;
+	parcelCheckedAt?: ListingDate | null;
+	parcelSourceUpdatedAt?: ListingDate | null;
+	parcelFacts?: ListingParcelFacts | null;
 };
 
 export type ListingPreview = {

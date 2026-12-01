@@ -75,6 +75,15 @@ export function buildListingConditions(
 	if (filters.postedWithin && !skip.has("postedWithin")) {
 		conditions.push(postedWithinCondition(filters.postedWithin));
 	}
+	if (filters.landCategory && !skip.has("landCategory")) {
+		conditions.push(eq(listing.parcelLandCategory, filters.landCategory));
+	}
+	if (filters.mpzpStatus && !skip.has("mpzpStatus")) {
+		conditions.push(eq(listing.parcelMpzpStatus, filters.mpzpStatus));
+	}
+	if (filters.pogStatus && !skip.has("pogStatus")) {
+		conditions.push(eq(listing.parcelPogStatus, filters.pogStatus));
+	}
 	if (filters.minPrice !== undefined && !skip.has("minPrice")) {
 		conditions.push(gte(listing.pricePln, filters.minPrice));
 	}

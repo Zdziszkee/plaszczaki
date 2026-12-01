@@ -33,6 +33,7 @@ import type {
 	OfferType,
 	PostedWithin,
 } from "#/lib/listing-filter-types";
+import { LAND_CATEGORY_LABELS, PLAN_STATUS_LABELS } from "#/lib/parcel-labels";
 import type { RcnMapFilters } from "#/lib/rcn-types";
 import { sourceColor } from "#/lib/source-colors";
 import { cn } from "#/lib/utils";
@@ -93,6 +94,26 @@ const OFFER_TYPE_OPTIONS: Array<{
 	{ value: "auction", label: "Aukcje" },
 	{ value: undefined, label: "Wszystkie" },
 ];
+
+const LAND_CATEGORY_OPTIONS = [
+	{ value: "", label: "Wszystkie typy gruntu" },
+	{ value: "agricultural", label: LAND_CATEGORY_LABELS.agricultural },
+	{ value: "forest", label: LAND_CATEGORY_LABELS.forest },
+	{ value: "built_up", label: LAND_CATEGORY_LABELS.built_up },
+	{ value: "water", label: LAND_CATEGORY_LABELS.water },
+	{ value: "other", label: LAND_CATEGORY_LABELS.other },
+	{ value: "unknown", label: LAND_CATEGORY_LABELS.unknown },
+] as const;
+
+const PLAN_STATUS_OPTIONS = [
+	{ value: "", label: "Wszystkie statusy" },
+	{ value: "binding", label: PLAN_STATUS_LABELS.binding },
+	{ value: "adoption", label: PLAN_STATUS_LABELS.adoption },
+	{ value: "in_progress", label: PLAN_STATUS_LABELS.in_progress },
+	{ value: "obsolete", label: PLAN_STATUS_LABELS.obsolete },
+	{ value: "none", label: PLAN_STATUS_LABELS.none },
+	{ value: "unknown", label: PLAN_STATUS_LABELS.unknown },
+] as const;
 
 export default function MapControls({
 	open,
@@ -395,6 +416,80 @@ export default function MapControls({
 										<option value="room">Pokój</option>
 									</select>
 								</label>
+								<div className="grid grid-cols-1 gap-2">
+									<label className="flex flex-col gap-1 text-xs">
+										<span className="text-muted-foreground">
+											Typ gruntu (EGiB)
+										</span>
+										<select
+											id="listing-land-category"
+											className={selectClass}
+											value={filters.landCategory ?? ""}
+											onChange={(event) =>
+												onFiltersChange({
+													landCategory: event.target.value
+														? (event.target
+																.value as ListingFilters["landCategory"])
+														: undefined,
+												})
+											}
+										>
+											{LAND_CATEGORY_OPTIONS.map((option) => (
+												<option key={option.value} value={option.value}>
+													{option.label}
+												</option>
+											))}
+										</select>
+									</label>
+									<label className="flex flex-col gap-1 text-xs">
+										<span className="text-muted-foreground">
+											Plan miejscowy (MPZP)
+										</span>
+										<select
+											id="listing-mpzp-status"
+											className={selectClass}
+											value={filters.mpzpStatus ?? ""}
+											onChange={(event) =>
+												onFiltersChange({
+													mpzpStatus: event.target.value
+														? (event.target
+																.value as ListingFilters["mpzpStatus"])
+														: undefined,
+												})
+											}
+										>
+											{PLAN_STATUS_OPTIONS.map((option) => (
+												<option key={option.value} value={option.value}>
+													{option.label}
+												</option>
+											))}
+										</select>
+									</label>
+									<label className="flex flex-col gap-1 text-xs">
+										<span className="text-muted-foreground">
+											Plan ogólny (POG)
+										</span>
+										<select
+											id="listing-pog-status"
+											className={selectClass}
+											value={filters.pogStatus ?? ""}
+											onChange={(event) =>
+												onFiltersChange({
+													pogStatus: event.target.value
+														? (event.target
+																.value as ListingFilters["pogStatus"])
+														: undefined,
+												})
+											}
+										>
+											{PLAN_STATUS_OPTIONS.map((option) => (
+												<option key={option.value} value={option.value}>
+													{option.label}
+												</option>
+											))}
+										</select>
+									</label>
+								</div>
 								<div className="grid grid-cols-2 gap-2">
 									<label
 										htmlFor="listing-min-price"

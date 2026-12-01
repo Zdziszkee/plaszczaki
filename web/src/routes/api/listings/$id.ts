@@ -101,6 +101,18 @@ export const Route = createFileRoute("/api/listings/$id")({
 						auctionRound: listing.auctionRound,
 						caseNumber: listing.caseNumber,
 						facts: listing.facts,
+						parcelId: listing.parcelId,
+						parcelLandUse: listing.parcelLandUse,
+						parcelLandCategory: listing.parcelLandCategory,
+						parcelMpzpStatus: listing.parcelMpzpStatus,
+						parcelMpzpRef: listing.parcelMpzpRef,
+						parcelMpzpChangedAt: listing.parcelMpzpChangedAt,
+						parcelPogStatus: listing.parcelPogStatus,
+						parcelPogRef: listing.parcelPogRef,
+						parcelPogChangedAt: listing.parcelPogChangedAt,
+						parcelCheckedAt: listing.parcelCheckedAt,
+						parcelSourceUpdatedAt: listing.parcelSourceUpdatedAt,
+						parcelFacts: listing.parcelFacts,
 					})
 					.from(listing)
 					.innerJoin(source, eq(source.id, listing.sourceId))
@@ -179,6 +191,22 @@ export const Route = createFileRoute("/api/listings/$id")({
 					auctionRound: row.auctionRound,
 					caseNumber: row.caseNumber,
 					facts: row.facts,
+					parcelId: row.parcelId,
+					parcelLandUse: row.parcelLandUse,
+					parcelLandCategory:
+						row.parcelLandCategory as ListingDetails["parcelLandCategory"],
+					parcelMpzpStatus:
+						row.parcelMpzpStatus as ListingDetails["parcelMpzpStatus"],
+					parcelMpzpRef: row.parcelMpzpRef,
+					parcelMpzpChangedAt: row.parcelMpzpChangedAt?.toISOString() ?? null,
+					parcelPogStatus:
+						row.parcelPogStatus as ListingDetails["parcelPogStatus"],
+					parcelPogRef: row.parcelPogRef,
+					parcelPogChangedAt: row.parcelPogChangedAt?.toISOString() ?? null,
+					parcelCheckedAt: row.parcelCheckedAt?.toISOString() ?? null,
+					parcelSourceUpdatedAt:
+						row.parcelSourceUpdatedAt?.toISOString() ?? null,
+					parcelFacts: row.parcelFacts,
 				};
 
 				return Response.json(details, {

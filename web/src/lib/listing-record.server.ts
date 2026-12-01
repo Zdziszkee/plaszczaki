@@ -84,6 +84,18 @@ type ListingRow = {
 	extractionModel: string | null;
 	extra: Record<string, unknown>;
 	facts: ListingRecord["facts"];
+	parcelId: string | null;
+	parcelLandUse: string | null;
+	parcelLandCategory: string | null;
+	parcelMpzpStatus: string | null;
+	parcelMpzpRef: string | null;
+	parcelMpzpChangedAt: DateLike;
+	parcelPogStatus: string | null;
+	parcelPogRef: string | null;
+	parcelPogChangedAt: DateLike;
+	parcelCheckedAt: DateLike;
+	parcelSourceUpdatedAt: DateLike;
+	parcelFacts: ListingRecord["parcelFacts"];
 };
 
 export function toListingRecord(
@@ -92,12 +104,20 @@ export function toListingRecord(
 ): ListingRecord {
 	return {
 		...row,
+		parcelLandCategory:
+			row.parcelLandCategory as ListingRecord["parcelLandCategory"],
+		parcelMpzpStatus: row.parcelMpzpStatus as ListingRecord["parcelMpzpStatus"],
+		parcelPogStatus: row.parcelPogStatus as ListingRecord["parcelPogStatus"],
 		availableFrom: timestamp(row.availableFrom),
 		publishedAt: timestamp(row.publishedAt),
 		modifiedAt: timestamp(row.modifiedAt),
 		firstSeenAt: requiredTimestamp(row.firstSeenAt),
 		lastSeenAt: requiredTimestamp(row.lastSeenAt),
 		auctionDate: timestamp(row.auctionDate),
+		parcelMpzpChangedAt: timestamp(row.parcelMpzpChangedAt),
+		parcelPogChangedAt: timestamp(row.parcelPogChangedAt),
+		parcelCheckedAt: timestamp(row.parcelCheckedAt),
+		parcelSourceUpdatedAt: timestamp(row.parcelSourceUpdatedAt),
 		sourceLabel,
 	};
 }

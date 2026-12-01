@@ -165,6 +165,14 @@ new alerts are configured under `/alerty`. Facts live in `listing.facts`
 (`facts-v1`) and are extracted by the Python sidecar, which writes them directly
 to `data/plaszczaki.db`.
 
+Plot listings additionally carry a parcel profile in `listing.parcel_facts`:
+the cadastral parcel id (ULDK), the EGiB land-use class (with KIEG as a fallback),
+and both the binding MPZP and the plan ogólny gminy (POG, including a project
+in preparation) from the Rejestr Urbanistyczny. The map popup and the filters
+show the land category and both plan statuses, with the observation date. The
+postprocess timer checks a per-gmina publication watermark, so a newly published
+plan re-checks affected parcels without waiting for the normal refresh TTL.
+
 ### Alerty ofert
 
 `/alerty` is the personal, authenticated alert workbench. Each rule combines any

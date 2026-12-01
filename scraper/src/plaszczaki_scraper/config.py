@@ -20,6 +20,7 @@ CONFIG_RELATIVE_PATH = Path("config") / "sources.json"
 REGIONS_RELATIVE_PATH = Path("config") / "regions.json"
 FACTS_RELATIVE_PATH = Path("config") / "facts.json"
 RCN_RELATIVE_PATH = Path("config") / "rcn.json"
+PARCELS_RELATIVE_PATH = Path("config") / "parcels.json"
 
 SOURCE_KINDS = {
     "portal",

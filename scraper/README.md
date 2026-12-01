@@ -85,6 +85,9 @@ uv run python -m plaszczaki_scraper geodata --part elevation
 uv run python -m plaszczaki_scraper facts --dry-run
 uv run python -m plaszczaki_scraper facts
 uv run python -m plaszczaki_scraper facts --pending
+uv run python -m plaszczaki_scraper parcels refresh --limit 25
+uv run python -m plaszczaki_scraper parcels watch-plans
+uv run python -m plaszczaki_scraper parcels status
 uv run python -m plaszczaki_scraper rcn import --region malopolskie --dry-run --limit 100
 uv run python -m plaszczaki_scraper rcn import --region malopolskie
 uv run python -m plaszczaki_scraper rcn sync
@@ -335,6 +338,40 @@ PolishTrainsGTFS (PolRegio, PKP Intercity, Koleje Śląskie/Małopolskie and oth
 operators); nature uses BDOT10k (regional FlatGeoBuf/SHP) with OpenStreetMap as
 a fallback, and POIs come from OpenStreetMap. Missing cache files degrade to
 unknown facts rather than failing the scrape.
+
+## Parcel, land-use and local-plan enrichment
+
+`parcels` resolves each geocoded plot listing to a cadastral parcel and records
+what the public registers say about it. The schema is owned by Drizzle; the
+columns live on `listing` (`parcel_*`) and the full payload in `parcel_facts`.
+
+- **ULDK** (`GetParcelByXY`) turns the listing's WGS84 point into a parcel id,
+  obręb and gmina. No API key is required.
+- **EGiB WFS** (`KLASOUZYTKI_EGIB`) gives the land-use class; when a powiat does
+  not publish it, **KIEG WFS `GetFeatureInfo`** supplies `Oznaczenie użytku` or
+  the classification contour. Missing data is stored as `unknown`, never guessed.
+- **Rejestr Urbanistyczny** is queried for both the binding **MPZP** and the
+  **plan ogólny gminy (POG)**, including projects with status
+  `w opracowaniu` / `w trakcie przyjmowania`. Each plan keeps its registry id,
+  status, validity dates, publication date and a deep link.
+
+The land-use code maps to a coarse category (rolna, leśna, budowlana, wodna,
+inna). Land and plans are separate facts: a plot can be `R` in EGiB and covered
+by a building plan, or the other way round.
+
+Freshness is driven by two loops:
+
+1. `parcels watch-plans` checks a per-gmina publication watermark in the
+   registry. A newer version in either plan family forces the gmina's parcels
+   to be re-checked even if their normal TTL has not elapsed.
+2. `parcels refresh` drains a SQLite queue in `data/cache/parcel.db`. TTLs live
+   in `config/parcels.json`: parcel identity 180 days, EGiB 30 days, plans 7
+   days, one day while a plan project is in progress, and negative results 7
+   days so a newly adopted plan is not cached away.
+
+`postprocess` runs both loops with a bounded budget, so the systemd timer picks
+up new plans automatically. Use `parcels status` to inspect queue depth and
+coverage by land category and plan status.
 
 `llm enrich` extracts objective facts from public descriptions with any approved
 OpenCode Go `-free` model and caches them in `llm_job` under `extra.extracted_facts`.

@@ -186,6 +186,13 @@ def test_postprocess_rps_override_is_forwarded(
         def close(self) -> None:
             pass
 
+    class FakeParcelClient:
+        def __enter__(self) -> FakeParcelClient:
+            return self
+
+        def __exit__(self, *_: Any) -> None:
+            return None
+
     class FakeGeocodeWorker:
         def __init__(self, **kwargs: Any) -> None:
             worker_options.append(kwargs)
@@ -196,6 +203,14 @@ def test_postprocess_rps_override_is_forwarded(
     monkeypatch.setattr(cli, "Database", lambda *_: FakeDatabase())
     monkeypatch.setattr(cli, "GeocodeStore", lambda: FakeStore())
     monkeypatch.setattr(cli, "GeocodeWorker", FakeGeocodeWorker)
+    monkeypatch.setattr(cli, "ParcelStore", lambda: FakeStore())
+    monkeypatch.setattr(cli, "ParcelClient", lambda *_, **__: FakeParcelClient())
+    monkeypatch.setattr(
+        cli,
+        "refresh_parcels",
+        lambda *_, **__: {"processed": 0, "failed": 0},
+    )
+    monkeypatch.setattr(cli, "watch_plans", lambda *_, **__: {"changed": 0})
     monkeypatch.setattr(
         cli,
         "extract_facts_database",

@@ -41,6 +41,10 @@ from plaszczaki_scraper.geodata import fetch_elevation, fetch_gtfs_stations, fet
 from plaszczaki_scraper.http import FetchError, HttpClient, user_agent
 from plaszczaki_scraper.llm import LLMConfigError, check_models, models_report
 from plaszczaki_scraper.llm_features import enrich_listings
+from plaszczaki_scraper.parcels import refresh_parcels, watch_plans
+from plaszczaki_scraper.parcels.client import ParcelClient
+from plaszczaki_scraper.parcels.config import load_parcels_config
+from plaszczaki_scraper.parcels.store import ParcelStore
 from plaszczaki_scraper.probe import probe_sources
 from plaszczaki_scraper.rcn.config import load_rcn_config
 from plaszczaki_scraper.rcn.importer import import_dataset, sync_datasets
@@ -314,6 +318,17 @@ def _parser() -> argparse.ArgumentParser:
     postprocess.add_argument("--geocode-limit", type=int, default=50)
     postprocess.add_argument("--facts-limit", type=int, default=500)
     postprocess.add_argument(
+        "--parcels-limit",
+        type=int,
+        default=25,
+        help="maximum plot listings to enrich with parcel and plan data (0 disables)",
+    )
+    postprocess.add_argument(
+        "--skip-plan-watch",
+        action="store_true",
+        help="skip the per-gmina plan publication check",
+    )
+    postprocess.add_argument(
         "--rps",
         type=float,
         default=None,
@@ -395,6 +410,25 @@ def _parser() -> argparse.ArgumentParser:
     )
     geodata.add_argument("--force", action="store_true", help="ignore cached downloads")
     geodata.add_argument("--rps", type=float, default=1.0)
+
+    parcels = subparsers.add_parser(
+        "parcels",
+        help="resolve plot parcels, land-use classes and local plans",
+    )
+    parcels_sub = parcels.add_subparsers(dest="parcels_command", required=True)
+    parcels_refresh = parcels_sub.add_parser(
+        "refresh",
+        help="enrich queued plot listings with parcel and plan data",
+    )
+    parcels_refresh.add_argument("--limit", type=int, default=None)
+    parcels_refresh.add_argument("--dry-run", action="store_true")
+    parcels_watch = parcels_sub.add_parser(
+        "watch-plans",
+        help="check the plan registry for newly published versions per gmina",
+    )
+    parcels_watch.add_argument("--limit", type=int, default=None)
+    parcels_watch.add_argument("--dry-run", action="store_true")
+    parcels_sub.add_parser("status", help="show parcel queue and coverage statistics")
 
     rcn = subparsers.add_parser("rcn", help="import and inspect official RCN transactions")
     rcn_sub = rcn.add_subparsers(dest="rcn_command", required=True)
@@ -498,6 +532,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_facts(args)
         if args.command == "geodata":
             return _cmd_geodata(args)
+        if args.command == "parcels":
+            return _cmd_parcels(args)
         if args.command == "rcn":
             return _cmd_rcn(args)
         if args.command == "verify-schema":
@@ -1099,14 +1135,20 @@ def _cmd_cycle(args: argparse.Namespace) -> int:
 
 
 def _cmd_postprocess(args: argparse.Namespace) -> int:
-    """Run bounded geocoding and fact extraction as independent stages."""
-    if args.geocode_limit < 0 or args.facts_limit < 0:
+    """Run bounded geocoding, fact extraction and parcel enrichment as stages."""
+    if args.geocode_limit < 0 or args.facts_limit < 0 or args.parcels_limit < 0:
         raise ValueError("postprocess limits must be zero or positive")
     regions_config = load_regions_config()
     registry = RegionRegistry(regions_config)
     db = Database(default_database_path())
     store = GeocodeStore()
-    report: dict[str, Any] = {"geocode": None, "facts": None, "errors": {}}
+    report: dict[str, Any] = {
+        "geocode": None,
+        "facts": None,
+        "planWatch": None,
+        "parcels": None,
+        "errors": {},
+    }
     try:
         db.verify_schema()
         try:
@@ -1134,6 +1176,39 @@ def _cmd_postprocess(args: argparse.Namespace) -> int:
         except Exception as exc:
             logger.exception("postprocess facts failed")
             report["errors"]["facts"] = f"{type(exc).__name__}: {exc}"
+
+        parcels_config = load_parcels_config()
+        if parcels_config.enabled and (args.parcels_limit > 0 or not args.skip_plan_watch):
+            parcel_store = ParcelStore()
+            try:
+                with ParcelClient(parcels_config) as parcel_client:
+                    if not args.skip_plan_watch:
+                        try:
+                            report["planWatch"] = watch_plans(
+                                db,
+                                parcel_store,
+                                parcel_client,
+                                parcels_config,
+                                dry_run=args.dry_run,
+                            )
+                        except Exception as exc:
+                            logger.exception("postprocess plan watch failed")
+                            report["errors"]["planWatch"] = f"{type(exc).__name__}: {exc}"
+                    if args.parcels_limit > 0:
+                        try:
+                            report["parcels"] = refresh_parcels(
+                                db,
+                                parcel_store,
+                                parcel_client,
+                                parcels_config,
+                                limit=args.parcels_limit,
+                                dry_run=args.dry_run,
+                            )
+                        except Exception as exc:
+                            logger.exception("postprocess parcels failed")
+                            report["errors"]["parcels"] = f"{type(exc).__name__}: {exc}"
+            finally:
+                parcel_store.close()
     finally:
         store.close()
         db.close()
@@ -1143,6 +1218,50 @@ def _cmd_postprocess(args: argparse.Namespace) -> int:
         return 1
     geocode = report["geocode"] or {}
     return 2 if geocode.get("failed", 0) else 0
+
+
+def _cmd_parcels(args: argparse.Namespace) -> int:
+    config = load_parcels_config()
+    db = Database(default_database_path())
+    store = ParcelStore()
+    try:
+        db.verify_schema()
+        if args.parcels_command == "status":
+            print(
+                json.dumps(
+                    {
+                        "queue": store.job_stats(),
+                        "coverage": db.parcel_stats(),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+        with ParcelClient(config) as client:
+            if args.parcels_command == "watch-plans":
+                report = watch_plans(
+                    db,
+                    store,
+                    client,
+                    config,
+                    limit=args.limit,
+                    dry_run=args.dry_run,
+                )
+            else:
+                report = refresh_parcels(
+                    db,
+                    store,
+                    client,
+                    config,
+                    limit=args.limit,
+                    dry_run=args.dry_run,
+                )
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if not report.get("failed") else 1
+    finally:
+        store.close()
+        db.close()
 
 
 def _cmd_geocode(args: argparse.Namespace) -> int:

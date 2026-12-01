@@ -1,5 +1,7 @@
 /** Client-safe listing filter types and validation. */
 
+import type { ParcelLandCategory, ParcelPlanStatus } from "./listing-types";
+
 export const OFFER_TYPES = [
 	"sale",
 	"rent",
@@ -27,12 +29,33 @@ export type ListingSort = (typeof LISTING_SORTS)[number];
 export const POSTED_WITHIN_VALUES = ["today", "week", "month"] as const;
 export type PostedWithin = (typeof POSTED_WITHIN_VALUES)[number];
 
+export const PARCEL_LAND_CATEGORIES = [
+	"agricultural",
+	"forest",
+	"built_up",
+	"water",
+	"other",
+	"unknown",
+] as const satisfies readonly ParcelLandCategory[];
+
+export const PARCEL_PLAN_STATUSES = [
+	"binding",
+	"adoption",
+	"in_progress",
+	"obsolete",
+	"none",
+	"unknown",
+] as const satisfies readonly ParcelPlanStatus[];
+
 export type ListingFilters = {
 	offerType?: OfferType;
 	propertyType?: PropertyType;
 	voivodeship?: string;
 	sourceId?: string;
 	postedWithin?: PostedWithin;
+	landCategory?: ParcelLandCategory;
+	mpzpStatus?: ParcelPlanStatus;
+	pogStatus?: ParcelPlanStatus;
 	minPrice?: number;
 	maxPrice?: number;
 	sort?: ListingSort;
@@ -48,6 +71,9 @@ export type BBox = {
 const OFFER_TYPE_SET = new Set<string>(OFFER_TYPES);
 const PROPERTY_TYPE_SET = new Set<string>(PROPERTY_TYPES);
 const POSTED_WITHIN_SET = new Set<string>(POSTED_WITHIN_VALUES);
+const LAND_CATEGORY_SET = new Set<string>(PARCEL_LAND_CATEGORIES);
+const MPZP_STATUS_SET = new Set<string>(PARCEL_PLAN_STATUSES);
+const POG_STATUS_SET = new Set<string>(PARCEL_PLAN_STATUSES);
 const LISTING_SORT_SET = new Set<string>(LISTING_SORTS);
 
 function nonEmptyString(value: unknown): string | undefined {
@@ -92,6 +118,21 @@ export function sanitizeListingFilters(value: unknown): ListingFilters {
 		filters.postedWithin = postedWithin as PostedWithin;
 	}
 
+	const landCategory = nonEmptyString(input.landCategory);
+	if (landCategory && LAND_CATEGORY_SET.has(landCategory)) {
+		filters.landCategory = landCategory as ParcelLandCategory;
+	}
+
+	const mpzpStatus = nonEmptyString(input.mpzpStatus);
+	if (mpzpStatus && MPZP_STATUS_SET.has(mpzpStatus)) {
+		filters.mpzpStatus = mpzpStatus as ParcelPlanStatus;
+	}
+
+	const pogStatus = nonEmptyString(input.pogStatus);
+	if (pogStatus && POG_STATUS_SET.has(pogStatus)) {
+		filters.pogStatus = pogStatus as ParcelPlanStatus;
+	}
+
 	filters.minPrice = positiveInt(input.minPrice);
 	filters.maxPrice = positiveInt(input.maxPrice);
 	const sort = nonEmptyString(input.sort);
@@ -118,6 +159,9 @@ export function parseListingFilters(search: URLSearchParams): ListingFilters {
 		voivodeship: search.get("voivodeship"),
 		sourceId: search.get("sourceId"),
 		postedWithin: search.get("postedWithin"),
+		landCategory: search.get("landCategory"),
+		mpzpStatus: search.get("mpzpStatus"),
+		pogStatus: search.get("pogStatus"),
 		minPrice: search.get("minPrice"),
 		maxPrice: search.get("maxPrice"),
 		sort: search.get("sort"),
@@ -163,6 +207,11 @@ export function filtersToSearchParams(
 	if (filters.postedWithin) {
 		params.set("postedWithin", filters.postedWithin);
 	}
+	if (filters.landCategory) {
+		params.set("landCategory", filters.landCategory);
+	}
+	if (filters.mpzpStatus) params.set("mpzpStatus", filters.mpzpStatus);
+	if (filters.pogStatus) params.set("pogStatus", filters.pogStatus);
 	if (filters.minPrice !== undefined) {
 		params.set("minPrice", String(filters.minPrice));
 	}

@@ -1,4 +1,9 @@
-import type { ListingFacts } from "#/lib/listing-types";
+import type {
+	ListingFacts,
+	ListingParcelFacts,
+	ParcelLandCategory,
+	ParcelPlanStatus,
+} from "#/lib/listing-types";
 
 /** Canonical listing fields returned by the map's on-demand detail endpoint. */
 export type ListingDetails = {
@@ -66,4 +71,16 @@ export type ListingDetails = {
 	auctionRound: number | null;
 	caseNumber: string | null;
 	facts: ListingFacts | null;
+	parcelId: string | null;
+	parcelLandUse: string | null;
+	parcelLandCategory: ParcelLandCategory | null;
+	parcelMpzpStatus: ParcelPlanStatus | null;
+	parcelMpzpRef: string | null;
+	parcelMpzpChangedAt: string | null;
+	parcelPogStatus: ParcelPlanStatus | null;
+	parcelPogRef: string | null;
+	parcelPogChangedAt: string | null;
+	parcelCheckedAt: string | null;
+	parcelSourceUpdatedAt: string | null;
+	parcelFacts: ListingParcelFacts | null;
 };

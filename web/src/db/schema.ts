@@ -10,7 +10,11 @@ import {
 } from "drizzle-orm/sqlite-core";
 import type { SourceScheduleJsonObject } from "#/lib/admin-types";
 import type { AlertDefinition } from "#/lib/alert-types";
-import type { ListingFacts, ListingPreview } from "#/lib/listing-types";
+import type {
+	ListingFacts,
+	ListingParcelFacts,
+	ListingPreview,
+} from "#/lib/listing-types";
 
 export const user = sqliteTable("user", {
 	id: text("id").primaryKey(),
@@ -386,6 +390,31 @@ export const listing = sqliteTable(
 		facts: text("listing_facts", { mode: "json" }).$type<ListingFacts>(),
 		factsVersion: text("listing_facts_version"),
 		factsAt: integer("listing_facts_at", { mode: "timestamp_ms" }),
+
+		// Parcel enrichment (EGiB land class + local plan), refreshed in postprocess.
+		parcelId: text("parcel_id"),
+		parcelRegion: text("parcel_region"),
+		parcelLandUse: text("parcel_land_use"),
+		parcelLandCategory: text("parcel_land_category"),
+		parcelMpzpStatus: text("parcel_mpzp_status"),
+		parcelMpzpRef: text("parcel_mpzp_ref"),
+		parcelMpzpChangedAt: integer("parcel_mpzp_changed_at", {
+			mode: "timestamp_ms",
+		}),
+		parcelPogStatus: text("parcel_pog_status"),
+		parcelPogRef: text("parcel_pog_ref"),
+		parcelPogChangedAt: integer("parcel_pog_changed_at", {
+			mode: "timestamp_ms",
+		}),
+		parcelCheckedAt: integer("parcel_checked_at", {
+			mode: "timestamp_ms",
+		}),
+		parcelSourceUpdatedAt: integer("parcel_source_updated_at", {
+			mode: "timestamp_ms",
+		}),
+		parcelFacts: text("parcel_facts", {
+			mode: "json",
+		}).$type<ListingParcelFacts>(),
 	},
 	(table) => [
 		uniqueIndex("listing_source_external_idx").on(
@@ -401,6 +430,14 @@ export const listing = sqliteTable(
 		index("listing_geo_idx").on(table.lat, table.lng),
 		index("listing_facts_idx").on(table.propertyType, table.factsAt),
 		index("listing_first_seen_idx").on(table.firstSeenAt),
+		index("listing_parcel_land_idx").on(
+			table.propertyType,
+			table.parcelLandCategory,
+		),
+		index("listing_parcel_mpzp_idx").on(table.parcelMpzpStatus),
+		index("listing_parcel_pog_idx").on(table.parcelPogStatus),
+		index("listing_parcel_id_idx").on(table.parcelId),
+		index("listing_parcel_checked_idx").on(table.parcelCheckedAt),
 	],
 );
 

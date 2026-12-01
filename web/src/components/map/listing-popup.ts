@@ -15,6 +15,11 @@ import {
 	stringValue,
 	WINDOWS_LABELS,
 } from "#/lib/listing-labels";
+import {
+	formatParcelDate,
+	landCategoryLabel,
+	planStatusLabel,
+} from "#/lib/parcel-labels";
 import type { RcnComparables } from "#/lib/rcn-types";
 import { sourceColor } from "#/lib/source-colors";
 
@@ -235,6 +240,25 @@ function topListingAttributes(listing: ListingDetails): ListingAttribute[] {
 		add("Parking", formatTokenList(listing.parking, PARKING_LABELS));
 		add("Balkon / taras", formatOutdoor(listing));
 	} else if (propertyType === "plot") {
+		add(
+			"Użytek (EGiB)",
+			listing.parcelLandCategory
+				? [listing.parcelLandUse, landCategoryLabel(listing.parcelLandCategory)]
+						.filter(Boolean)
+						.join(" · ")
+				: null,
+		);
+		add(
+			"MPZP",
+			listing.parcelMpzpStatus
+				? planStatusLabel(listing.parcelMpzpStatus)
+				: null,
+		);
+		add(
+			"Plan ogólny",
+			listing.parcelPogStatus ? planStatusLabel(listing.parcelPogStatus) : null,
+		);
+		add("Dane z", formatParcelDate(listing.parcelCheckedAt));
 		add("Własność", formatEnum(listing.ownership, OWNERSHIP_LABELS));
 		add("Ogrodzenie", formatBoolean(listing.fenced));
 		add("Internet", formatBoolean(listing.internet));

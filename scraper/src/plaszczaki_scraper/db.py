@@ -79,6 +79,24 @@ TRACKED_COLUMNS = tuple(
     column for column in LISTING_COLUMNS if column not in {"source_id", "external_id"}
 )
 
+# Parcel enrichment columns. They are written by the parcels stage, never by
+# source adapters, so they stay out of LISTING_COLUMNS/TRACKED_COLUMNS.
+PARCEL_COLUMNS = (
+    "parcel_id",
+    "parcel_region",
+    "parcel_land_use",
+    "parcel_land_category",
+    "parcel_mpzp_status",
+    "parcel_mpzp_ref",
+    "parcel_mpzp_changed_at",
+    "parcel_pog_status",
+    "parcel_pog_ref",
+    "parcel_pog_changed_at",
+    "parcel_checked_at",
+    "parcel_source_updated_at",
+    "parcel_facts",
+)
+
 # Explicit projection for objective-fact extraction. Obsolete offer statistics
 # are deliberately excluded so new code cannot read or write them.
 FACT_INPUT_COLUMNS = (
@@ -183,6 +201,7 @@ EXPECTED_SCHEMA: dict[str, set[str]] = {
         "listing_facts",
         "listing_facts_version",
         "listing_facts_at",
+        *PARCEL_COLUMNS,
     },
     "listing_snapshot": {
         "id",
@@ -362,6 +381,73 @@ def _now_ms() -> int:
 
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _parcel_signature(facts: dict[str, Any] | None) -> tuple[Any, ...] | None:
+    if not facts:
+        return None
+    groups = facts.get("plans") or {}
+    plan_groups = tuple(
+        sorted(
+            (
+                str(key),
+                str((group or {}).get("status") or ""),
+                tuple(
+                    sorted(
+                        (
+                            str(plan.get("id") or ""),
+                            str(plan.get("status") or ""),
+                            str(plan.get("publishDate") or ""),
+                        )
+                        for plan in ((group or {}).get("plans") or [])
+                        if isinstance(plan, dict)
+                    )
+                ),
+            )
+            for key, group in groups.items()
+        )
+    )
+    return (
+        facts.get("landUse"),
+        facts.get("landCategory"),
+        plan_groups,
+    )
+
+
+def _parcel_summary(facts: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not facts:
+        return None
+    groups = facts.get("plans") or {}
+    return {
+        "landUse": facts.get("landUse"),
+        "landCategory": facts.get("landCategory"),
+        "plans": {
+            str(key): {
+                "status": (group or {}).get("status"),
+                "plans": [
+                    {
+                        "id": plan.get("id"),
+                        "status": plan.get("status"),
+                        "publishDate": plan.get("publishDate"),
+                    }
+                    for plan in ((group or {}).get("plans") or [])
+                    if isinstance(plan, dict)
+                ],
+            }
+            for key, group in groups.items()
+        },
+    }
+
+
+def _preferred_plan_ref(group: dict[str, Any] | None) -> str | None:
+    plans = (group or {}).get("plans") or []
+    for status in ("binding", "adoption", "in_progress", "obsolete"):
+        for plan in plans:
+            if isinstance(plan, dict) and plan.get("status") == status:
+                return str(plan.get("url") or "") or None
+    if plans and isinstance(plans[0], dict):
+        return str(plans[0].get("url") or "") or None
+    return None
 
 
 def _scope_values(
@@ -2130,6 +2216,225 @@ class Database:
                 listing_ids,
             )
         return cursor.rowcount
+
+    # -- parcel enrichment -------------------------------------------------
+
+    def iter_parcel_listing_ids(self) -> list[int]:
+        """Plot listings that can be resolved to a parcel."""
+        rows = self.conn.execute(
+            """
+            SELECT id FROM listing
+            WHERE property_type = 'plot'
+              AND lat IS NOT NULL
+              AND lng IS NOT NULL
+            ORDER BY id
+            """
+        ).fetchall()
+        return [int(row["id"]) for row in rows]
+
+    def parcel_rows(self, listing_ids: list[int]) -> list[sqlite3.Row]:
+        if not listing_ids:
+            return []
+        placeholders = ",".join("?" for _ in listing_ids)
+        return self.conn.execute(
+            f"""
+            SELECT id, lat, lng, parcel_id, parcel_facts
+            FROM listing
+            WHERE id IN ({placeholders})
+            """,
+            listing_ids,
+        ).fetchall()
+
+    def parcel_gminas(self) -> list[tuple[str, int]]:
+        """Six-digit gmina prefixes present among enriched plot listings."""
+        rows = self.conn.execute(
+            """
+            SELECT substr(parcel_id, 1, 6) AS terc, count(*) AS count
+            FROM listing
+            WHERE property_type = 'plot'
+              AND parcel_id IS NOT NULL
+              AND length(parcel_id) >= 6
+            GROUP BY terc
+            ORDER BY count DESC
+            """
+        ).fetchall()
+        return [(str(row["terc"]), int(row["count"])) for row in rows]
+
+    def parcel_listing_ids_for_terc(self, terc: str) -> list[int]:
+        rows = self.conn.execute(
+            """
+            SELECT id FROM listing
+            WHERE property_type = 'plot'
+              AND substr(parcel_id, 1, 6) = ?
+            """,
+            (terc,),
+        ).fetchall()
+        return [int(row["id"]) for row in rows]
+
+    def update_parcel_profile(
+        self,
+        listing_id: int,
+        facts: dict[str, Any],
+        *,
+        now: int | None = None,
+    ) -> dict[str, Any]:
+        """Persist one parcel profile and report whether it actually changed."""
+        current = _now_ms() if now is None else now
+        row = self.conn.execute(
+            """
+            SELECT parcel_facts, parcel_mpzp_changed_at, parcel_pog_changed_at
+            FROM listing WHERE id = ?
+            """,
+            (listing_id,),
+        ).fetchone()
+        old_facts: dict[str, Any] | None = None
+        if row is not None and row["parcel_facts"]:
+            try:
+                old_facts = json.loads(row["parcel_facts"])
+            except json.JSONDecodeError:
+                old_facts = None
+        old_signature = _parcel_signature(old_facts)
+        new_signature = _parcel_signature(facts)
+        old_groups = (old_facts or {}).get("plans") or {}
+        new_groups = facts.get("plans") or {}
+
+        def group_changed(key: str) -> bool:
+            return (old_groups.get(key) or {}).get("status") != (new_groups.get(key) or {}).get(
+                "status"
+            ) or sorted(
+                (
+                    str(plan.get("id") or ""),
+                    str(plan.get("status") or ""),
+                    str(plan.get("publishDate") or ""),
+                )
+                for plan in ((old_groups.get(key) or {}).get("plans") or [])
+                if isinstance(plan, dict)
+            ) != sorted(
+                (
+                    str(plan.get("id") or ""),
+                    str(plan.get("status") or ""),
+                    str(plan.get("publishDate") or ""),
+                )
+                for plan in ((new_groups.get(key) or {}).get("plans") or [])
+                if isinstance(plan, dict)
+            )
+
+        kind = "unchanged"
+        mpzp_changed_at = row["parcel_mpzp_changed_at"] if row is not None else None
+        pog_changed_at = row["parcel_pog_changed_at"] if row is not None else None
+        plan_changed = False
+        if old_signature is not None and old_signature != new_signature:
+            if group_changed("mpzp"):
+                mpzp_changed_at = current
+                plan_changed = True
+            if group_changed("pog"):
+                pog_changed_at = current
+                plan_changed = True
+            land_changed = (old_facts or {}).get("landCategory") != facts.get("landCategory")
+            kind = (
+                "parcel_changed"
+                if plan_changed and land_changed
+                else "plan_changed"
+                if plan_changed
+                else "land_changed"
+            )
+        with self.conn:
+            self.conn.execute(
+                """
+                UPDATE listing
+                SET parcel_id = ?,
+                    parcel_region = ?,
+                    parcel_land_use = ?,
+                    parcel_land_category = ?,
+                    parcel_mpzp_status = ?,
+                    parcel_mpzp_ref = ?,
+                    parcel_mpzp_changed_at = ?,
+                    parcel_pog_status = ?,
+                    parcel_pog_ref = ?,
+                    parcel_pog_changed_at = ?,
+                    parcel_checked_at = ?,
+                    parcel_source_updated_at = ?,
+                    parcel_facts = ?
+                WHERE id = ?
+                """,
+                (
+                    facts.get("parcelId"),
+                    facts.get("region"),
+                    facts.get("landUse"),
+                    facts.get("landCategory"),
+                    (new_groups.get("mpzp") or {}).get("status"),
+                    _preferred_plan_ref(new_groups.get("mpzp")),
+                    mpzp_changed_at,
+                    (new_groups.get("pog") or {}).get("status"),
+                    _preferred_plan_ref(new_groups.get("pog")),
+                    pog_changed_at,
+                    current,
+                    facts.get("sourceUpdatedAt"),
+                    _json(facts),
+                    listing_id,
+                ),
+            )
+        return {
+            "kind": kind,
+            "before": _parcel_summary(old_facts),
+            "after": _parcel_summary(facts),
+        }
+
+    def parcel_stats(self, *, now: int | None = None) -> dict[str, Any]:
+        current = _now_ms() if now is None else now
+        total_row = self.conn.execute(
+            """
+            SELECT count(*) AS total,
+                   sum(CASE WHEN parcel_checked_at IS NOT NULL THEN 1 ELSE 0 END) AS checked
+            FROM listing
+            WHERE property_type = 'plot' AND lat IS NOT NULL AND lng IS NOT NULL
+            """
+        ).fetchone()
+        category_rows = self.conn.execute(
+            """
+            SELECT coalesce(parcel_land_category, 'unknown') AS value, count(*) AS total
+            FROM listing
+            WHERE property_type = 'plot' AND lat IS NOT NULL AND lng IS NOT NULL
+            GROUP BY value
+            """
+        ).fetchall()
+        status_rows = self.conn.execute(
+            """
+            SELECT coalesce(parcel_mpzp_status, 'unknown') AS value, count(*) AS total
+            FROM listing
+            WHERE property_type = 'plot' AND lat IS NOT NULL AND lng IS NOT NULL
+            GROUP BY value
+            """
+        ).fetchall()
+        pog_rows = self.conn.execute(
+            """
+            SELECT coalesce(parcel_pog_status, 'unknown') AS value, count(*) AS total
+            FROM listing
+            WHERE property_type = 'plot' AND lat IS NOT NULL AND lng IS NOT NULL
+            GROUP BY value
+            """
+        ).fetchall()
+        return {
+            "total": int(total_row["total"] or 0),
+            "checked": int(total_row["checked"] or 0),
+            "byLandCategory": {str(row["value"]): int(row["total"]) for row in category_rows},
+            "byMpzpStatus": {str(row["value"]): int(row["total"]) for row in status_rows},
+            "byPogStatus": {str(row["value"]): int(row["total"]) for row in pog_rows},
+            "changedLast30Days": int(
+                self.conn.execute(
+                    """
+                    SELECT count(*) AS total FROM listing
+                    WHERE (parcel_mpzp_changed_at IS NOT NULL AND parcel_mpzp_changed_at >= ?)
+                       OR (parcel_pog_changed_at IS NOT NULL AND parcel_pog_changed_at >= ?)
+                    """,
+                    (
+                        current - 30 * 24 * 60 * 60 * 1000,
+                        current - 30 * 24 * 60 * 60 * 1000,
+                    ),
+                ).fetchone()["total"]
+                or 0
+            ),
+        }
 
     def price_history_stats(self) -> dict[int, dict[str, Any]]:
         """Per-listing peak price and drop count from snapshot observations."""

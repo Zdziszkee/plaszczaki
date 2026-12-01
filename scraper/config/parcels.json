@@ -1,0 +1,46 @@
+{
+	"enabled": true,
+	"rps": 1.0,
+	"timeout_seconds": 45,
+	"retries": 3,
+	"budget": {
+		"per_run": 25,
+		"plan_watch_minutes": 60,
+		"max_gminas_per_run": 40
+	},
+	"ttl_days": {
+		"parcel": 180,
+		"egib": 30,
+		"mpzp": 7,
+		"mpzp_in_progress": 1,
+		"missing": 7
+	},
+	"uldk": {
+		"url": "https://uldk.gugik.gov.pl/"
+	},
+	"egib_wfs": {
+		"url": "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza",
+		"type_name": "ms:dzialki"
+	},
+	"kieg_wms": {
+		"url": "https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaEwidencjiGruntow",
+		"layers": ["uzytki", "kontury"]
+	},
+	"plans": {
+		"query_url": "https://rejestr-urbanistyczny.gov.pl/api/public/published/query",
+		"details_url": "https://rejestr-urbanistyczny.gov.pl/api/public/published-details",
+		"page_size": 10,
+		"groups": [
+			{
+				"key": "mpzp",
+				"group": "LOCAL_SPATIAL_DEVELOPMENT_PLAN",
+				"label": "miejscowy plan zagospodarowania przestrzennego"
+			},
+			{
+				"key": "pog",
+				"group": "MUNICIPAL_GENERAL_PLAN",
+				"label": "plan ogólny gminy"
+			}
+		]
+	}
+}

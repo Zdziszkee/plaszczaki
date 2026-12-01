@@ -80,6 +80,18 @@ export const Route = createFileRoute("/api/listings")({
 						buildYear: listing.buildYear,
 						heating: listing.heating,
 						windowsType: listing.windowsType,
+						parcelId: listing.parcelId,
+						parcelLandUse: listing.parcelLandUse,
+						parcelLandCategory: listing.parcelLandCategory,
+						parcelMpzpStatus: listing.parcelMpzpStatus,
+						parcelMpzpRef: listing.parcelMpzpRef,
+						parcelMpzpChangedAt: listing.parcelMpzpChangedAt,
+						parcelPogStatus: listing.parcelPogStatus,
+						parcelPogRef: listing.parcelPogRef,
+						parcelPogChangedAt: listing.parcelPogChangedAt,
+						parcelCheckedAt: listing.parcelCheckedAt,
+						parcelSourceUpdatedAt: listing.parcelSourceUpdatedAt,
+						parcelFacts: listing.parcelFacts,
 					})
 					.from(listing)
 					.innerJoin(source, eq(source.id, listing.sourceId))
@@ -137,6 +149,19 @@ export const Route = createFileRoute("/api/listings")({
 								buildYear: row.buildYear,
 								heating: row.heating,
 								windowsType: row.windowsType,
+								parcelId: row.parcelId,
+								parcelLandUse: row.parcelLandUse,
+								parcelLandCategory: row.parcelLandCategory,
+								parcelMpzpStatus: row.parcelMpzpStatus,
+								parcelMpzpRef: row.parcelMpzpRef,
+								parcelMpzpChangedAt: row.parcelMpzpChangedAt?.getTime() ?? null,
+								parcelPogStatus: row.parcelPogStatus,
+								parcelPogRef: row.parcelPogRef,
+								parcelPogChangedAt: row.parcelPogChangedAt?.getTime() ?? null,
+								parcelCheckedAt: row.parcelCheckedAt?.getTime() ?? null,
+								parcelSourceUpdatedAt:
+									row.parcelSourceUpdatedAt?.getTime() ?? null,
+								parcelFacts: row.parcelFacts,
 							},
 						},
 					];

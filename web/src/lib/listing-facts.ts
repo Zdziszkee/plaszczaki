@@ -12,6 +12,11 @@ import {
 	WINDOWS_LABELS,
 } from "#/lib/listing-labels";
 import type { ListingDate, ListingRecord } from "#/lib/listing-types";
+import {
+	formatParcelDate,
+	landCategoryLabel,
+	planStatusLabel,
+} from "#/lib/parcel-labels";
 
 export type ListingFact = {
 	label: string;
@@ -203,7 +208,38 @@ export function listingPrimaryFacts(listing: ListingRecord): ListingFact[] {
 	if (listing.propertyType === "plot") {
 		const buildingPlot = features?.building_plot;
 		const utilities = features?.utilities;
+		const landValue = listing.parcelLandCategory
+			? [landCategoryLabel(listing.parcelLandCategory), listing.parcelLandUse]
+					.filter(Boolean)
+					.join(" · ")
+			: "brak danych";
+		const checkedAt = formatParcelDate(listing.parcelCheckedAt);
 		return [
+			{
+				label: "Typ gruntu (EGiB)",
+				value: landValue,
+				detail: listing.parcelFacts?.landSourceDate
+					? `dane z ${formatParcelDate(listing.parcelFacts.landSourceDate)}`
+					: undefined,
+			},
+			{
+				label: "MPZP",
+				value: listing.parcelMpzpStatus
+					? planStatusLabel(listing.parcelMpzpStatus)
+					: "brak danych",
+				detail: listing.parcelMpzpChangedAt
+					? `zmiana ${formatParcelDate(listing.parcelMpzpChangedAt)}`
+					: undefined,
+			},
+			{
+				label: "Plan ogólny (POG)",
+				value: listing.parcelPogStatus
+					? planStatusLabel(listing.parcelPogStatus)
+					: "brak danych",
+				detail: listing.parcelPogChangedAt
+					? `zmiana ${formatParcelDate(listing.parcelPogChangedAt)}`
+					: undefined,
+			},
 			{
 				label: "Możliwość zabudowy",
 				value:
@@ -230,6 +266,7 @@ export function listingPrimaryFacts(listing: ListingRecord): ListingFact[] {
 				label: "Rynek",
 				value: formatEnum(listing.market, MARKET_LABELS) ?? "brak danych",
 			},
+			...(checkedAt ? [{ label: "Dane sprawdzone", value: checkedAt }] : []),
 		];
 	}
 
