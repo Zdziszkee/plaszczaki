@@ -45,6 +45,10 @@ from plaszczaki_scraper.parcels import refresh_parcels, watch_plans
 from plaszczaki_scraper.parcels.client import ParcelClient
 from plaszczaki_scraper.parcels.config import load_parcels_config
 from plaszczaki_scraper.parcels.store import ParcelStore
+from plaszczaki_scraper.plans.config import load_plans_config, plans_config_path
+from plaszczaki_scraper.plans.enrich import load_plan_overrides, refresh_plans
+from plaszczaki_scraper.plans.eziudp import EziudpClient
+from plaszczaki_scraper.plans.sources import build_payload, collect_sources
 from plaszczaki_scraper.probe import probe_sources
 from plaszczaki_scraper.rcn.config import load_rcn_config
 from plaszczaki_scraper.rcn.importer import import_dataset, sync_datasets
@@ -324,6 +328,12 @@ def _parser() -> argparse.ArgumentParser:
         help="maximum plot listings to enrich with parcel and plan data (0 disables)",
     )
     postprocess.add_argument(
+        "--plans-limit",
+        type=int,
+        default=25,
+        help="maximum plot listings to attach plan documents to (0 disables)",
+    )
+    postprocess.add_argument(
         "--skip-plan-watch",
         action="store_true",
         help="skip the per-gmina plan publication check",
@@ -451,6 +461,39 @@ def _parser() -> argparse.ArgumentParser:
     rcn_sync.add_argument("--lock-file", help="override the RCN lock path")
     rcn_sub.add_parser("status", help="show RCN import freshness and row counts")
 
+    plans = subparsers.add_parser(
+        "plans",
+        help="manage plan sources and listing plan rows",
+    )
+    plans_sub = plans.add_subparsers(dest="plans_command", required=True)
+    plans_sync = plans_sub.add_parser(
+        "sync-sources",
+        help="regenerate config/plans.json from the EZiUDP API",
+    )
+    plans_sync.add_argument(
+        "--config",
+        type=Path,
+        help="output path (default: config/plans.json)",
+    )
+    plans_sync.add_argument("--rps", type=float, default=1.0, help="requests per second")
+    plans_refresh = plans_sub.add_parser(
+        "refresh",
+        help="resolve MPZP/POG documents for plot listings into listing_plan",
+    )
+    plans_refresh.add_argument("--limit", type=int, default=None)
+    plans_refresh.add_argument("--dry-run", action="store_true")
+    plans_refresh.add_argument("--config", type=Path, help="path to plans.json")
+    plans_refresh.add_argument(
+        "--overrides",
+        type=Path,
+        help="path to plan_overrides.json (default: config/plan_overrides.json)",
+    )
+    plans_status = plans_sub.add_parser(
+        "status",
+        help="show plan source counts and service coverage",
+    )
+    plans_status.add_argument("--config", type=Path, help="path to plans.json")
+
     subparsers.add_parser("verify-schema", help="check the SQLite schema")
     subparsers.add_parser("sync-sources", help="persist the source catalog and refresh schedules")
     subparsers.add_parser("list-sources", help="show configured adapters and inventory")
@@ -536,6 +579,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_parcels(args)
         if args.command == "rcn":
             return _cmd_rcn(args)
+        if args.command == "plans":
+            return _cmd_plans(args)
         if args.command == "verify-schema":
             return _cmd_verify_schema()
         if args.command == "list-sources":
@@ -1136,7 +1181,12 @@ def _cmd_cycle(args: argparse.Namespace) -> int:
 
 def _cmd_postprocess(args: argparse.Namespace) -> int:
     """Run bounded geocoding, fact extraction and parcel enrichment as stages."""
-    if args.geocode_limit < 0 or args.facts_limit < 0 or args.parcels_limit < 0:
+    if (
+        args.geocode_limit < 0
+        or args.facts_limit < 0
+        or args.parcels_limit < 0
+        or args.plans_limit < 0
+    ):
         raise ValueError("postprocess limits must be zero or positive")
     regions_config = load_regions_config()
     registry = RegionRegistry(regions_config)
@@ -1147,6 +1197,7 @@ def _cmd_postprocess(args: argparse.Namespace) -> int:
         "facts": None,
         "planWatch": None,
         "parcels": None,
+        "plans": None,
         "errors": {},
     }
     try:
@@ -1209,6 +1260,29 @@ def _cmd_postprocess(args: argparse.Namespace) -> int:
                             report["errors"]["parcels"] = f"{type(exc).__name__}: {exc}"
             finally:
                 parcel_store.close()
+
+        # Plan rows depend on the parcel identifiers written by the stage
+        # above, so this runs afterwards and may legitimately find nothing.
+        if args.plans_limit > 0:
+            try:
+                plans_config = load_plans_config()
+                plan_store = ParcelStore()
+                try:
+                    with ParcelClient(parcels_config) as plan_client:
+                        report["plans"] = refresh_plans(
+                            db,
+                            plan_store,
+                            plan_client,
+                            plans_config,
+                            parcels_config,
+                            limit=args.plans_limit,
+                            dry_run=args.dry_run,
+                        )
+                finally:
+                    plan_store.close()
+            except Exception as exc:
+                logger.exception("postprocess plans failed")
+                report["errors"]["plans"] = f"{type(exc).__name__}: {exc}"
     finally:
         store.close()
         db.close()
@@ -1448,6 +1522,70 @@ def _cmd_rcn(args: argparse.Namespace) -> int:
         return 1 if any(item["status"] == "failed" for item in report) else 0
     finally:
         db.close()
+
+
+def _cmd_plans(args: argparse.Namespace) -> int:
+    if args.plans_command == "status":
+        config = load_plans_config(Path(args.config) if args.config else None)
+        print(json.dumps(config.summary(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.plans_command == "refresh":
+        plan_config = load_plans_config(Path(args.config) if args.config else None)
+        parcel_config = load_parcels_config()
+        overrides = load_plan_overrides(Path(args.overrides) if args.overrides else None)
+        db = Database(default_database_path())
+        store = ParcelStore()
+        try:
+            db.verify_schema()
+            with ParcelClient(parcel_config) as client:
+                report = refresh_plans(
+                    db,
+                    store,
+                    client,
+                    plan_config,
+                    parcel_config,
+                    limit=args.limit,
+                    dry_run=args.dry_run,
+                    overrides=overrides,
+                )
+        finally:
+            store.close()
+            db.close()
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if not report.get("failed") else 1
+
+    if args.rps <= 0:
+        raise ValueError("--rps must be positive")
+    path = Path(args.config).expanduser() if args.config else plans_config_path()
+    with EziudpClient(rps=args.rps) as client:
+        sources = collect_sources(client)
+    payload = build_payload(sources)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(f"{path.suffix}.tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+
+    coverage = payload["coverage"]
+    print(
+        json.dumps(
+            {
+                "path": str(path),
+                "sources": len(payload["sources"]),
+                "by_kind": coverage["by_kind"],
+                "by_voivodeship": coverage["by_voivodeship"],
+                "by_provider": coverage["by_provider"],
+                "sources_without_services": coverage["sources_without_services"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
 
 
 def _cmd_verify_schema() -> int:

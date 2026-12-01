@@ -113,6 +113,12 @@ DEFAULT_REFRESH_MINUTES = 30
 DEFAULT_STALE_RUN_MS = 15 * MINUTE_MS
 RUN_STATUSES = frozenset({"ok", "partial", "failed", "blocked", "empty", "deferred", "interrupted"})
 
+# ``listing_plan`` enums shared with the web app (``web/src/lib/listing-types``).
+PLAN_KINDS = frozenset({"mpzp", "pog", "suikzp"})
+PLAN_ROLES = frozenset({"binding", "project", "study", "archived"})
+PLAN_METHODS = frozenset({"vector", "raster", "declared", "coverage_only"})
+PLAN_CONFIDENCES = frozenset({"low", "medium", "high"})
+
 EXPECTED_SCHEMA: dict[str, set[str]] = {
     "source": {"id", "label", "homepage_url", "adapter", "enabled", "created_at"},
     "source_catalog": {
@@ -209,6 +215,25 @@ EXPECTED_SCHEMA: dict[str, set[str]] = {
         "observed_at",
         "price_pln",
         "changed",
+    },
+    "listing_plan": {
+        "id",
+        "listing_id",
+        "plan_key",
+        "kind",
+        "role",
+        "status",
+        "zone_symbol",
+        "zone_label",
+        "buildable_pct",
+        "method",
+        "confidence",
+        "source",
+        "source_url",
+        "valid_from",
+        "valid_to",
+        "observed_at",
+        "created_at",
     },
     "scraper_run": {
         "id",
@@ -2435,6 +2460,135 @@ class Database:
                 or 0
             ),
         }
+
+    # -- listing plans -----------------------------------------------------
+
+    def iter_plan_candidates(
+        self,
+        *,
+        limit: int | None = None,
+        before: int | None = None,
+        force_parcel_ids: Iterable[str] = (),
+    ) -> list[sqlite3.Row]:
+        """Plot listings with a parcel and coordinates, oldest plan first.
+
+        ``before`` keeps only listings with no ``listing_plan`` row or whose
+        newest observation predates the cutoff. ``force_parcel_ids`` includes
+        those parcels regardless of freshness (used to apply operator overrides
+        without waiting for the TTL).
+        """
+        conditions = [
+            "l.property_type = 'plot'",
+            "l.parcel_id IS NOT NULL",
+            "l.lat IS NOT NULL",
+            "l.lng IS NOT NULL",
+        ]
+        params: list[Any] = []
+        if before is not None:
+            stale = (
+                "NOT EXISTS (SELECT 1 FROM listing_plan AS p "
+                "WHERE p.listing_id = l.id AND p.observed_at IS NOT NULL AND p.observed_at >= ?)"
+            )
+            params.append(before)
+            forced = sorted({str(value) for value in force_parcel_ids if value})
+            if forced:
+                stale = f"({stale} OR l.parcel_id IN ({','.join('?' for _ in forced)}))"
+                params.extend(forced)
+            conditions.append(stale)
+
+        sql = f"""
+            SELECT l.id, l.parcel_id, l.lat, l.lng
+            FROM listing AS l
+            WHERE {" AND ".join(conditions)}
+            ORDER BY l.id
+            """
+        if limit is not None:
+            if limit < 1:
+                return []
+            sql += " LIMIT ?"
+            params.append(int(limit))
+        return self.conn.execute(sql, params).fetchall()
+
+    def count_plan_candidates(self) -> int:
+        row = self.conn.execute(
+            """
+            SELECT count(*) AS total FROM listing
+            WHERE property_type = 'plot'
+              AND parcel_id IS NOT NULL
+              AND lat IS NOT NULL
+              AND lng IS NOT NULL
+            """
+        ).fetchone()
+        return int(row["total"] or 0) if row is not None else 0
+
+    def replace_listing_plans(
+        self,
+        listing_id: int,
+        rows: Iterable[dict[str, Any]],
+        *,
+        now: int | None = None,
+    ) -> int:
+        """Replace every plan row of one listing in a single transaction."""
+        current = _now_ms() if now is None else now
+        prepared: dict[str, tuple[Any, ...]] = {}
+        for row in rows:
+            plan_key = str(row.get("plan_key") or "").strip()
+            if not plan_key:
+                raise ValueError("listing_plan.plan_key must not be empty")
+            kind = str(row.get("kind") or "").strip()
+            if kind not in PLAN_KINDS:
+                raise ValueError(f"invalid plan kind: {kind!r}")
+            role = str(row.get("role") or "").strip()
+            if role not in PLAN_ROLES:
+                raise ValueError(f"invalid plan role: {role!r}")
+            method = row.get("method")
+            if method is not None:
+                method = str(method).strip()
+                if method not in PLAN_METHODS:
+                    raise ValueError(f"invalid plan method: {method!r}")
+            confidence = row.get("confidence")
+            if confidence is not None:
+                confidence = str(confidence).strip()
+                if confidence not in PLAN_CONFIDENCES:
+                    raise ValueError(f"invalid plan confidence: {confidence!r}")
+            buildable = row.get("buildable_pct")
+            if buildable is not None:
+                buildable = float(buildable)
+                if not 0 <= buildable <= 100:
+                    raise ValueError("listing_plan.buildable_pct must be between 0 and 100")
+            observed_at = row.get("observed_at")
+            prepared[plan_key] = (
+                listing_id,
+                plan_key,
+                kind,
+                role,
+                row.get("status"),
+                row.get("zone_symbol"),
+                row.get("zone_label"),
+                buildable,
+                method,
+                confidence,
+                row.get("source"),
+                row.get("source_url"),
+                row.get("valid_from"),
+                row.get("valid_to"),
+                current if observed_at is None else int(observed_at),
+            )
+
+        with self.transaction():
+            self.conn.execute("DELETE FROM listing_plan WHERE listing_id = ?", (listing_id,))
+            if prepared:
+                self.conn.executemany(
+                    """
+                    INSERT INTO listing_plan (
+                        listing_id, plan_key, kind, role, status, zone_symbol,
+                        zone_label, buildable_pct, method, confidence, source,
+                        source_url, valid_from, valid_to, observed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    list(prepared.values()),
+                )
+        return len(prepared)
 
     def price_history_stats(self) -> dict[int, dict[str, Any]]:
         """Per-listing peak price and drop count from snapshot observations."""

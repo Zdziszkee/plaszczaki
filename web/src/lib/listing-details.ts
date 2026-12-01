@@ -1,6 +1,7 @@
 import type {
 	ListingFacts,
 	ListingParcelFacts,
+	ListingPlan,
 	ParcelLandCategory,
 	ParcelPlanStatus,
 } from "#/lib/listing-types";
@@ -83,4 +84,5 @@ export type ListingDetails = {
 	parcelCheckedAt: string | null;
 	parcelSourceUpdatedAt: string | null;
 	parcelFacts: ListingParcelFacts | null;
+	plans: ListingPlan[];
 };

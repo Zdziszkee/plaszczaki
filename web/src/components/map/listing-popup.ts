@@ -16,10 +16,14 @@ import {
 	WINDOWS_LABELS,
 } from "#/lib/listing-labels";
 import {
-	formatParcelDate,
-	landCategoryLabel,
-	planStatusLabel,
-} from "#/lib/parcel-labels";
+	formatBuildablePct,
+	PLAN_CONFIDENCE_LABELS,
+	PLAN_KIND_LABELS,
+	PLAN_METHOD_LABELS,
+	PLAN_ROLE_LABELS,
+} from "#/lib/listing-plans";
+import type { ListingPlan } from "#/lib/listing-types";
+import { formatParcelDate, landCategoryLabel } from "#/lib/parcel-labels";
 import type { RcnComparables } from "#/lib/rcn-types";
 import { sourceColor } from "#/lib/source-colors";
 
@@ -248,16 +252,6 @@ function topListingAttributes(listing: ListingDetails): ListingAttribute[] {
 						.join(" · ")
 				: null,
 		);
-		add(
-			"MPZP",
-			listing.parcelMpzpStatus
-				? planStatusLabel(listing.parcelMpzpStatus)
-				: null,
-		);
-		add(
-			"Plan ogólny",
-			listing.parcelPogStatus ? planStatusLabel(listing.parcelPogStatus) : null,
-		);
 		add("Dane z", formatParcelDate(listing.parcelCheckedAt));
 		add("Własność", formatEnum(listing.ownership, OWNERSHIP_LABELS));
 		add("Ogrodzenie", formatBoolean(listing.fenced));
@@ -467,6 +461,127 @@ function rcnComparablesHtml(state: ListingRcnState | undefined): string {
 	</section>`;
 }
 
+function planCardHtml(plan: ListingPlan | null, emptyText: string): string {
+	if (!plan) {
+		return `<div class="listing-plan-card"><p class="listing-popup-muted">${escapeHtml(emptyText)}</p></div>`;
+	}
+
+	const kind = formatEnum(plan.kind, PLAN_KIND_LABELS) ?? "Plan";
+	const role = formatEnum(plan.role, PLAN_ROLE_LABELS) ?? "brak danych";
+	const zone = stringValue(plan.zoneSymbol);
+	const zoneLabel = stringValue(plan.zoneLabel);
+	const headingText = zoneLabel ?? (zone ? null : plan.planKey);
+	const buildable = formatBuildablePct(plan.buildablePct);
+	const rows: Array<[string, string | null]> = [
+		["Status", stringValue(plan.status)],
+		["Zabudowa", buildable ? `${buildable} powierzchni` : null],
+		["Obowiązuje od", formatDate(plan.validFrom)],
+		["Obowiązuje do", formatDate(plan.validTo)],
+	];
+	if (headingText !== plan.planKey) rows.push(["Akt", plan.planKey]);
+
+	const rowsHtml = rows
+		.filter((row): row is [string, string] => Boolean(row[1]))
+		.map(
+			([label, value]) =>
+				`<div class="listing-plan-row"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`,
+		)
+		.join("");
+
+	const sourceUrl = safeHttpUrl(plan.sourceUrl);
+	const sourceName = stringValue(plan.source);
+	const sourceHtml = sourceUrl
+		? `<a class="listing-plan-source" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(sourceName ?? "źródło")}</a>`
+		: sourceName
+			? `<span class="listing-plan-source">${escapeHtml(sourceName)}</span>`
+			: "";
+	const observed = formatParcelDate(plan.observedAt);
+	const confidence =
+		formatEnum(plan.confidence, PLAN_CONFIDENCE_LABELS) ?? plan.confidence;
+	const method = formatEnum(plan.method, PLAN_METHOD_LABELS) ?? plan.method;
+	const metaParts = [
+		sourceHtml,
+		observed ? `dane z ${escapeHtml(observed)}` : "",
+		confidence ? `pewność ${escapeHtml(confidence)}` : "",
+		method ? `metoda ${escapeHtml(method)}` : "",
+	].filter(Boolean);
+	const metaHtml =
+		metaParts.length > 0
+			? `<div class="listing-plan-meta">${metaParts.join(" · ")}</div>`
+			: "";
+	const warning =
+		plan.role === "project"
+			? `<div class="listing-plan-warning" role="note">${escapeHtml(
+					plan.kind === "pog"
+						? "projekt — niewiążący, nie zastępuje MPZP"
+						: "projekt — niewiążący",
+				)}</div>`
+			: "";
+	const heading = [
+		zone ? `<span class="listing-plan-zone">${escapeHtml(zone)}</span>` : "",
+		headingText
+			? `<span class="listing-plan-title">${escapeHtml(headingText)}</span>`
+			: "",
+	].join("");
+
+	return `<div class="listing-plan-card">
+		<div class="listing-plan-role">${escapeHtml(kind)} · ${escapeHtml(role)}</div>
+		${heading ? `<div class="listing-plan-heading">${heading}</div>` : ""}
+		${warning}
+		${rowsHtml ? `<dl class="listing-plan-rows">${rowsHtml}</dl>` : ""}
+		${metaHtml}
+	</div>`;
+}
+
+function mpzpPlanSection(plans: ListingPlan[]): string {
+	const mpzpPlans = plans.filter((plan) => plan.kind === "mpzp");
+	const binding = mpzpPlans.find((plan) => plan.role === "binding") ?? null;
+	const fallback = binding ?? mpzpPlans[0] ?? null;
+	const note =
+		fallback && !binding
+			? `<p class="listing-plan-note">Brak obowiązującego MPZP w sprawdzonych rejestrach.</p>`
+			: "";
+	const others = binding
+		? mpzpPlans.filter(
+				(plan) => plan.id !== binding.id && plan.role === "binding",
+			)
+		: [];
+	const othersNote =
+		others.length > 0
+			? `<p class="listing-plan-note">Dodatkowe obowiązujące plany: ${others
+					.map(
+						(plan) =>
+							`${escapeHtml(plan.planKey)}${plan.validFrom ? ` (od ${escapeHtml(plan.validFrom)})` : ""}`,
+					)
+					.join(", ")}.</p>`
+			: "";
+	return `<section class="listing-popup-section" aria-labelledby="listing-mpzp-title">
+		<h3 id="listing-mpzp-title" class="listing-popup-section-title">Obowiązujący MPZP</h3>
+		${planCardHtml(fallback, "brak danych w sprawdzonych rejestrach")}
+		${note}
+		${othersNote}
+	</section>`;
+}
+
+function pogPlanSection(plans: ListingPlan[]): string {
+	const pogPlans = plans.filter((plan) => plan.kind === "pog");
+	const content =
+		pogPlans.length > 0
+			? pogPlans.map((plan) => planCardHtml(plan, "")).join("")
+			: planCardHtml(null, "brak danych w sprawdzonych rejestrach");
+	return `<section class="listing-popup-section" aria-labelledby="listing-pog-title">
+		<h3 id="listing-pog-title" class="listing-popup-section-title">Plan ogólny (POG)</h3>
+		${content}
+	</section>`;
+}
+
+/** Two independent plan cards for a plot: the binding MPZP and the POG. */
+function plotPlanSectionsHtml(details: ListingDetails): string {
+	if (details.propertyType !== "plot") return "";
+	const plans = details.plans ?? [];
+	return `${mpzpPlanSection(plans)}${pogPlanSection(plans)}`;
+}
+
 function descriptionHtml(details: ListingDetails): string {
 	const description = details.descriptionPreview;
 	if (!description) {
@@ -555,6 +670,8 @@ export function listingPopupHtml(
 				: `${quickContent}<div class="listing-popup-loading" role="status"><span class="listing-popup-spinner" aria-hidden="true"></span>Ładowanie szczegółów…</div>`;
 	const rcnContent =
 		state.status === "ready" ? rcnComparablesHtml(state.rcn) : "";
+	const planContent =
+		state.status === "ready" ? plotPlanSectionsHtml(state.details) : "";
 
 	return `<div class="listing-popup">
 		${image}
@@ -564,6 +681,7 @@ export function listingPopupHtml(
 		<div class="listing-popup-title">${escapeHtml(title)}</div>
 		<div class="listing-popup-summary">${details.map(escapeHtml).join(" · ")}</div>
 		${detailContent}
+		${planContent}
 		${rcnContent}
 		${link}
 	</div>`;

@@ -1,5 +1,5 @@
 [Unit]
-Description=plaszczaki bounded geocode and facts postprocessing
+Description=plaszczaki bounded geocode, facts, parcel and plan postprocessing
 
 [Timer]
 OnCalendar=*:0/15

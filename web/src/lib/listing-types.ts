@@ -120,6 +120,41 @@ export type ListingParcelFacts = {
 	notes: string[];
 };
 
+export type ListingPlanKind = "mpzp" | "pog" | "suikzp";
+export type ListingPlanRole = "binding" | "project" | "study" | "archived";
+export type ListingPlanMethod =
+	| "vector"
+	| "raster"
+	| "declared"
+	| "coverage_only";
+export type ListingPlanConfidence = "low" | "medium" | "high";
+
+/**
+ * One plan document (MPZP, POG or study) covering a listing's plot.
+ *
+ * A plot can legitimately have several: the binding MPZP and the POG with its
+ * project are independent documents, not versions of one another.
+ */
+export type ListingPlan = {
+	id: number;
+	/** Identifier of the source act, unique per listing. */
+	planKey: string;
+	kind: ListingPlanKind;
+	role: ListingPlanRole;
+	status: string | null;
+	zoneSymbol: string | null;
+	zoneLabel: string | null;
+	/** Share of the plot that may be built on, in percent (0-100). */
+	buildablePct: number | null;
+	method: ListingPlanMethod | null;
+	confidence: ListingPlanConfidence | null;
+	source: string | null;
+	sourceUrl: string | null;
+	validFrom: string | null;
+	validTo: string | null;
+	observedAt: ListingDate | null;
+};
+
 export type ListingRecord = {
 	id: number;
 	externalId: string;
@@ -204,6 +239,7 @@ export type ListingRecord = {
 	parcelCheckedAt?: ListingDate | null;
 	parcelSourceUpdatedAt?: ListingDate | null;
 	parcelFacts?: ListingParcelFacts | null;
+	plans?: ListingPlan[];
 };
 
 export type ListingPreview = {

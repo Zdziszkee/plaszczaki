@@ -134,6 +134,13 @@
       "when": 1796150274317,
       "tag": "0018_natural_punisher",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1796164240960,
+      "tag": "0019_wet_morlocks",
+      "breakpoints": true
     }
   ]
 }

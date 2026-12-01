@@ -1,0 +1,20 @@
+{
+  "120606_4.0020.173/16": [
+    {
+      "kind": "mpzp",
+      "plan_key": "PL.ZIPPZP.6066_120606-MPZP_2017_458_XXXVII_14120",
+      "uchwala": "XXXVII/458/2017",
+      "role": "binding",
+      "status": "prawnie wiążący lub realizowany",
+      "zone_symbol": "MN2",
+      "zone_label": "zabudowa mieszkaniowa jednorodzinna",
+      "buildable_pct": 100,
+      "method": "raster",
+      "confidence": "high",
+      "source": "gmina WFS + rysunek planu 2017/458",
+      "source_url": "https://rastry.gison.pl/mpzp-public/krzeszowice/uchwaly/U_2017_458_XXXVII.pdf",
+      "valid_from": "2017-12-07",
+      "notes": "Strefa MN2 odczytana z rysunku planu; cała działka w obszarze zabudowy jednorodzinnej."
+    }
+  ]
+}

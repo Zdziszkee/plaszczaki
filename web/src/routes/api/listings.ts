@@ -7,6 +7,8 @@ import {
 	buildListingConditions,
 	combineConditions,
 } from "#/lib/listing-filters";
+import { listingPlanSummary } from "#/lib/listing-plans";
+import { loadListingPlansByListing } from "#/lib/listing-plans.server";
 import { parseLimit } from "#/lib/queries/params";
 import { publicSourceConditions } from "#/lib/queries/public-sources";
 import { sourceColor } from "#/lib/source-colors";
@@ -101,6 +103,13 @@ export const Route = createFileRoute("/api/listings")({
 
 				const rows = returnAll ? await rowsQuery : await rowsQuery.limit(limit);
 
+				// Plans are only meaningful for plots; skip the lookup otherwise.
+				const plansByListing = await loadListingPlansByListing(
+					rows
+						.filter((row) => row.propertyType === "plot")
+						.map((row) => row.id),
+				);
+
 				const features = rows.flatMap((row) => {
 					if (row.lat === null || row.lng === null) return [];
 					return [
@@ -162,6 +171,9 @@ export const Route = createFileRoute("/api/listings")({
 								parcelSourceUpdatedAt:
 									row.parcelSourceUpdatedAt?.getTime() ?? null,
 								parcelFacts: row.parcelFacts,
+								...(row.propertyType === "plot"
+									? listingPlanSummary(plansByListing.get(row.id) ?? [])
+									: {}),
 							},
 						},
 					];

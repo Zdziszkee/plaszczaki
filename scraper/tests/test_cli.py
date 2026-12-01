@@ -210,6 +210,11 @@ def test_postprocess_rps_override_is_forwarded(
         "refresh_parcels",
         lambda *_, **__: {"processed": 0, "failed": 0},
     )
+    monkeypatch.setattr(
+        cli,
+        "refresh_plans",
+        lambda *_, **__: {"processed": 0, "failed": 0},
+    )
     monkeypatch.setattr(cli, "watch_plans", lambda *_, **__: {"changed": 0})
     monkeypatch.setattr(
         cli,

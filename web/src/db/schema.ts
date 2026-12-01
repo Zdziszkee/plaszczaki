@@ -441,6 +441,54 @@ export const listing = sqliteTable(
 	],
 );
 
+/**
+ * One row per plan document covering a listing's plot.
+ *
+ * A single plot can be covered by several independent documents at once: the
+ * binding local plan (`mpzp`), the gmina's general plan (`pog`) and its
+ * in-preparation project, plus studies (`suikzp`). `planKey` is the identifier
+ * of the source act, so re-observing the same document updates this row instead
+ * of duplicating it.
+ */
+export const listingPlan = sqliteTable(
+	"listing_plan",
+	{
+		id: integer("id").primaryKey({ autoIncrement: true }),
+		listingId: integer("listing_id")
+			.notNull()
+			.references(() => listing.id, { onDelete: "cascade" }),
+		planKey: text("plan_key").notNull(),
+		kind: text("kind").notNull(),
+		role: text("role").notNull(),
+		status: text("status"),
+		zoneSymbol: text("zone_symbol"),
+		zoneLabel: text("zone_label"),
+		buildablePct: real("buildable_pct"),
+		method: text("method"),
+		confidence: text("confidence"),
+		source: text("source"),
+		sourceUrl: text("source_url"),
+		validFrom: text("valid_from"),
+		validTo: text("valid_to"),
+		observedAt: integer("observed_at", { mode: "timestamp_ms" }),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("listing_plan_listing_key_idx").on(
+			table.listingId,
+			table.planKey,
+		),
+		index("listing_plan_listing_kind_idx").on(table.listingId, table.kind),
+		index("listing_plan_kind_role_idx").on(table.kind, table.role),
+		index("listing_plan_listing_observed_idx").on(
+			table.listingId,
+			table.observedAt,
+		),
+	],
+);
+
 export const alertRule = sqliteTable(
 	"alert_rule",
 	{

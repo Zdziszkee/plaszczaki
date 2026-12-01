@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "#/db";
 import { listing, source } from "#/db/schema";
 import type { ListingDetails } from "#/lib/listing-details";
+import { loadListingPlans } from "#/lib/listing-plans.server";
 
 const DESCRIPTION_PREVIEW_LENGTH = 600;
 
@@ -126,6 +127,8 @@ export const Route = createFileRoute("/api/listings/$id")({
 					);
 				}
 
+				const plans = await loadListingPlans(id);
+
 				const details: ListingDetails = {
 					id: row.id,
 					sourceId: row.sourceId,
@@ -207,6 +210,7 @@ export const Route = createFileRoute("/api/listings/$id")({
 					parcelSourceUpdatedAt:
 						row.parcelSourceUpdatedAt?.toISOString() ?? null,
 					parcelFacts: row.parcelFacts,
+					plans,
 				};
 
 				return Response.json(details, {
