@@ -372,7 +372,7 @@ Freshness is driven by two loops:
 Listings that share the same coordinates are enriched once and the profile is
 copied to every sibling. Independent points are fetched concurrently
 (`budget.workers`), while `host_rps` paces each public register separately: the
-plan registry stays at 2 requests/s and the parcel registers at 3 requests/s.
+plan registry stays at 1.2 requests/s and the parcel registers at 3 requests/s.
 MPZP and POG are read from one `plansGroup: "ALL"` response per parcel.
 
 `postprocess` runs both loops with a bounded budget, so the systemd timer picks

@@ -5,7 +5,7 @@
 	"retries": 3,
 	"budget": {
 		"per_run": 200,
-		"workers": 4,
+		"workers": 8,
 		"plan_watch_minutes": 60,
 		"max_gminas_per_run": 40
 	},
@@ -13,7 +13,7 @@
 		"uldk.gugik.gov.pl": 3.0,
 		"mapy.geoportal.gov.pl": 3.0,
 		"integracja.gugik.gov.pl": 3.0,
-		"rejestr-urbanistyczny.gov.pl": 2.0
+		"rejestr-urbanistyczny.gov.pl": 1.2
 	},
 	"ttl_days": {
 		"parcel": 180,
