@@ -2,6 +2,7 @@ import { type SQL, sql } from "drizzle-orm";
 import { db } from "#/db";
 import { ensureCpiSeries } from "./cpi.server";
 import { analyticsUpperBoundIso, monthsCutoffIso } from "./sql";
+import { ANALYTICS_RCN_REGION } from "./types";
 
 const SOURCE_KEY = "rcn_rollup_source";
 const CPI_KEY = "rcn_rollup_cpi";
@@ -98,6 +99,7 @@ async function rebuild(): Promise<void> {
 			left join analytics_cpi_month c
 				on c.month = substr(t.document_date, 1, 7)
 			where o.exclusion_reason is null
+				and t.region_id = ${ANALYTICS_RCN_REGION}
 				and t.document_date between '2000-01-01' and ${upperBound}
 				and (
 					(${flatReady ? 1 : 0} = 1 and o.object_kind = 'flat')
@@ -125,6 +127,7 @@ async function rebuild(): Promise<void> {
 			from rcn_transaction t
 			join rcn_transaction_object o on o.transaction_id = t.id
 			where t.document_date between ${volumeCutoff} and ${upperBound}
+				and t.region_id = ${ANALYTICS_RCN_REGION}
 				and (
 					(${flatReady ? 1 : 0} = 1 and o.object_kind in ('flat', 'premises'))
 					or (${plotReady ? 1 : 0} = 1 and o.object_kind = 'plot')

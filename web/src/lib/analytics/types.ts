@@ -236,3 +236,9 @@ export type MacroPayload = {
 
 export const MACRO_ATTRIBUTION =
 	"Źródło: finwire.pl (CC BY 4.0) na danych NBP, GUS, Eurostat i Ministerstwa Finansów; fallback: FRED.";
+
+/**
+ * Analytics currently cover one voivodeship. The rollup filters to it so a
+ * future `rcn sync` of another region cannot silently change the medians.
+ */
+export const ANALYTICS_RCN_REGION = "malopolskie";

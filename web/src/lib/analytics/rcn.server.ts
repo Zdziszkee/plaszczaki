@@ -21,6 +21,7 @@ import type {
 	RcnQuarterPoint,
 	RcnVolumePoint,
 } from "./types";
+import { ANALYTICS_RCN_REGION } from "./types";
 
 const ROLLUP_FROM = sql`${analyticsRcnPoint}`;
 const ROOM_KEY = sql`case when ${analyticsRcnPoint.rooms} is null then '?' when ${analyticsRcnPoint.rooms} >= 5 then '5+' else cast(${analyticsRcnPoint.rooms} as text) end`;
@@ -342,15 +343,17 @@ export async function rcnPayload(
 			name: String(row.name ?? ""),
 			count: toNumber(row.total),
 		})),
-		coverage: (imports as unknown as Record<string, unknown>[]).map((row) => ({
-			regionId: String(row.region_id ?? ""),
-			objectKind: String(row.object_kind ?? ""),
-			finishedAt: row.finished_at
-				? new Date(Number(row.finished_at)).toISOString()
-				: null,
-			importedRows:
-				row.imported_rows === null ? null : toNumber(row.imported_rows),
-			status: String(row.status ?? ""),
-		})),
+		coverage: (imports as unknown as Record<string, unknown>[])
+			.map((row) => ({
+				regionId: String(row.region_id ?? ""),
+				objectKind: String(row.object_kind ?? ""),
+				finishedAt: row.finished_at
+					? new Date(Number(row.finished_at)).toISOString()
+					: null,
+				importedRows:
+					row.imported_rows === null ? null : toNumber(row.imported_rows),
+				status: String(row.status ?? ""),
+			}))
+			.filter((row) => row.regionId === ANALYTICS_RCN_REGION),
 	};
 }
