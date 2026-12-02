@@ -380,7 +380,9 @@ function matchBoolean(
 	operand: AlertValue | undefined,
 ): boolean {
 	if (typeof raw !== "boolean" || typeof operand !== "boolean") return false;
-	return operator === "eq" ? raw === operand : raw !== operand;
+	if (operator === "eq") return raw === operand;
+	if (operator === "neq") return raw !== operand;
+	return false;
 }
 
 function matchDate(

@@ -9,8 +9,9 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { connect as netConnect, type Socket } from "node:net";
+import { isIP, connect as netConnect, type Socket } from "node:net";
 import { hostname } from "node:os";
+import { StringDecoder } from "node:string_decoder";
 import { connect as tlsConnect } from "node:tls";
 
 const SMTP_TIMEOUT_MS = 20_000;
@@ -103,6 +104,7 @@ export function smtpConfigured(): boolean {
 class SmtpSession {
 	private socket: Socket;
 	private buffer = "";
+	private decoder = new StringDecoder("utf8");
 	private lines: string[] = [];
 	private waiters: LineWaiter[] = [];
 	private failure: Error | null = null;
@@ -113,7 +115,6 @@ class SmtpSession {
 	}
 
 	private attach(socket: Socket): void {
-		socket.setEncoding("utf8");
 		socket.setTimeout(SMTP_TIMEOUT_MS);
 		socket.on("data", this.onData);
 		socket.on("error", this.onError);
@@ -129,7 +130,8 @@ class SmtpSession {
 	}
 
 	private onData = (chunk: Buffer | string): void => {
-		this.buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+		this.buffer +=
+			typeof chunk === "string" ? chunk : this.decoder.write(chunk);
 		for (;;) {
 			const end = this.buffer.indexOf(CRLF);
 			if (end < 0) break;
@@ -221,9 +223,13 @@ class SmtpSession {
 		const plain = this.socket;
 		this.detach(plain);
 		this.buffer = "";
+		this.decoder = new StringDecoder("utf8");
 		this.lines = [];
 
-		const secure = tlsConnect({ socket: plain, servername: host });
+		const secure = tlsConnect({
+			socket: plain,
+			servername: tlsServerName(host),
+		});
 		await new Promise<void>((resolve, reject) => {
 			const cleanup = (): void => {
 				secure.off("secureConnect", onSecure);
@@ -362,12 +368,17 @@ function ehloName(): string {
 	return name || "localhost";
 }
 
+function tlsServerName(host: string): string | undefined {
+	// Node rejects an IP literal as SNI; certificates still validate the IP.
+	return isIP(host) === 0 ? host : undefined;
+}
+
 function createSocket(config: SmtpConfig): Socket {
 	if (config.secure) {
 		return tlsConnect({
 			host: config.host,
 			port: config.port,
-			servername: config.host,
+			servername: tlsServerName(config.host),
 		});
 	}
 	return netConnect({ host: config.host, port: config.port });

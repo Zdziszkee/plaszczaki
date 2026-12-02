@@ -18,7 +18,8 @@ try {
 	await main();
 	process.exit(0);
 } catch (error) {
-	const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+	const message =
+		error instanceof Error ? (error.stack ?? error.message) : String(error);
 	console.error(`alert cycle failed: ${message}`);
 	process.exit(1);
 }

@@ -259,12 +259,15 @@ describe("listing facts", () => {
 		});
 		const primary = listingPrimaryFacts(plot);
 		expect(primary.map((fact) => fact.label)).toEqual([
+			"Typ gruntu (EGiB)",
+			"MPZP",
+			"Plan ogólny (POG)",
 			"Możliwość zabudowy",
 			"Media",
 			"Ogrodzenie",
 			"Rynek",
 		]);
-		expect(primary[0].value).toBe("ujemne w opisie");
+		expect(primary[3].value).toBe("ujemne w opisie");
 		expect(
 			listingSecondaryFacts(plot).find(
 				(fact) => fact.label === "Certyfikat energetyczny",
