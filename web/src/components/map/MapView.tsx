@@ -36,6 +36,7 @@ import {
 	addContourLayers,
 	addHeatmapLayers,
 	addKolejPlusLayers,
+	addParcelLayers,
 	addPlannedRailLayers,
 	addRailLayers,
 	addTerrainLayers,
@@ -420,6 +421,7 @@ export default function MapView({
 			addPlannedRailLayers(map);
 			addKolejPlusLayers(map);
 			addBoundaryLayers(map);
+			addParcelLayers(map);
 			addHeatmapLayers(map);
 			applyToggles(map, togglesRef.current);
 			syncListingLayer(

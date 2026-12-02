@@ -62,6 +62,11 @@ const OPTIONS: Array<{ key: keyof LayerToggles; label: string; hint: string }> =
 		{ key: "tram", label: "Tramwaje", hint: "Od zbliżenia 10" },
 		{ key: "stops", label: "Przystanki", hint: "Stacje i przystanki" },
 		{ key: "boundaries", label: "Granice", hint: "Województwa i powiaty" },
+		{
+			key: "parcels",
+			label: "Działki ewidencyjne",
+			hint: "Granice działek (KIEG, od zbliżenia 16)",
+		},
 		{ key: "traffic", label: "Ruch drogowy", hint: "Korki (na żywo)" },
 		{ key: "heatmap", label: "Gęstość POI", hint: "Mapa cieplna POI" },
 		{ key: "listings", label: "Oferty", hint: "Mieszkania, domy, działki" },
@@ -679,6 +684,17 @@ export default function MapControls({
 								>
 									RCN/GUGiK — Wykorzystano/opracowano na podstawie materiałów
 									państwowego zasobu geodezyjnego i kartograficznego.
+								</a>
+							)}
+							{toggles.parcels && (
+								<a
+									href="https://www.gov.pl/web/gugik/krajowa-integracja-ewidencji-gruntow"
+									target="_blank"
+									rel="noreferrer"
+									className="text-[10px] leading-4 text-muted-foreground underline-offset-2 hover:underline"
+								>
+									Działki ewidencyjne — Krajowa Integracja Ewidencji Gruntów
+									(KIEG/GUGiK), dane starostw. Pokrycie zależy od powiatu.
 								</a>
 							)}
 						</CardFooter>

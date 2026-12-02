@@ -16,6 +16,7 @@ import {
 	type LayerToggles,
 	LISTING_PIN_ICON,
 	MODELS_MINZOOM,
+	PARCELS_MIN_ZOOM,
 	POI_HEATMAP_MAXZOOM,
 	POI_HEATMAP_MINZOOM,
 	RAIL_STATION_MINZOOM,
@@ -54,9 +55,20 @@ export const PLANNED_RAIL_LINE_LAYERS = [
 const MODEL_ID = "wind-turbine";
 const WIND_FARM_SOURCE = "wind-farm";
 const TRAFFIC_SOURCE = "traffic";
+
 export const LISTINGS_SOURCE = "listings";
 export const LISTINGS_AGG_SOURCE = "listings-aggregate";
 export const RCN_SOURCE = "rcn-transactions";
+
+/**
+ * KIEG WMS (GUGiK): the cadastral service Geoportal draws its parcel layer
+ * from. It only renders below 1:10,000, so the layer starts at z16.
+ */
+const PARCELS_SOURCE = "parcel-boundaries-wms";
+const PARCELS_WMS_URL =
+	"https://integracja.gugik.gov.pl/cgi-bin/KrajowaIntegracjaEwidencjiGruntow";
+const PARCELS_ATTRIBUTION =
+	"Ewidencja gruntów i budynków — GUGiK (KIEG), dane starostw";
 
 /** Illustrative turbine positions inside the Margonin wind farm area. */
 const TURBINE_SITES: Array<[number, number]> = [
@@ -760,6 +772,43 @@ export function addBoundaryLayers(map: MapboxMap): void {
 	}
 }
 
+/** KIEG tile template; Mapbox substitutes `{bbox-epsg-3857}` for each tile. */
+const PARCELS_TILE_URL = `${PARCELS_WMS_URL}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=dzialki&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=512&HEIGHT=512&FORMAT=image/png&TRANSPARENT=TRUE`;
+
+/**
+ * Cadastral parcel borders from KIEG. Raster WMS on purpose: the national EGiB
+ * vector service needs credentials, while KIEG is the free aggregate the
+ * Geoportal portal itself renders. Tiles are blank above 1:10,000, hence the
+ * layer is zoom-gated instead of relying on server-side filtering.
+ */
+export function addParcelLayers(map: MapboxMap): void {
+	if (!map.getSource(PARCELS_SOURCE)) {
+		map.addSource(PARCELS_SOURCE, {
+			type: "raster",
+			tiles: [PARCELS_TILE_URL],
+			tileSize: 512,
+			minzoom: PARCELS_MIN_ZOOM,
+			maxzoom: 19,
+			attribution: PARCELS_ATTRIBUTION,
+		});
+	}
+
+	if (!map.getLayer(LAYER_IDS.parcels)) {
+		map.addLayer({
+			id: LAYER_IDS.parcels,
+			type: "raster",
+			source: PARCELS_SOURCE,
+			minzoom: PARCELS_MIN_ZOOM,
+			paint: {
+				"raster-opacity": 0.9,
+				// Tiles arrive slowly from KIEG; a fade would just blur them.
+				"raster-fade-duration": 0,
+			},
+			slot: "middle",
+		});
+	}
+}
+
 /** POI density heatmap; fades out as street-level detail takes over. */
 export function addHeatmapLayers(map: MapboxMap): void {
 	ensureStreetsSource(map);
@@ -1427,6 +1476,7 @@ export function applyToggles(map: MapboxMap, toggles: LayerToggles): void {
 
 	setVisibility(map, LAYER_IDS.admin1, toggles.boundaries);
 	setVisibility(map, LAYER_IDS.admin2, toggles.boundaries);
+	setVisibility(map, LAYER_IDS.parcels, toggles.parcels);
 	setVisibility(map, LAYER_IDS.poiHeat, toggles.heatmap);
 
 	setVisibility(map, LAYER_IDS.listingPoint, toggles.listings);

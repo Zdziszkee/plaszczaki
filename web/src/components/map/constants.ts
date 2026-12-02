@@ -37,6 +37,12 @@ export const TRAFFIC_MINZOOM = 6;
 export const POI_HEATMAP_MINZOOM = 5;
 export const POI_HEATMAP_MAXZOOM = 13;
 
+/**
+ * KIEG returns empty tiles above a 1:10,000 scale, so a 512 px tile only
+ * carries parcels from z16 (~790 m across at Polish latitudes).
+ */
+export const PARCELS_MIN_ZOOM = 16;
+
 /** 3D turbine models are tiny at country scale, so reveal them late. */
 export const MODELS_MINZOOM = 12.5;
 
@@ -81,6 +87,7 @@ export type LayerToggles = {
 	tram: boolean;
 	stops: boolean;
 	boundaries: boolean;
+	parcels: boolean;
 	traffic: boolean;
 	heatmap: boolean;
 	listings: boolean;
@@ -101,6 +108,7 @@ export const DEFAULT_TOGGLES: LayerToggles = {
 	tram: true,
 	stops: true,
 	boundaries: true,
+	parcels: false,
 	traffic: false,
 	heatmap: false,
 	listings: true,
@@ -147,6 +155,7 @@ export const LAYER_IDS = {
 	hillshade: "hillshade-dark",
 	admin1: "admin-1",
 	admin2: "admin-2",
+	parcels: "parcel-boundaries",
 	poiHeat: "poi-heat",
 	listingPoint: "listing-point",
 	listingAggregateShadow: "listing-aggregate-shadow",

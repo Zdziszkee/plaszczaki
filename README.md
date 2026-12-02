@@ -148,6 +148,13 @@ Overpass at runtime, and the snapshots are not an official investment schedule.
 Kolej Plus project boxes and metadata live in
 `web/scripts/kolej-plus-projects.ts`.
 
+The **Działki ewidencyjne** toggle draws cadastral parcel borders from the KIEG
+WMS (`integracja.gugik.gov.pl`, the free aggregate Geoportal itself renders) as
+a raster overlay. The service only returns data below a 1:10,000 scale, so the
+layer appears from zoom 16; coverage depends on which powiats joined KIEG.
+Attribution is shown in the panel footer. The KIEG URL lives in
+`web/src/components/map/layers.ts`.
+
 The same map renders scraped offers from `data/plaszczaki.db`. At low zoom it
 shows aggregated cells with counts; from zoom 14 it switches to every individual
 listing in the viewport without further clustering. The **Oferty** toggle and its
