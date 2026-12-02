@@ -67,6 +67,12 @@ from plaszczaki_scraper.plans.config import (
     PLAN_SERVICES,
     PlanSourcesConfig,
 )
+from plaszczaki_scraper.plans.declared import (
+    DeclaredSource,
+    declared_for,
+    load_declared_sources,
+)
+from plaszczaki_scraper.plans.emapa_pog import PogEntry, load_pog_directory
 from plaszczaki_scraper.plans.extra_sources import (
     ExtraSource,
     load_extra_sources,
@@ -110,6 +116,8 @@ _CAPABILITIES_CACHE: CapabilitiesCache | None = None
 _WMS_CAPABILITIES_CACHE: CapabilitiesCache | None = None
 _SERVICE_FAILURES: ServiceFailureCache | None = None
 _EXTRA_SOURCES: list[ExtraSource] | None = None
+_DECLARED_SOURCES: list[DeclaredSource] | None = None
+_POG_DIRECTORY: dict[str, PogEntry] | None = None
 _CACHE_LOCK = threading.Lock()
 
 #: Browser rendering is heavy; keep only a couple of pages in flight.
@@ -150,6 +158,27 @@ def _extra_sources() -> list[ExtraSource]:
         return _EXTRA_SOURCES
 
 
+def _declared_sources() -> list[DeclaredSource]:
+    global _DECLARED_SOURCES
+    with _CACHE_LOCK:
+        if _DECLARED_SOURCES is None:
+            _DECLARED_SOURCES = load_declared_sources()
+        return _DECLARED_SOURCES
+
+
+def _pog_directory() -> dict[str, PogEntry]:
+    global _POG_DIRECTORY
+    with _CACHE_LOCK:
+        cached = _POG_DIRECTORY
+    if cached is not None:
+        return cached
+    loaded = load_pog_directory()
+    with _CACHE_LOCK:
+        if _POG_DIRECTORY is None:
+            _POG_DIRECTORY = loaded
+        return _POG_DIRECTORY
+
+
 PLAN_OVERRIDES_RELATIVE_PATH = Path("config") / "plan_overrides.json"
 
 RU_SOURCE = "Rejestr Urbanistyczny"
@@ -159,6 +188,8 @@ BIP_SOURCE = "BIP"
 KRAKOW_SOURCE = "Kraków MSIP WFS"
 KIMPZP_SOURCE = "KIMPZP WMS"
 POG_WMS_SOURCE = "POG WMS"
+EMAPA_SOURCE = "e-mapa POG"
+DECLARED_SOURCE = "BIP/Rejestr (deklaracja)"
 
 # Evidence richness used when several sources describe the same act. A vector
 # WFS row wins over a WMS attribute read, which in turn wins over the national
@@ -599,6 +630,48 @@ def _krakow_entry(plan: KrakowPlan, *, kind: str) -> _PlanEntry:
         richness=_WFS_RICHNESS,
         origin="wfs",
     )
+
+
+def _emapa_pog_row(entry: PogEntry) -> _PlanEntry:
+    return _PlanEntry(
+        kind="pog",
+        plan_key=entry.plan_key,
+        role=entry.role,
+        status=entry.status_text,
+        method="declared",
+        confidence="medium" if entry.role == "binding" else "low",
+        source=EMAPA_SOURCE,
+        source_url=entry.url,
+        match_keys=_match_keys(None, entry.title, entry.plan_key),
+        richness=_BIP_RICHNESS,
+        origin="bip",
+    )
+
+
+def _declared_entries(teryt: str, kind: str) -> list[_PlanEntry]:
+    entries: list[_PlanEntry] = []
+    for source in declared_for(_declared_sources(), teryt, kind):
+        plan_key = f"declared:{source.teryt}:{_slug_text(source.title)}"
+        entries.append(
+            _PlanEntry(
+                kind=source.kind,
+                plan_key=plan_key,
+                role=source.role,
+                status=source.status or None,
+                method="declared",
+                confidence="low",
+                source=DECLARED_SOURCE,
+                source_url=source.url,
+                match_keys=_match_keys(None, source.title, plan_key),
+                richness=_BIP_RICHNESS,
+                origin="bip",
+            )
+        )
+    return entries
+
+
+def _slug_text(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")[:80]
 
 
 def _national_entry(plan: NationalPlan) -> _PlanEntry:
@@ -1617,6 +1690,33 @@ def resolve_listing_plans(
                 )
                 if national:
                     entries.extend(national)
+                    continue
+
+                lookup_teryt = krakow_plan_teryt(teryt)
+                if kind == "pog":
+                    pog_entry = _pog_directory().get(lookup_teryt)
+                    if pog_entry is not None:
+                        entries.append(_emapa_pog_row(pog_entry))
+                        sink.append(
+                            PlanSourceDiagnostic(
+                                EMAPA_SOURCE,
+                                pog_entry.url,
+                                "ok",
+                                pog_entry.status_text,
+                            )
+                        )
+                        continue
+                declared = _declared_entries(lookup_teryt, kind)
+                if declared:
+                    entries.extend(declared)
+                    sink.append(
+                        PlanSourceDiagnostic(
+                            DECLARED_SOURCE,
+                            declared[0].source_url or "",
+                            "ok",
+                            f"{len(declared)} declared",
+                        )
+                    )
                     continue
 
             if kind_had_rows:

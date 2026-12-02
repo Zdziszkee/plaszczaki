@@ -46,6 +46,7 @@ from plaszczaki_scraper.parcels.client import ParcelClient
 from plaszczaki_scraper.parcels.config import load_parcels_config
 from plaszczaki_scraper.parcels.store import ParcelStore
 from plaszczaki_scraper.plans.config import load_plans_config, plans_config_path
+from plaszczaki_scraper.plans.emapa_pog import load_pog_directory
 from plaszczaki_scraper.plans.enrich import (
     build_plan_coverage,
     load_plan_overrides,
@@ -508,6 +509,17 @@ def _parser() -> argparse.ArgumentParser:
         help="show plan sources and read-only DB plan coverage",
     )
     plans_coverage.add_argument("--config", type=Path, help="path to plans.json")
+    plans_pog = plans_sub.add_parser(
+        "pog-status",
+        help="show the plan ogólny stage per gmina from the e-mapa directory",
+    )
+    plans_pog.add_argument("--refresh", action="store_true", help="ignore the cached directory")
+    plans_pog.add_argument(
+        "--teryt",
+        action="append",
+        default=[],
+        help="limit to a 6-digit gmina TERYT (repeatable)",
+    )
 
     subparsers.add_parser("verify-schema", help="check the SQLite schema")
     subparsers.add_parser("sync-sources", help="persist the source catalog and refresh schedules")
@@ -1555,6 +1567,38 @@ def _cmd_plans(args: argparse.Namespace) -> int:
             db.close()
         report = build_plan_coverage(plan_config, database)
         print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.plans_command == "pog-status":
+        entries = load_pog_directory(refresh=args.refresh)
+        wanted = {str(teryt) for teryt in args.teryt}
+        selected = [
+            entry for teryt, entry in sorted(entries.items()) if not wanted or teryt in wanted
+        ]
+        by_status: dict[str, int] = {}
+        for entry in selected:
+            by_status[entry.status] = by_status.get(entry.status, 0) + 1
+        print(
+            json.dumps(
+                {
+                    "total": len(entries),
+                    "selected": len(selected),
+                    "by_status": dict(sorted(by_status.items())),
+                    "entries": [
+                        {
+                            "teryt": entry.teryt,
+                            "status": entry.status,
+                            "role": entry.role,
+                            "title": entry.title,
+                            "url": entry.url,
+                        }
+                        for entry in selected
+                    ],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
         return 0
 
     if args.plans_command == "refresh":

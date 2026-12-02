@@ -1,0 +1,40 @@
+{
+	"sources": [
+		{
+			"teryt": "121904",
+			"kind": "pog",
+			"role": "project",
+			"title": "Plan ogólny gminy Niepołomice - w opracowaniu",
+			"status": "w opracowaniu",
+			"url": "https://bip.malopolska.pl/umigniepolomice,a,2678529,plan-ogolny-gminy-niepolomice.html",
+			"notes": "uchwała XV/163/25 z 24.04.2025; GML projektu opublikowany; sprawdzone 2026-12-02"
+		},
+		{
+			"teryt": "246801",
+			"kind": "pog",
+			"role": "project",
+			"title": "Plan ogólny miasta Jaworzno - w opracowaniu",
+			"status": "w opracowaniu",
+			"url": "https://rejestr-urbanistyczny.gov.pl/",
+			"notes": "Rejestr Urbanistyczny: status in_progress; sprawdzone 2026-12-02"
+		},
+		{
+			"teryt": "120501",
+			"kind": "mpzp",
+			"role": "project",
+			"title": "Projekty MPZP gminy Gorlice - wyłożone 31.08.2026 (wybrane obszary)",
+			"status": "w opracowaniu",
+			"url": "https://bip.malopolska.pl/uggorlice,m,414647,miejscowe-plany-zagospodarowania-przestrzenne-gminy-gorlice.html",
+			"notes": "obwieszczenie PP.6721.25-34.2022 o wyłożeniu projektów; sprawdzone 2026-12-02"
+		},
+		{
+			"teryt": "121007",
+			"kind": "mpzp",
+			"role": "project",
+			"title": "Zmiana MPZP Miasta Krynica-Zdrój (2026) - w opracowaniu",
+			"status": "w opracowaniu",
+			"url": "https://bip.malopolska.pl/umkrynicazdroj,m,464696,miasto-krynica-zdroj-projekt-mpzp.html",
+			"notes": "BIP: zmiana MPZP miasta 2026 i Czarny Potok; sprawdzone 2026-12-02"
+		}
+	]
+}

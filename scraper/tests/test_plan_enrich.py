@@ -20,8 +20,12 @@ from plaszczaki_scraper.plans.config import (
     PlanSourcesConfig,
     PlanVoivodeship,
 )
+from plaszczaki_scraper.plans.declared import DeclaredSource
+from plaszczaki_scraper.plans.emapa_pog import PogEntry
 from plaszczaki_scraper.plans.enrich import (
     BIP_SOURCE,
+    DECLARED_SOURCE,
+    EMAPA_SOURCE,
     GMINA_SOURCE,
     GMINA_WMS_SOURCE,
     KIMPZP_SOURCE,
@@ -1522,3 +1526,67 @@ def test_national_kimpzp_fills_a_gap_before_bip(
     providers = [item.provider for item in diagnostics]
     assert KIMPZP_SOURCE in providers
     assert BIP_SOURCE not in providers
+
+
+def test_emapa_pog_project_fills_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        enrich,
+        "_POG_DIRECTORY",
+        {
+            "120606": PogEntry(
+                teryt="120606",
+                slug="krzeszowice",
+                status="projekt",
+                title="Plan ogólny gminy Krzeszowice",
+            )
+        },
+    )
+
+    rows = resolve_listing_plans(
+        plan_config(plan_source(kind="pog", wfs=None)),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        overrides={},
+        wfs_client=wfs_client(),
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["kind"] == "pog"
+    assert rows[0]["role"] == "project"
+    assert rows[0]["source"] == EMAPA_SOURCE
+    assert rows[0]["status"] == "w opracowaniu"
+    assert rows[0]["method"] == "declared"
+
+
+def test_declared_project_fills_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        enrich,
+        "_DECLARED_SOURCES",
+        [
+            DeclaredSource(
+                teryt="120606",
+                kind="mpzp",
+                role="project",
+                title="Projekt MPZP gminy Krzeszowice",
+                status="w opracowaniu",
+                url="https://bip.example.test/mpzp",
+            )
+        ],
+    )
+
+    rows = resolve_listing_plans(
+        plan_config(plan_source(kind="mpzp", wfs=None)),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        overrides={},
+        wfs_client=wfs_client(),
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["role"] == "project"
+    assert rows[0]["source"] == DECLARED_SOURCE
+    assert rows[0]["source_url"] == "https://bip.example.test/mpzp"

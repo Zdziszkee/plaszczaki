@@ -32,3 +32,5 @@ def _isolated_plan_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(enrich, "resolve_kimpzp", lambda *args, **kwargs: [])
     monkeypatch.setattr(enrich, "resolve_pog", lambda *args, **kwargs: [])
     monkeypatch.setattr(enrich, "_EXTRA_SOURCES", [])
+    monkeypatch.setattr(enrich, "_DECLARED_SOURCES", [])
+    monkeypatch.setattr(enrich, "_POG_DIRECTORY", {})
