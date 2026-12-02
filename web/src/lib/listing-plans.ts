@@ -6,6 +6,7 @@ import type {
 	ListingPlanKind,
 	ListingPlanMethod,
 	ListingPlanRole,
+	ParcelPlanStatus,
 } from "#/lib/listing-types";
 
 export const PLAN_KIND_LABELS: Record<ListingPlanKind, string> = {
@@ -33,6 +34,79 @@ export const PLAN_CONFIDENCE_LABELS: Record<ListingPlanConfidence, string> = {
 	medium: "średnia",
 	high: "wysoka",
 };
+
+/**
+ * Short descriptions of the common EGiB land classes (`użytek`).
+ *
+ * Codes are taken verbatim from the register, so the lookup is exact first and
+ * case-insensitive second; anything unknown is shown as the raw value instead
+ * of being guessed.
+ */
+export const LAND_CLASS_LABELS: Record<string, string> = {
+	B: "tereny mieszkaniowe",
+	Ba: "tereny przemysłowe",
+	Bi: "inne tereny zabudowane",
+	Bp: "zurbanizowane tereny niezabudowane",
+	Bz: "tereny rekreacyjno-wypoczynkowe",
+	K: "użytki kopalne",
+	dr: "drogi",
+	Tk: "tereny kolejowe",
+	Ti: "inne tereny komunikacyjne",
+	Tp: "tereny portów i przystani",
+	R: "grunty orne",
+	S: "sady",
+	Ł: "łąki trwałe",
+	Ps: "pastwiska trwałe",
+	Br: "grunty rolne zabudowane",
+	Wsr: "grunty rolne pod stawami",
+	W: "rowy",
+	Lzr: "grunty zadrzewione i zakrzewione na użytkach rolnych",
+	Ls: "lasy",
+	Lz: "grunty zadrzewione i zakrzewione",
+	Wm: "grunty pod morskimi wodami wewnętrznymi",
+	Wp: "grunty pod wodami powierzchniowymi płynącymi",
+	Ws: "grunty pod wodami powierzchniowymi stojącymi",
+	N: "nieużytki",
+	Tr: "tereny różne",
+};
+
+const LAND_CLASS_KEYS = new Map(
+	Object.keys(LAND_CLASS_LABELS).map((key) => [key.toLowerCase(), key]),
+);
+
+/** `B — tereny mieszkaniowe`; an unknown class falls back to the raw value. */
+export function landClassLabel(
+	value: string | null | undefined,
+): string | null {
+	const raw = value?.trim();
+	if (!raw) return null;
+	const key = LAND_CLASS_KEYS.get(raw.toLowerCase());
+	const description = key ? LAND_CLASS_LABELS[key] : undefined;
+	return description ? `${raw} — ${description}` : raw;
+}
+
+/** A plot with no MPZP row is either verifiably outside every plan or unknown. */
+export type MpzpCoverage = "covered" | "outside" | "unknown";
+
+/**
+ * Whether a plot is covered by a local plan.
+ *
+ * A plot is `outside` every plan only when the parcel register explicitly says
+ * `none`. A listing without a parcel, a null/unknown register status, or a
+ * status that still claims a plan stays `unknown` (the old "brak danych"
+ * card), so the popup never contradicts the register.
+ */
+export function mpzpCoverage(
+	plans: ListingPlan[],
+	options: { hasParcel: boolean; parcelStatus: ParcelPlanStatus | null },
+): MpzpCoverage {
+	if (plans.some((plan) => plan.kind === "mpzp")) return "covered";
+	if (!options.hasParcel) return "unknown";
+	return options.parcelStatus === "none" ? "outside" : "unknown";
+}
+
+/** Short badge for a plot that is not covered by any MPZP. */
+export const MPZP_OUTSIDE_LABEL = "Poza MPZP";
 
 /** Shape of a `listing_plan` row as read from SQLite. */
 export type ListingPlanRow = {

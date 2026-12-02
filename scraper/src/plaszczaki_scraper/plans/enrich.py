@@ -67,6 +67,13 @@ from plaszczaki_scraper.plans.config import (
     PLAN_SERVICES,
     PlanSourcesConfig,
 )
+from plaszczaki_scraper.plans.extra_sources import (
+    ExtraSource,
+    load_extra_sources,
+)
+from plaszczaki_scraper.plans.extra_sources import (
+    sources_for as extra_sources_for,
+)
 from plaszczaki_scraper.plans.generic_wfs import (
     CapabilitiesCache,
     default_capabilities_cache_dir,
@@ -102,6 +109,7 @@ logger = logging.getLogger(__name__)
 _CAPABILITIES_CACHE: CapabilitiesCache | None = None
 _WMS_CAPABILITIES_CACHE: CapabilitiesCache | None = None
 _SERVICE_FAILURES: ServiceFailureCache | None = None
+_EXTRA_SOURCES: list[ExtraSource] | None = None
 _CACHE_LOCK = threading.Lock()
 
 #: Browser rendering is heavy; keep only a couple of pages in flight.
@@ -132,6 +140,14 @@ def _service_failure_cache() -> ServiceFailureCache:
         if _SERVICE_FAILURES is None:
             _SERVICE_FAILURES = ServiceFailureCache()
         return _SERVICE_FAILURES
+
+
+def _extra_sources() -> list[ExtraSource]:
+    global _EXTRA_SOURCES
+    with _CACHE_LOCK:
+        if _EXTRA_SOURCES is None:
+            _EXTRA_SOURCES = load_extra_sources()
+        return _EXTRA_SOURCES
 
 
 PLAN_OVERRIDES_RELATIVE_PATH = Path("config") / "plan_overrides.json"
@@ -293,6 +309,7 @@ class _PlanEntry:
     valid_from: str | None = None
     valid_to: str | None = None
     match_keys: tuple[str, ...] = ()
+    uchwala: str | None = None
     richness: int = _RU_RICHNESS
     origin: str = "ru"
 
@@ -476,6 +493,22 @@ def gmina_sources(
     sources: list[GminaSource] = []
     seen: set[tuple[str, str]] = set()
     lookup_teryt = krakow_plan_teryt(teryt)
+    # Curated, live-verified services come first: the generated registry may
+    # list a stale or broken URL (http timeouts, invalid certificates).
+    for extra in extra_sources_for(_extra_sources(), lookup_teryt, kind):
+        key = (extra.service, extra.url.rstrip("/"))
+        if key in seen:
+            continue
+        seen.add(key)
+        sources.append(
+            GminaSource(
+                kind=kind,
+                service=extra.service,
+                url=extra.url,
+                provider=extra.provider,
+                adapter=extra.adapter,
+            )
+        )
     for source in plan_config.sources.values():
         if source.teryt_gmina != lookup_teryt or source.kind != kind:
             continue
@@ -536,6 +569,7 @@ def _act_entries(
             valid_from=act.valid_from,
             valid_to=act.valid_to,
             match_keys=_match_keys(act.uchwala, act.title, _stable_plan_key(act)),
+            uchwala=act.uchwala,
             richness=richness,
             origin=origin,
         )
@@ -835,26 +869,88 @@ def _discover_bip_source(
     return links, diagnostic
 
 
+def _normalise_text(value: str) -> str:
+    return " ".join(value.casefold().split())
+
+
+def _zones_containing(zones: list[PlanZone], x: float, y: float) -> list[PlanZone]:
+    """Keep zones whose polygon contains the point.
+
+    The WFS bbox query returns every zone intersecting a ~200 m box, so a single
+    point usually yields several neighbours. Assigning a zone only when exactly
+    one polygon contains the point removes that ambiguity; attribute-only zones
+    (no geometry) keep the old behaviour.
+    """
+    containing = [zone for zone in zones if zone.geometry and _rings_contain(zone.geometry, x, y)]
+    if containing:
+        return containing
+    return [zone for zone in zones if not zone.geometry]
+
+
+def _rings_contain(rings: tuple[tuple[tuple[float, float], ...], ...], x: float, y: float) -> bool:
+    """Even-odd point-in-polygon across every ring (holes cancel out)."""
+    inside = False
+    for ring in rings:
+        if len(ring) < 3:
+            continue
+        for index in range(len(ring)):
+            x1, y1 = ring[index - 1]
+            x2, y2 = ring[index]
+            if (y1 > y) != (y2 > y):
+                cross = (x2 - x1) * (y - y1) / (y2 - y1) + x1
+                if x < cross:
+                    inside = not inside
+    return inside
+
+
 def _assign_zones(entries: list[_PlanEntry], zones: list[PlanZone]) -> None:
-    """Attach a vector zone when the match is unambiguous; otherwise leave null."""
+    """Attach vector zones to the act they describe.
+
+    A point can sit in several overlapping zones (one per plan), so zones are
+    matched to entries through the shared uchwała/title keys instead of relying
+    on there being exactly one zone in the bbox.
+    """
     gmina = [entry for entry in entries if entry.origin == "wfs"]
-    if not gmina or not zones:
-        return
     usable = [zone for zone in zones if zone.symbol or zone.designation]
-    if len(usable) != 1:
+    if not gmina or not usable:
         return
-    zone = usable[0]
-    target: _PlanEntry | None = None
-    if len(gmina) == 1:
-        target = gmina[0]
-    else:
-        haystack = " ".join(str(value) for value in zone.properties.values())
-        haystack = haystack.casefold()
-        target = next((entry for entry in gmina if entry.plan_key.casefold() in haystack), None)
-    if target is None:
+    if len(gmina) == 1 and len(usable) == 1:
+        zone = usable[0]
+        gmina[0].zone_symbol = gmina[0].zone_symbol or zone.symbol
+        gmina[0].zone_label = gmina[0].zone_label or zone.designation
         return
-    target.zone_symbol = target.zone_symbol or zone.symbol
-    target.zone_label = target.zone_label or zone.designation
+    for zone in usable:
+        numbers = {
+            _normalise_text(str(value))
+            for key, value in zone.properties.items()
+            if "uch" in key.casefold() and value
+        }
+        target = next(
+            (
+                entry
+                for entry in gmina
+                if entry.zone_symbol is None
+                and entry.uchwala
+                and _normalise_text(entry.uchwala) in numbers
+            ),
+            None,
+        )
+        if target is None:
+            haystack = " ".join(str(value) for value in zone.properties.values())
+            normalised = _normalise_text(haystack)
+            target = next(
+                (
+                    entry
+                    for entry in gmina
+                    if entry.zone_symbol is None
+                    and entry.plan_key
+                    and _normalise_text(entry.plan_key) in normalised
+                ),
+                None,
+            )
+        if target is not None:
+            target.zone_symbol = target.zone_symbol or zone.symbol
+            target.zone_label = target.zone_label or zone.designation
 
 
 def _zones_for_point(
@@ -1462,7 +1558,7 @@ def resolve_listing_plans(
                     rps=rps,
                     timeout=timeout,
                 )
-                _assign_zones(entries, zones)
+                _assign_zones(entries, _zones_containing(zones, x, y))
 
             if wfs_found:
                 continue

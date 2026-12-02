@@ -17,6 +17,9 @@ import {
 } from "#/lib/listing-labels";
 import {
 	formatBuildablePct,
+	landClassLabel,
+	MPZP_OUTSIDE_LABEL,
+	mpzpCoverage,
 	PLAN_CONFIDENCE_LABELS,
 	PLAN_KIND_LABELS,
 	PLAN_METHOD_LABELS,
@@ -533,7 +536,39 @@ function planCardHtml(plan: ListingPlan | null, emptyText: string): string {
 	</div>`;
 }
 
-function mpzpPlanSection(plans: ListingPlan[]): string {
+/** EGiB land use for the parcel, e.g. `B — tereny mieszkaniowe · budowlana`. */
+function parcelLandUseValue(details: ListingDetails): string | null {
+	const landClass = landClassLabel(details.parcelLandUse);
+	const category =
+		details.parcelLandCategory && details.parcelLandCategory !== "unknown"
+			? landCategoryLabel(details.parcelLandCategory)
+			: null;
+	const value = [landClass, category]
+		.filter((part): part is string => Boolean(part))
+		.join(" · ");
+	return value || null;
+}
+
+/** Explicit "outside every MPZP" card, with the land class we do have. */
+function mpzpOutsideCardHtml(details: ListingDetails): string {
+	const landUse = parcelLandUseValue(details);
+	const landRows = landUse
+		? `<dl class="listing-plan-rows"><div class="listing-plan-row"><dt>Użytek (EGiB)</dt><dd>${escapeHtml(landUse)}</dd></div></dl>`
+		: `<p class="listing-plan-note">Brak danych ewidencyjnych o użytku tej działki.</p>`;
+	return `<div class="listing-plan-card listing-plan-card--none">
+		<div class="listing-plan-role">MPZP · brak planu</div>
+		<div class="listing-plan-heading"><span class="listing-plan-title">${escapeHtml(MPZP_OUTSIDE_LABEL)}</span></div>
+		<p class="listing-plan-note">Działka nie jest objęta miejscowym planem zagospodarowania przestrzennego w sprawdzonych rejestrach.</p>
+		${landRows}
+	</div>`;
+}
+
+function mpzpPlanSection(details: ListingDetails): string {
+	const plans = details.plans ?? [];
+	const coverage = mpzpCoverage(plans, {
+		hasParcel: Boolean(details.parcelId),
+		parcelStatus: details.parcelMpzpStatus,
+	});
 	const mpzpPlans = plans.filter((plan) => plan.kind === "mpzp");
 	const binding = mpzpPlans.find((plan) => plan.role === "binding") ?? null;
 	const fallback = binding ?? mpzpPlans[0] ?? null;
@@ -555,9 +590,13 @@ function mpzpPlanSection(plans: ListingPlan[]): string {
 					)
 					.join(", ")}.</p>`
 			: "";
+	const card =
+		coverage === "outside"
+			? mpzpOutsideCardHtml(details)
+			: planCardHtml(fallback, "brak danych w sprawdzonych rejestrach");
 	return `<section class="listing-popup-section" aria-labelledby="listing-mpzp-title">
 		<h3 id="listing-mpzp-title" class="listing-popup-section-title">Obowiązujący MPZP</h3>
-		${planCardHtml(fallback, "brak danych w sprawdzonych rejestrach")}
+		${card}
 		${note}
 		${othersNote}
 	</section>`;
@@ -578,8 +617,7 @@ function pogPlanSection(plans: ListingPlan[]): string {
 /** Two independent plan cards for a plot: the binding MPZP and the POG. */
 function plotPlanSectionsHtml(details: ListingDetails): string {
 	if (details.propertyType !== "plot") return "";
-	const plans = details.plans ?? [];
-	return `${mpzpPlanSection(plans)}${pogPlanSection(plans)}`;
+	return `${mpzpPlanSection(details)}${pogPlanSection(details.plans ?? [])}`;
 }
 
 function descriptionHtml(details: ListingDetails): string {

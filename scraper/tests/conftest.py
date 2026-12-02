@@ -31,3 +31,4 @@ def _isolated_plan_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     # other test must stay offline.
     monkeypatch.setattr(enrich, "resolve_kimpzp", lambda *args, **kwargs: [])
     monkeypatch.setattr(enrich, "resolve_pog", lambda *args, **kwargs: [])
+    monkeypatch.setattr(enrich, "_EXTRA_SOURCES", [])

@@ -1,0 +1,202 @@
+{
+  "sources": [
+    {
+      "teryt": "247301",
+      "kind": "mpzp",
+      "service": "wfs",
+      "url": "https://rsip.rybnik.eu/geoserver/wfs",
+      "provider": "rybnik",
+      "adapter": "rybnik-wfs",
+      "notes": "Official Rybnik RSIP GeoServer. Verified 2026-12-02: WFS 2.0 GetCapabilities and DescribeFeatureType OK; MPZP layers mpzp_rejestr_obowiazujacy_view (1536 plan rows), mpzp_przeznaczenia_obowiazujacy_view, mpzp_przezn_dodatkowe_obowiazujacy_view, mpzp_linie_obowiazujacy_view and mpzp_punkty_obowiazujacy_view."
+    },
+    {
+      "teryt": "247301",
+      "kind": "mpzp",
+      "service": "wms",
+      "url": "https://rsip.rybnik.eu/geoserver/wms",
+      "provider": "rybnik",
+      "adapter": "rybnik-wms",
+      "notes": "Official Rybnik RSIP GeoServer WMS fallback. Verified 2026-12-02: GetCapabilities OK, 1249 layers including vector MPZP layers and per-plan raster layers (001_mpzp_raster_kadr and others)."
+    },
+    {
+      "teryt": "247301",
+      "kind": "mpzp",
+      "service": "wfs",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/app-mpzp/wfs",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wfs",
+      "notes": "National MRiT Rejestr Urbanistyczny WFS. Verified 2026-12-02: GetCapabilities OK; 18 current MPZP acts for PL.ZIPPZP.2860/247301-MPZP in a title query."
+    },
+    {
+      "teryt": "247301",
+      "kind": "mpzp",
+      "service": "wms",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/wms-mpzp/wms",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wms",
+      "notes": "National MRiT Rejestr Urbanistyczny MPZP WMS. Verified 2026-12-02: GetCapabilities OK (3 status layers: legally binding/adopted/in preparation)."
+    },
+    {
+      "teryt": "240308",
+      "kind": "mpzp",
+      "service": "wfs",
+      "url": "https://hazlach.geoportal2.pl/map/geoportal/wfsp.php",
+      "provider": "geoportal2",
+      "adapter": "geoportal2-wfs",
+      "notes": "Official gmina Hazlach EwMapa service. Verified 2026-12-02: the http:// URL currently in plans.json times out; https:// works and exposes 3 feature types (ewns:plan, ewns:studiumkr, ewns:studiumuw)."
+    },
+    {
+      "teryt": "240308",
+      "kind": "mpzp",
+      "service": "wms",
+      "url": "https://hazlach.geoportal2.pl/map/geoportal/wmsp.php",
+      "provider": "geoportal2",
+      "adapter": "geoportal2-wms",
+      "notes": "Official gmina Hazlach EwMapa WMS fallback. Verified 2026-12-02: https:// GetCapabilities OK, 4 layers including the mpzp layer; the http:// URL in plans.json times out."
+    },
+    {
+      "teryt": "240308",
+      "kind": "suikzp",
+      "service": "wfs",
+      "url": "https://hazlach.geoportal2.pl/map/geoportal/wfsp.php",
+      "provider": "geoportal2",
+      "adapter": "geoportal2-wfs",
+      "notes": "Official gmina Hazlach EwMapa service. Verified 2026-12-02: https:// works and serves the studiumkr/studiumuw feature types; replaces the timing-out http:// URL in plans.json."
+    },
+    {
+      "teryt": "240308",
+      "kind": "suikzp",
+      "service": "wms",
+      "url": "https://hazlach.geoportal2.pl/map/geoportal/wmsp.php",
+      "provider": "geoportal2",
+      "adapter": "geoportal2-wms",
+      "notes": "Official gmina Hazlach EwMapa WMS. Verified 2026-12-02: https:// GetCapabilities OK, 4 layers including the two studium layers; replaces the timing-out http:// URL in plans.json."
+    },
+    {
+      "teryt": "240609",
+      "kind": "mpzp",
+      "service": "wfs",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/app-mpzp/wfs",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wfs",
+      "notes": "National MRiT Rejestr Urbanistyczny WFS. Verified 2026-12-02: 2 current MPZP acts for PL.ZIPPZP.8885/240609-MPZP in a title query."
+    },
+    {
+      "teryt": "240609",
+      "kind": "mpzp",
+      "service": "wms",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/wms-mpzp/wms",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wms",
+      "notes": "National MRiT Rejestr Urbanistyczny MPZP WMS. Verified 2026-12-02: GetCapabilities OK, 4 layers including the three act-status groups."
+    },
+    {
+      "teryt": "241309",
+      "kind": "mpzp",
+      "service": "wfs",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/app-mpzp/wfs",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wfs",
+      "notes": "National MRiT Rejestr Urbanistyczny WFS. Verified 2026-12-02: 21 current MPZP acts for PL.ZIPPZP.3019/241309-MPZP in a title query."
+    },
+    {
+      "teryt": "241309",
+      "kind": "mpzp",
+      "service": "wms",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/wms-mpzp/wms",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wms",
+      "notes": "National MRiT Rejestr Urbanistyczny MPZP WMS. Verified 2026-12-02: GetCapabilities OK, 4 layers including the three act-status groups."
+    },
+    {
+      "teryt": "240607",
+      "kind": "mpzp",
+      "service": "wfs",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/app-mpzp/wfs",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wfs",
+      "notes": "National MRiT Rejestr Urbanistyczny WFS. Verified 2026-12-02: 6 current MPZP acts for PL.ZIPPZP.6789/240607-MPZP in a title query."
+    },
+    {
+      "teryt": "240607",
+      "kind": "mpzp",
+      "service": "wms",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/wms-mpzp/wms",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wms",
+      "notes": "National MRiT Rejestr Urbanistyczny MPZP WMS. Verified 2026-12-02: GetCapabilities OK, 4 layers including the three act-status groups."
+    },
+    {
+      "teryt": "240406",
+      "kind": "mpzp",
+      "service": "wfs",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/app-mpzp/wfs",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wfs",
+      "notes": "National MRiT Rejestr Urbanistyczny WFS. Verified 2026-12-02: 1 current MPZP act for PL.ZIPPZP.6953/240406-MPZP in a title query."
+    },
+    {
+      "teryt": "240406",
+      "kind": "mpzp",
+      "service": "wms",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/wms-mpzp/wms",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wms",
+      "notes": "National MRiT Rejestr Urbanistyczny MPZP WMS. Verified 2026-12-02: GetCapabilities OK, 4 layers including the three act-status groups."
+    },
+    {
+      "teryt": "240311",
+      "kind": "mpzp",
+      "service": "wfs",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/app-mpzp/wfs",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wfs",
+      "notes": "National MRiT Rejestr Urbanistyczny WFS. Verified 2026-12-02: 25 current MPZP acts for PL.ZIPPZP.7549/240311-MPZP in a title query. Complements the existing gison-wms entry in plans.json with vector data."
+    },
+    {
+      "teryt": "240311",
+      "kind": "mpzp",
+      "service": "wms",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/wms-mpzp/wms",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wms",
+      "notes": "National MRiT Rejestr Urbanistyczny MPZP WMS. Verified 2026-12-02: GetCapabilities OK, 4 layers including the three act-status groups."
+    },
+    {
+      "teryt": "240801",
+      "kind": "pog",
+      "service": "wfs",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/app-pog/wfs",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wfs",
+      "notes": "National MRiT Rejestr Urbanistyczny POG WFS. Verified 2026-12-02: 1 current POG act for PL.ZIPPZP.10920/240801-POG in a title query."
+    },
+    {
+      "teryt": "240801",
+      "kind": "pog",
+      "service": "wms",
+      "url": "https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe/wms-pog/wms",
+      "provider": "rejestr-urbanistyczny",
+      "adapter": "rejestr-wms",
+      "notes": "National MRiT Rejestr Urbanistyczny POG WMS. Verified 2026-12-02: GetCapabilities OK, 61 layers (act, UZ, OZS, OSD, planning zones and status groups)."
+    },
+    {
+      "teryt": "247201",
+      "kind": "mpzp",
+      "service": "wms",
+      "url": "http://psip.rudaslaska.pl/gpservices/WMS/rs_plan_wms",
+      "provider": "ruda-slaska",
+      "adapter": "ruda-wms",
+      "notes": "Official Ruda Slaska PSIP WMS. Verified 2026-12-02: GetCapabilities OK with 5 layers (MPZP register, land designations, plans in preparation, binding plans). The https:// URL in plans.json fails TLS chain verification, so the working http:// endpoint is registered here. GetMap with the advertised MPZP layer names currently returns LayerNotDefined, so this is a capabilities-level fallback until the service exposes usable layer identifiers."
+    },
+    {
+      "teryt": "247201",
+      "kind": "suikzp",
+      "service": "wms",
+      "url": "http://psip.rudaslaska.pl/gpservices/WMS/rs_plan_studium_wms",
+      "provider": "ruda-slaska",
+      "adapter": "ruda-wms",
+      "notes": "Official Ruda Slaska PSIP studium WMS. Verified 2026-12-02: GetCapabilities and GetMap OK, 2 layers (SUIKZP_zmiana_2024 and its default style). The https:// URL in plans.json fails TLS chain verification, so the working http:// endpoint is registered here."
+    }
+  ]
+}

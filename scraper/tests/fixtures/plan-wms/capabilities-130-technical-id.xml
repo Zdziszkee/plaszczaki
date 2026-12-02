@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms">
+  <Capability>
+    <Layer>
+      <Title>Gmina testowa</Title>
+      <CRS>EPSG:2180</CRS>
+      <Layer queryable="1">
+        <Name>MPZP - przeznaczenia terenów</Name>
+        <Title>MPZP - przeznaczenia terenów</Title>
+        <Abstract>[id=geopard.tereny]</Abstract>
+        <CRS>EPSG:2180</CRS>
+      </Layer>
+    </Layer>
+  </Capability>
+</WMS_Capabilities>

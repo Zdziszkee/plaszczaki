@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FeatureInfoResponse xmlns:esri_wms="http://www.esri.com/wms"
+  xmlns="http://www.esri.com/wms">
+  <FIELDS OBJECTID="44" numerplanu="RS_01"
+    nazwaskróconaplanu="MPZP miasta Ruda Śląska"
+    nazwapełnaplanu="MIEJSCOWY PLAN ZAGOSPODAROWANIA PRZESTRZENNEGO MIASTA RUDA ŚLĄSKA"
+    numeruchwałyouchwaleniuplanu="1066/LXI/2006" datauchwaleniaplanu="2006-06-22"
+    datawejściawżyciewplanu="Null" datawygaśnięciaplanu="Null"
+    statusplanu="archiwalny"></FIELDS>
+  <FIELDS OBJECTID="3539" numerplanu="RS_85"
+    nazwaskróconaplanu="MPZP „Ruda Śląska – POŁUDNIE” – Etap I"
+    nazwapełnaplanu="Miejscowy Plan Zagospodarowania Przestrzennego „Ruda Śląska – POŁUDNIE” – Etap I"
+    numeruchwałyouchwaleniuplanu="PR.0007.65.2024" datauchwaleniaplanu="2024-03-21"
+    datawejściawżyciewplanu="2024-05-04" datawygaśnięciaplanu="Null"
+    statusplanu="obowiązujący"></FIELDS>
+</FeatureInfoResponse>

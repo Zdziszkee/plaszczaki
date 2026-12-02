@@ -73,6 +73,19 @@ _EXCLUDED_ACT_TOKENS = (
     "strefa",
     "strefy",
     "obszar",
+    # Designation/zone layers are not acts; they are read by ``resolve_zones``.
+    "przezn",
+    # Geometry helpers published next to the register.
+    "linie",
+    "punkty",
+    "uwagi",
+    "wnioski",
+    "docs",
+    "hilucs",
+    "raster",
+    # Archived/withdrawn registers duplicate the binding act.
+    "uchylony",
+    "przystapienie",
 )
 _ACT_TOKENS = ("aktplanowania", "akt_planowania", "zbior_app")
 _KIND_TOKENS: dict[str, tuple[str, ...]] = {
@@ -285,9 +298,12 @@ def select_zone_types(types: Iterable[FeatureType]) -> list[FeatureType]:
     selected: list[FeatureType] = []
     for feature_type in types:
         name = feature_type.name.casefold()
-        if "strefa" not in name and "strefy" not in name:
+        if not any(token in name for token in ("strefa", "strefy", "przeznacz")):
             continue
-        if any(token in name for token in ("dokument", "rysunek", "metadane", "meta")):
+        if any(
+            token in name
+            for token in ("dokument", "rysunek", "metadane", "meta", "legenda", "raster")
+        ):
             continue
         selected.append(feature_type)
     return selected
@@ -335,35 +351,118 @@ def resolve_plans(
         for feature_type in selected
     }
     acts: list[PlanAct] = []
+    failures: list[Exception] = []
     for batch in _batches(selected, batch_size):
         remaining = limit - len(acts)
         if remaining <= 0:
             break
-        body = _fetch_feature_body(
+        bodies = _fetch_batch_bodies(
             client,
             wfs_url,
-            type_names=[feature_type.name for feature_type in batch],
+            batch,
             bbox_3857=bbox_3857,
             limit=remaining,
             version=version,
             limiter=limiter,
             rps=rps,
             timeout=timeout,
+            failures=failures,
         )
-        if body is None:
-            continue
-        for feature in _iter_features(body):
-            act = _plan_act(
-                feature,
-                kind=kind,
-                wfs_url=wfs_url,
-                status_by_type=status_by_type,
+        for body in bodies:
+            acts.extend(
+                _acts_from_body(body, kind=kind, wfs_url=wfs_url, status_by_type=status_by_type)
             )
-            if act is not None:
-                acts.append(act)
+            if len(acts) >= limit:
+                break
         if len(acts) >= limit:
             break
+    if not acts and failures:
+        raise failures[0]
     return acts[:limit]
+
+
+def _acts_from_body(
+    body: bytes,
+    *,
+    kind: PlanKind,
+    wfs_url: str,
+    status_by_type: dict[str, str],
+) -> list[PlanAct]:
+    acts: list[PlanAct] = []
+    for feature in _iter_features(body):
+        act = _plan_act(
+            feature,
+            kind=kind,
+            wfs_url=wfs_url,
+            status_by_type=status_by_type,
+        )
+        if act is not None:
+            acts.append(act)
+    return acts
+
+
+def _fetch_batch_bodies(
+    client: httpx.Client,
+    wfs_url: str,
+    batch: Sequence[FeatureType],
+    *,
+    bbox_3857: BBox,
+    limit: int,
+    version: str,
+    limiter: HostRateLimiter | None,
+    rps: float | None,
+    timeout: float,
+    failures: list[Exception] | None = None,
+) -> list[bytes]:
+    """Fetch one batch, splitting it when a server rejects the type list.
+
+    GeoServer gminas often advertise a mix of view and stale layers; asking for
+    all of them in one ``TYPENAMES`` yields ``400 Bad Request`` and loses the
+    whole answer. Splitting the batch isolates the rejected layer.
+    """
+    try:
+        body = _fetch_feature_body(
+            client,
+            wfs_url,
+            type_names=[feature_type.name for feature_type in batch],
+            bbox_3857=bbox_3857,
+            limit=limit,
+            version=version,
+            limiter=limiter,
+            rps=rps,
+            timeout=timeout,
+        )
+    except httpx.HTTPStatusError as exc:
+        if len(batch) <= 1:
+            logger.debug("WFS type %s rejected: %s", batch[0].name, exc)
+            if failures is not None:
+                failures.append(exc)
+            return []
+        middle = len(batch) // 2
+        return _fetch_batch_bodies(
+            client,
+            wfs_url,
+            batch[:middle],
+            bbox_3857=bbox_3857,
+            limit=limit,
+            version=version,
+            limiter=limiter,
+            rps=rps,
+            timeout=timeout,
+            failures=failures,
+        ) + _fetch_batch_bodies(
+            client,
+            wfs_url,
+            batch[middle:],
+            bbox_3857=bbox_3857,
+            limit=limit,
+            version=version,
+            limiter=limiter,
+            rps=rps,
+            timeout=timeout,
+            failures=failures,
+        )
+    return [body] if body is not None else []
 
 
 def resolve_zones(
@@ -404,10 +503,10 @@ def resolve_zones(
         remaining = limit - len(zones)
         if remaining <= 0:
             break
-        body = _fetch_feature_body(
+        bodies = _fetch_batch_bodies(
             client,
             wfs_url,
-            type_names=[feature_type.name for feature_type in batch],
+            batch,
             bbox_3857=bbox_3857,
             limit=remaining,
             version=version,
@@ -415,12 +514,11 @@ def resolve_zones(
             rps=rps,
             timeout=timeout,
         )
-        if body is None:
-            continue
-        for feature in _iter_features(body):
-            zone = _plan_zone(feature)
-            if zone is not None:
-                zones.append(zone)
+        for body in bodies:
+            for feature in _iter_features(body):
+                zone = _plan_zone(feature)
+                if zone is not None:
+                    zones.append(zone)
         if len(zones) >= limit:
             break
     return zones[:limit]
@@ -588,7 +686,7 @@ def _plan_act(
     if not act_id:
         return None
 
-    title = _field(fields, "tytul", "title", "name", "nazwa") or ""
+    title = _field(fields, "tytul", "title", "name", "nazwa", "nazwa_skr") or ""
     document = _field(
         fields,
         "dokumentUchwalajacy",
@@ -600,7 +698,15 @@ def _plan_act(
         feature, status_by_type
     )
     document_urls = _urls(document)
-    explicit = _field(fields, "numeruchwaly", "numerUchwaly", "uchwala", "uchwała")
+    explicit = _field(
+        fields,
+        "numeruchwaly",
+        "numerUchwaly",
+        "nr_uch",
+        "nrUch",
+        "uchwala",
+        "uchwała",
+    )
     valid_from = _field(fields, "obowiazujeOd", "obowiazujeod")
     valid_to = _field(fields, "obowiazujeDo", "obowiazujedo")
     if _is_bare_kind_layer(feature.tag) and not any(
@@ -610,6 +716,9 @@ def _plan_act(
     uchwala = _uchwala_from(title) or _uchwala_from(document)
     if explicit and not _URL.search(explicit):
         uchwala = _uchwala_from(explicit) or explicit.strip() or uchwala
+    if not title and not uchwala:
+        # A feature id alone is not a plan identity.
+        return None
 
     return PlanAct(
         id=act_id,
@@ -640,8 +749,16 @@ def _plan_zone(feature: etree._Element) -> PlanZone | None:
     geometry = _zone_geometry(feature)
     if not fields and geometry is None:
         return None
-    symbol = _field(fields, "symbol", "oznaczenie", "kod")
-    designation = _field(fields, "oznaczenie", "nazwa", "designation", "name")
+    symbol = _field(fields, "symbol", "oznaczenie", "ust", "kod")
+    designation = _field(
+        fields,
+        "przezn",
+        "przeznaczenie",
+        "oznaczenie",
+        "nazwa",
+        "designation",
+        "name",
+    )
     return PlanZone(
         symbol=symbol,
         designation=designation,
@@ -690,6 +807,17 @@ def _act_id(fields: dict[str, str], feature: etree._Element) -> str | None:
     combined = "/".join(part.strip("/") for part in parts if part)
     if combined:
         return combined
+
+    title = _field(fields, "nazwa", "tytul", "title", "name")
+    date = _field(fields, "data_uch", "obowiazujeOd", "obowiazujeod", "od")
+    number = _field(fields, "nr_uch", "numeruchwaly", "numerUchwaly")
+    if title and (date or number):
+        # GeoServer register layers expose one feature per row and a synthetic
+        # ``layer.fid`` id; the plan itself is identified by its title and
+        # adoption date/number, so use that as the stable key.
+        return "|".join(
+            part for part in (title.strip(), (date or "").strip(), (number or "").strip()) if part
+        )
 
     attribute_id = _gml_id(feature)
     if attribute_id:

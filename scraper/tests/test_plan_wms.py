@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import httpx
 
 from plaszczaki_scraper.plans.wms import PlanSourceDiagnostic, resolve_wms_plans
 
 WMS_URL = "https://gmina.test/wms"
+
+FIXTURES = Path(__file__).parent / "fixtures" / "plan-wms"
+
+
+def fixture(name: str) -> str:
+    return (FIXTURES / name).read_text(encoding="utf-8")
+
 
 CAPABILITIES_130 = """<?xml version="1.0" encoding="UTF-8"?>
 <WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms">
@@ -330,3 +339,239 @@ def test_capabilities_are_cached_between_calls() -> None:
         request for request in requests if request.url.params.get("REQUEST") == "GetCapabilities"
     ]
     assert len(capability_calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Ruda Śląska-style ArcGIS/Geopard WMS
+# ---------------------------------------------------------------------------
+
+
+def test_ruda_style_130_fields_xml_returns_real_attributes_and_percent_encodes() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            text=fixture("ruda-zone-fields.xml"),
+            headers={"content-type": "text/xml"},
+        )
+
+    diagnostics: list[PlanSourceDiagnostic] = []
+    with capabilities_client(handler, capabilities=fixture("ruda-capabilities.xml")) as client:
+        acts = resolve_wms_plans(
+            client,
+            WMS_URL,
+            lat=50.255,
+            lng=18.855,
+            kind="mpzp",
+            diagnostics=diagnostics,
+        )
+
+    assert diagnostics[-1].status == "ok"
+    zone_act = next(act for act in acts if act.id == "RS_85")
+    assert zone_act.uchwala == "PR.0007.65.2024"
+    assert zone_act.status == "obowiązujący"
+    assert zone_act.kind == "mpzp"
+
+    zone_requests = [
+        request
+        for request in seen
+        if request.url.params.get("QUERY_LAYERS") == "MPZP - przeznaczenia terenów"
+    ]
+    assert zone_requests, "the zone layer must be queried"
+    zone_request = zone_requests[0]
+    assert zone_request.url.params["CRS"] == "EPSG:2180"
+    assert zone_request.url.params["VERSION"] == "1.3.0"
+    assert zone_request.url.params["I"] == "50"
+    assert zone_request.url.params["J"] == "50"
+    # ArcGIS rejects '+' for spaces; OGC expects %20.
+    assert "%20" in str(zone_request.url)
+    assert "+" not in str(zone_request.url)
+
+    bbox = [float(value) for value in zone_request.url.params["BBOX"].split(",")]
+    assert 265_000 < bbox[0] < 266_000  # northing first for EPSG:2180 in 1.3.0
+    assert 489_000 < bbox[1] < 490_000  # then easting
+    assert bbox[0] < bbox[2]
+    assert bbox[1] < bbox[3]
+
+
+def test_130_epsg_2180_bbox_uses_northing_easting_axis_order() -> None:
+    captured: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(dict(request.url.params))
+        return httpx.Response(
+            200,
+            text=fixture("ruda-zone-fields.xml"),
+            headers={"content-type": "text/xml"},
+        )
+
+    with capabilities_client(handler, capabilities=fixture("capabilities-130-2180.xml")) as client:
+        acts = resolve_wms_plans(client, WMS_URL, lat=50.255, lng=18.855, kind="mpzp")
+
+    assert [act.id for act in acts] == ["RS_85"]
+    bbox = [float(value) for value in captured[0]["BBOX"].split(",")]
+    assert 265_000 < bbox[0] < 266_000
+    assert 489_000 < bbox[1] < 490_000
+    assert captured[0]["CRS"] == "EPSG:2180"
+
+
+def test_111_epsg_2180_bbox_stays_easting_northing() -> None:
+    captured: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(dict(request.url.params))
+        return httpx.Response(200, text=GFI_XML, headers={"content-type": "text/xml"})
+
+    with capabilities_client(handler, capabilities=CAPABILITIES_111) as client:
+        acts = resolve_wms_plans(client, WMS_URL, lat=50.255, lng=18.855, kind="mpzp")
+
+    assert [act.uchwala for act in acts] == ["XXXVII/458/2017"]
+    bbox = [float(value) for value in captured[0]["BBOX"].split(",")]
+    assert 489_000 < bbox[0] < 490_000  # easting first in 1.1.1
+    assert 265_000 < bbox[1] < 266_000  # then northing
+    assert "SRS" in captured[0]
+    assert "CRS" not in captured[0]
+
+
+def test_layer_name_falls_back_to_abstract_technical_id() -> None:
+    requested_layers: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        layer = request.url.params["QUERY_LAYERS"]
+        requested_layers.append(layer)
+        if layer == "geopard.tereny":
+            return httpx.Response(
+                200,
+                text=fixture("ruda-zone-fields.xml"),
+                headers={"content-type": "text/xml"},
+            )
+        return httpx.Response(
+            200,
+            text=fixture("layer-not-defined.xml"),
+            headers={"content-type": "text/xml"},
+        )
+
+    diagnostics: list[PlanSourceDiagnostic] = []
+    with capabilities_client(
+        handler, capabilities=fixture("capabilities-130-technical-id.xml")
+    ) as client:
+        acts = resolve_wms_plans(
+            client,
+            WMS_URL,
+            lat=50.255,
+            lng=18.855,
+            kind="mpzp",
+            diagnostics=diagnostics,
+        )
+
+    assert [act.id for act in acts] == ["RS_85"]
+    assert requested_layers[0] == "MPZP - przeznaczenia terenów"
+    assert "geopard.tereny" in requested_layers
+    assert diagnostics[-1].status == "ok"
+
+
+def test_service_exception_falls_back_to_the_next_advertised_crs() -> None:
+    requested_crs: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        crs = request.url.params["CRS"]
+        requested_crs.append(crs)
+        if crs == "EPSG:3857":
+            return httpx.Response(
+                200,
+                text=fixture("crs-not-supported.xml"),
+                headers={"content-type": "text/xml"},
+            )
+        return httpx.Response(
+            200,
+            text=fixture("ruda-zone-fields.xml"),
+            headers={"content-type": "text/xml"},
+        )
+
+    with capabilities_client(
+        handler, capabilities=fixture("capabilities-130-3857-2180.xml")
+    ) as client:
+        acts = resolve_wms_plans(client, WMS_URL, lat=50.255, lng=18.855, kind="mpzp")
+
+    assert [act.id for act in acts] == ["RS_85"]
+    assert requested_crs[:2] == ["EPSG:3857", "EPSG:2180"]
+
+
+def test_multiple_fields_records_become_multiple_acts() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            text=fixture("ruda-register-fields.xml"),
+            headers={"content-type": "text/xml"},
+        )
+
+    with capabilities_client(handler, capabilities=fixture("capabilities-130-2180.xml")) as client:
+        acts = resolve_wms_plans(client, WMS_URL, lat=50.255, lng=18.855, kind="mpzp")
+
+    by_id = {act.id: act for act in acts}
+    assert set(by_id) == {"RS_01", "RS_85"}
+    assert by_id["RS_01"].uchwala == "1066/LXI/2006"
+    assert by_id["RS_01"].status == "archiwalny"
+    assert by_id["RS_01"].valid_from is None  # literal "Null" is not a date
+    assert by_id["RS_85"].uchwala == "PR.0007.65.2024"
+    assert by_id["RS_85"].valid_from == "2024-05-04"
+    assert by_id["RS_85"].title.startswith("Miejscowy Plan Zagospodarowania")
+
+
+def test_adoption_date_is_not_mistaken_for_a_uchwala_number() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            text=fixture("ruda-date-only-fields.xml"),
+            headers={"content-type": "text/xml"},
+        )
+
+    with capabilities_client(handler, capabilities=fixture("capabilities-130-2180.xml")) as client:
+        acts = resolve_wms_plans(client, WMS_URL, lat=50.255, lng=18.855, kind="mpzp")
+
+    assert [act.id for act in acts] == ["RS_01_arch"]
+    assert acts[0].uchwala is None
+    assert acts[0].status == "archiwalny"
+    assert acts[0].valid_from is None
+
+
+def test_blank_html_with_a_generic_title_is_not_an_act() -> None:
+    blank = (
+        "<html><head><title>Geoserver GetFeatureInfo output</title></head>"
+        "<body>brak danych</body></html>"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=blank, headers={"content-type": "text/html"})
+
+    diagnostics: list[PlanSourceDiagnostic] = []
+    with capabilities_client(handler) as client:
+        acts = resolve_wms_plans(
+            client,
+            WMS_URL,
+            lat=50.065,
+            lng=18.5138,
+            kind="mpzp",
+            provider="rejestr-wms",
+            diagnostics=diagnostics,
+        )
+
+    assert acts == []
+    assert diagnostics[-1].status == "empty"
+
+
+def test_wrapper_title_alone_does_not_create_an_act() -> None:
+    payload = (
+        "<html><head><title>Geoserver GetFeatureInfo output</title></head>"
+        "<body><table><tr><td>status</td><td>obowiazujacy</td></tr></table></body></html>"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=payload, headers={"content-type": "text/html"})
+
+    with capabilities_client(handler) as client:
+        acts = resolve_wms_plans(client, WMS_URL, lat=50.065, lng=18.5138, kind="mpzp")
+
+    assert acts == []

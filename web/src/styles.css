@@ -297,6 +297,10 @@ body {
   margin: 0;
 }
 
+.listing-plan-card--none {
+  border-style: dashed;
+}
+
 .listing-plan-role {
   margin-bottom: 4px;
   color: var(--muted-foreground);

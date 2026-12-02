@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FeatureInfoResponse xmlns:esri_wms="http://www.esri.com/wms"
+  xmlns="http://www.esri.com/wms">
+  <FIELDS OBJECTID="367105" numerplanu="RS_85" symbolzrastra="KDG"
+    numerterenuzrastra="Null" oznaczenieterenuzrastra="KDG"
+    kategoriaprzeznaczeniaterenu="tereny komunikacji"
+    numeruchwałyouchwaleniuplanu="PR.0007.65.2024" statusplanu="obowiązujący"
+    wersjaplanu="RS_85.01"></FIELDS>
+</FeatureInfoResponse>

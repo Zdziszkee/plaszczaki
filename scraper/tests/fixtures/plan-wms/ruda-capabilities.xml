@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms"
+  xmlns:esri_wms="http://www.esri.com/wms">
+  <Service>
+    <Name>Plan Zagospodarowania Przestrzennego</Name>
+    <Title>MPZP - Ruda Śląska</Title>
+  </Service>
+  <Capability>
+    <Layer>
+      <Title>Layers</Title>
+      <CRS>CRS:84</CRS>
+      <CRS>EPSG:4326</CRS>
+      <CRS>EPSG:2177</CRS>
+      <CRS>EPSG:2180</CRS>
+      <Layer queryable="1">
+        <Name>MPZP - rejestr planów</Name>
+        <Title>MPZP - rejestr planów</Title>
+        <Abstract>[id=geopard.plany_przystapienie][hide=true]</Abstract>
+        <CRS>CRS:84</CRS>
+        <CRS>EPSG:4326</CRS>
+        <CRS>EPSG:2177</CRS>
+        <CRS>EPSG:2180</CRS>
+      </Layer>
+      <Layer queryable="1">
+        <Name>MPZP - przeznaczenia terenów</Name>
+        <Title>MPZP - przeznaczenia terenów</Title>
+        <Abstract>[id=geopard.tereny]</Abstract>
+        <CRS>CRS:84</CRS>
+        <CRS>EPSG:4326</CRS>
+        <CRS>EPSG:2177</CRS>
+        <CRS>EPSG:2180</CRS>
+      </Layer>
+      <Layer queryable="1">
+        <Name>MPZP - plany obowiązujące</Name>
+        <Title>MPZP - plany obowiązujące</Title>
+        <Abstract>[id=geopard.plany]</Abstract>
+        <CRS>CRS:84</CRS>
+        <CRS>EPSG:4326</CRS>
+        <CRS>EPSG:2177</CRS>
+        <CRS>EPSG:2180</CRS>
+      </Layer>
+    </Layer>
+  </Capability>
+</WMS_Capabilities>
