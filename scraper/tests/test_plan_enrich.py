@@ -24,6 +24,8 @@ from plaszczaki_scraper.plans.enrich import (
     BIP_SOURCE,
     GMINA_SOURCE,
     GMINA_WMS_SOURCE,
+    KIMPZP_SOURCE,
+    KRAKOW_SOURCE,
     RU_SOURCE,
     PlanCandidate,
     PlanResolveError,
@@ -42,6 +44,8 @@ from plaszczaki_scraper.plans.gison import (
     PlanKind,
     PlanZone,
 )
+from plaszczaki_scraper.plans.krakow import KRAKOW_WFS_URL, KrakowPlan
+from plaszczaki_scraper.plans.national import NationalPlan
 from plaszczaki_scraper.plans.wms import PlanSourceDiagnostic
 
 FIXTURE = Path(__file__).parent / "fixtures" / "gison" / "krzeszowice-mpzp.gml"
@@ -1441,3 +1445,80 @@ def test_refresh_plans_parallel_handles_distinct_parcels(
     assert sorted(calls) == sorted([KRZESZOWICE_PARCEL, "120606_4.0020.99/1"])
     assert report["groups"] == 2
     assert report["processed"] == 2
+
+
+def test_krakow_districts_use_the_city_wfs_with_a_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_krakow(*args: Any, **kwargs: Any) -> list[KrakowPlan]:
+        return [
+            KrakowPlan(
+                plan_key="krakow:morelowa",
+                title="MORELOWA",
+                zone_symbol="MN.1",
+                zone_label="Tereny zabudowy mieszkaniowej jednorodzinnej",
+                valid_from="2021-11-13",
+                source_url=KRAKOW_WFS_URL,
+            )
+        ]
+
+    monkeypatch.setattr(enrich, "resolve_krakow_plans", fake_krakow)
+
+    rows = resolve_listing_plans(
+        plan_config(plan_source(kind="mpzp")),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate("126104_9.0007.109/13"),
+        now=1_700_000_000_000,
+        overrides={},
+        wfs_client=wfs_client(),
+    )
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["source"] == KRAKOW_SOURCE
+    assert row["zone_symbol"] == "MN.1"
+    assert row["zone_label"].startswith("Tereny zabudowy")
+    assert row["method"] == "vector"
+    assert row["confidence"] == "high"
+
+
+def test_national_kimpzp_fills_a_gap_before_bip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        enrich,
+        "resolve_kimpzp",
+        lambda *args, **kwargs: [
+            NationalPlan(
+                kind="mpzp",
+                plan_key="kimpzp:lxx-1962-21",
+                title="MORELOWA",
+                zone_symbol="MN.1",
+                zone_label="Tereny zabudowy mieszkaniowej jednorodzinnej",
+                valid_from="2021-11-13",
+                source_url="https://www.bip.krakow.pl/?dok_id=146283",
+                uchwala="LXX/1962/21",
+            )
+        ],
+    )
+    diagnostics: list[PlanSourceDiagnostic] = []
+
+    rows = resolve_listing_plans(
+        plan_config(plan_source(kind="mpzp", wfs=None)),
+        build_parcel_config(),
+        FakeParcelClient(),
+        candidate(),
+        now=1_700_000_000_000,
+        overrides={},
+        wfs_client=bip_client(),
+        diagnostics=diagnostics,
+        bip_sources=[bip_source(kind="mpzp")],
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["source"] == KIMPZP_SOURCE
+    assert rows[0]["zone_symbol"] == "MN.1"
+    providers = [item.provider for item in diagnostics]
+    assert KIMPZP_SOURCE in providers
+    assert BIP_SOURCE not in providers

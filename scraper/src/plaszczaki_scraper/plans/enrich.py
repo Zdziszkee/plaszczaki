@@ -80,6 +80,17 @@ from plaszczaki_scraper.plans.gison import (
 )
 from plaszczaki_scraper.plans.gison import resolve_plans as gison_resolve_plans
 from plaszczaki_scraper.plans.gison import resolve_zones as gison_resolve_zones
+from plaszczaki_scraper.plans.krakow import (
+    KRAKOW_WFS_URL,
+    KrakowPlan,
+    resolve_krakow_plans,
+)
+from plaszczaki_scraper.plans.krakow import plan_teryt as krakow_plan_teryt
+from plaszczaki_scraper.plans.national import (
+    NationalPlan,
+    resolve_kimpzp,
+    resolve_pog,
+)
 from plaszczaki_scraper.plans.service_cache import ServiceFailureCache
 from plaszczaki_scraper.plans.wms import PlanSourceDiagnostic, resolve_wms_plans
 from plaszczaki_scraper.ratelimit import HostRateLimiter
@@ -129,6 +140,9 @@ RU_SOURCE = "Rejestr Urbanistyczny"
 GMINA_SOURCE = "gmina WFS"
 GMINA_WMS_SOURCE = "gmina WMS"
 BIP_SOURCE = "BIP"
+KRAKOW_SOURCE = "Kraków MSIP WFS"
+KIMPZP_SOURCE = "KIMPZP WMS"
+POG_WMS_SOURCE = "POG WMS"
 
 # Evidence richness used when several sources describe the same act. A vector
 # WFS row wins over a WMS attribute read, which in turn wins over the national
@@ -461,8 +475,9 @@ def gmina_sources(
     """
     sources: list[GminaSource] = []
     seen: set[tuple[str, str]] = set()
+    lookup_teryt = krakow_plan_teryt(teryt)
     for source in plan_config.sources.values():
-        if source.teryt_gmina != teryt or source.kind != kind:
+        if source.teryt_gmina != lookup_teryt or source.kind != kind:
             continue
         for service in ("wfs", "wms"):
             for url in source.services.get(service, ()):
@@ -479,6 +494,19 @@ def gmina_sources(
                         adapter=source.adapter,
                     )
                 )
+    if lookup_teryt == "126101" and kind == "mpzp":
+        key = ("wfs", KRAKOW_WFS_URL.rstrip("/"))
+        if key not in seen:
+            seen.add(key)
+            sources.append(
+                GminaSource(
+                    kind=kind,
+                    service="wfs",
+                    url=KRAKOW_WFS_URL,
+                    provider=KRAKOW_SOURCE,
+                    adapter="krakow-wfs",
+                )
+            )
     sources.sort(key=lambda item: 0 if item.service == "wfs" else 1)
     return sources
 
@@ -512,6 +540,87 @@ def _act_entries(
             origin=origin,
         )
     ]
+
+
+def _krakow_entry(plan: KrakowPlan, *, kind: str) -> _PlanEntry:
+    return _PlanEntry(
+        kind=kind,
+        plan_key=plan.plan_key,
+        role="binding",
+        status="prawnie wiążący lub realizowany",
+        zone_symbol=plan.zone_symbol,
+        zone_label=plan.zone_label,
+        method="vector",
+        confidence="high",
+        source=KRAKOW_SOURCE,
+        source_url=plan.source_url,
+        valid_from=plan.valid_from,
+        match_keys=_match_keys(None, plan.title, plan.plan_key),
+        richness=_WFS_RICHNESS,
+        origin="wfs",
+    )
+
+
+def _national_entry(plan: NationalPlan) -> _PlanEntry:
+    source = POG_WMS_SOURCE if plan.kind == "pog" else KIMPZP_SOURCE
+    return _PlanEntry(
+        kind=plan.kind,
+        plan_key=plan.plan_key,
+        role="binding",
+        status="uchwalony",
+        zone_symbol=plan.zone_symbol,
+        zone_label=plan.zone_label,
+        method="vector" if plan.zone_symbol else "coverage_only",
+        confidence="medium",
+        source=source,
+        source_url=plan.source_url,
+        valid_from=plan.valid_from,
+        match_keys=_match_keys(plan.uchwala, plan.title, plan.plan_key),
+        richness=_WMS_RICHNESS,
+        origin="wms",
+    )
+
+
+def _resolve_national_entries(
+    client: httpx.Client,
+    *,
+    lat: float,
+    lng: float,
+    kind: str,
+    timeout: float,
+    limiter: HostRateLimiter | None,
+    rps: float | None,
+    sink: list[PlanSourceDiagnostic],
+) -> list[_PlanEntry]:
+    """Try the national KIMPZP / POG WMS before falling back to BIP."""
+    source = POG_WMS_SOURCE if kind == "pog" else KIMPZP_SOURCE
+    url = (
+        "https://mapy.geoportal.gov.pl/wss/ext/PlanyOgolneGmin"
+        if kind == "pog"
+        else "https://mapy.geoportal.gov.pl/wss/ext/"
+        "KrajowaIntegracjaMiejscowychPlanowZagospodarowaniaPrzestrzennego"
+    )
+    resolve = resolve_pog if kind == "pog" else resolve_kimpzp
+    try:
+        plans = resolve(
+            client,
+            lat=lat,
+            lng=lng,
+            kind=kind,
+            timeout=timeout,
+            limiter=limiter,
+            rps=rps,
+        )
+    except Exception as exc:
+        logger.debug("national plan lookup failed for %s", source, exc_info=True)
+        sink.append(PlanSourceDiagnostic(source, url, "error", _short_error(exc)))
+        return []
+    if not plans:
+        # A quiet miss: most plots are simply outside every plan, and the
+        # national services answer that for hundreds of listings per gmina.
+        return []
+    sink.append(PlanSourceDiagnostic(source, url, "ok", f"{len(plans)} act(s)"))
+    return [_national_entry(plan) for plan in plans]
 
 
 def _gmina_entries(act: PlanAct, *, kind: str | None = None) -> list[_PlanEntry]:
@@ -1285,6 +1394,38 @@ def resolve_listing_plans(
 
             for ref in wfs_refs:
                 attempts += 1
+                if ref.adapter == "krakow-wfs":
+                    try:
+                        krakow_plans = resolve_krakow_plans(
+                            http,
+                            lat=listing.lat,
+                            lng=listing.lng,
+                            kind=kind,
+                            timeout=timeout,
+                            limiter=limiter,
+                            rps=rps,
+                        )
+                    except Exception as exc:
+                        failures += 1
+                        logger.warning("Kraków WFS lookup failed: %s", _short_error(exc))
+                        sink.append(
+                            PlanSourceDiagnostic(KRAKOW_SOURCE, ref.url, "error", _short_error(exc))
+                        )
+                        continue
+                    successes += 1
+                    if krakow_plans:
+                        wfs_found = True
+                        for plan in krakow_plans:
+                            entries.append(_krakow_entry(plan, kind=kind))
+                    sink.append(
+                        PlanSourceDiagnostic(
+                            KRAKOW_SOURCE,
+                            ref.url,
+                            "ok" if krakow_plans else "empty",
+                            f"{len(krakow_plans)} act(s)",
+                        )
+                    )
+                    continue
                 acts, answered, reason = _resolve_wfs_source(
                     http,
                     ref,
@@ -1360,6 +1501,21 @@ def resolve_listing_plans(
 
             if wms_found:
                 continue
+
+            if not kind_had_rows:
+                national = _resolve_national_entries(
+                    http,
+                    lat=listing.lat,
+                    lng=listing.lng,
+                    kind=kind,
+                    timeout=timeout,
+                    limiter=limiter,
+                    rps=rps,
+                    sink=sink,
+                )
+                if national:
+                    entries.extend(national)
+                    continue
 
             if kind_had_rows:
                 # The registry already provided act(s) for this kind; BIP is a

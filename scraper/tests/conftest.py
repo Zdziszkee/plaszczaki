@@ -27,3 +27,7 @@ def _isolated_plan_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         "_SERVICE_FAILURES",
         ServiceFailureCache(tmp_path / "service-failures.json"),
     )
+    # National WMS calls are exercised explicitly by the national tests; every
+    # other test must stay offline.
+    monkeypatch.setattr(enrich, "resolve_kimpzp", lambda *args, **kwargs: [])
+    monkeypatch.setattr(enrich, "resolve_pog", lambda *args, **kwargs: [])
