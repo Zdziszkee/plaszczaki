@@ -1,19 +1,13 @@
+import {
+	listingAttributeGroups,
+	quickListingAttributes,
+} from "#/lib/listing-attributes";
 import type { ListingDetails } from "#/lib/listing-details";
 import {
-	BUILDING_MATERIAL_LABELS,
-	BUILDING_TYPE_LABELS,
-	CONDITION_LABELS,
 	formatEnum,
-	formatTokenList,
-	HEATING_LABELS,
-	MARKET_LABELS,
 	OFFER_LABELS,
-	OWNERSHIP_LABELS,
-	PARKING_LABELS,
 	PROPERTY_LABELS,
-	SECURITY_LABELS,
 	stringValue,
-	WINDOWS_LABELS,
 } from "#/lib/listing-labels";
 import {
 	formatBuildablePct,
@@ -39,11 +33,6 @@ export type ListingDetailsState =
 	| { status: "loading" }
 	| { status: "error" }
 	| { status: "ready"; details: ListingDetails; rcn?: ListingRcnState };
-
-type ListingAttribute = {
-	label: string;
-	value: string;
-};
 
 const HTML_ESCAPES: Record<string, string> = {
 	"&": "&amp;",
@@ -96,33 +85,6 @@ function safeColor(value: unknown, fallback: string): string {
 		: fallback;
 }
 
-function formatArea(value: number | null): string | null {
-	return value === null ? null : `${numberFormatter.format(value)} m²`;
-}
-
-function formatBoolean(value: boolean | null): string | null {
-	return value === null ? null : value ? "Tak" : "Nie";
-}
-
-function formatFloor(listing: ListingDetails): string | null {
-	const label = stringValue(listing.floorLabel);
-	if (label) {
-		const numbered = /^(?:floor_)?(\d+)$/i.exec(label);
-		if (numbered) {
-			const floor = Number(numbered[1]);
-			return floor === 0 ? "parter" : `${floor}. piętro`;
-		}
-		if (["ground_floor", "parter"].includes(label.toLowerCase())) {
-			return "parter";
-		}
-		return label;
-	}
-	if (listing.floor === null) return null;
-	if (listing.floor === 0) return "parter";
-	if (listing.floor < 0) return `${Math.abs(listing.floor)}. piętro podziemne`;
-	return `${listing.floor}. piętro`;
-}
-
 function formatDate(value: string | null, withTime = false): string | null {
 	if (!value) return null;
 	const date = new Date(value);
@@ -131,15 +93,6 @@ function formatDate(value: string | null, withTime = false): string | null {
 		dateStyle: "medium",
 		...(withTime ? { timeStyle: "short" as const } : {}),
 	}).format(date);
-}
-
-function formatOutdoor(listing: ListingDetails): string | null {
-	const features = [
-		listing.balcony === true ? "balkon" : null,
-		listing.terrace === true ? "taras" : null,
-	].filter((feature): feature is string => feature !== null);
-	if (features.length > 0) return features.join(" i ");
-	return listing.balcony === false && listing.terrace === false ? "brak" : null;
 }
 
 function withListingDetails(
@@ -157,252 +110,31 @@ function withListingDetails(
 	return merged;
 }
 
-function topListingAttributes(listing: ListingDetails): ListingAttribute[] {
-	const attributes: ListingAttribute[] = [];
-	const seen = new Set<string>();
-	const add = (label: string, value: string | null) => {
-		const text = value?.trim();
-		if (
-			attributes.length >= 10 ||
-			!text ||
-			text === "unknown" ||
-			seen.has(label)
-		) {
-			return;
-		}
-		seen.add(label);
-		attributes.push({ label, value: text });
-	};
-
-	const propertyType = listing.propertyType;
-	const residential = ["flat", "house", "room"].includes(propertyType);
-
-	if (propertyType === "plot") {
-		add(
-			"Powierzchnia działki",
-			formatArea(listing.landAreaM2 ?? listing.areaM2),
-		);
-	} else {
-		add("Powierzchnia użytkowa", formatArea(listing.areaM2));
-		if (propertyType === "house") {
-			add("Powierzchnia działki", formatArea(listing.landAreaM2));
-		}
-	}
-	if (residential && listing.rooms !== null) {
-		add("Liczba pokoi", `${listing.rooms} pok.`);
-	}
-	if (["flat", "commercial", "room"].includes(propertyType)) {
-		add("Piętro", formatFloor(listing));
-	}
-	if (["flat", "house", "commercial"].includes(propertyType)) {
-		add("Rok budowy", listing.buildYear?.toString() ?? null);
-	}
-	add("Rynek", formatEnum(listing.market, MARKET_LABELS));
-
-	if (["rent", "lease"].includes(listing.offerType)) {
-		add(
-			"Kaucja",
-			listing.depositPln === null ? null : formatPln(listing.depositPln),
-		);
-		add(
-			"Czynsz administracyjny",
-			listing.administrativeRentPln === null
-				? null
-				: formatPln(listing.administrativeRentPln),
-		);
-		add("Dostępne od", formatDate(listing.availableFrom));
-		add("Wyposażone", formatBoolean(listing.furnished));
-		add("Zwierzęta", formatBoolean(listing.petsAllowed));
-	}
-	if (listing.offerType === "auction") {
-		add("Data aukcji", formatDate(listing.auctionDate, true));
-		add(
-			"Wartość szacunkowa",
-			listing.estimatePln === null ? null : formatPln(listing.estimatePln),
-		);
-		add(
-			"Runda aukcji",
-			listing.auctionRound === null ? null : `${listing.auctionRound}. runda`,
-		);
-		add("Numer sprawy", listing.caseNumber);
-	}
-
-	if (propertyType === "flat") {
-		add("Stan", formatEnum(listing.condition, CONDITION_LABELS));
-		add("Typ budynku", formatEnum(listing.buildingType, BUILDING_TYPE_LABELS));
-		add("Własność", formatEnum(listing.ownership, OWNERSHIP_LABELS));
-		add("Ogrzewanie", formatEnum(listing.heating, HEATING_LABELS));
-		add("Winda", formatBoolean(listing.elevator));
-		add("Parking", formatTokenList(listing.parking, PARKING_LABELS));
-		add("Balkon / taras", formatOutdoor(listing));
-	} else if (propertyType === "house") {
-		add("Stan", formatEnum(listing.condition, CONDITION_LABELS));
-		add(
-			"Materiał budynku",
-			formatEnum(listing.buildingMaterial, BUILDING_MATERIAL_LABELS),
-		);
-		add("Ogrzewanie", formatEnum(listing.heating, HEATING_LABELS));
-		add("Ogród", formatBoolean(listing.garden));
-		add("Ogrodzenie", formatBoolean(listing.fenced));
-		add("Parking", formatTokenList(listing.parking, PARKING_LABELS));
-		add("Balkon / taras", formatOutdoor(listing));
-	} else if (propertyType === "plot") {
-		add(
-			"Użytek (EGiB)",
-			listing.parcelLandCategory
-				? [listing.parcelLandUse, landCategoryLabel(listing.parcelLandCategory)]
-						.filter(Boolean)
-						.join(" · ")
-				: null,
-		);
-		add("Dane z", formatParcelDate(listing.parcelCheckedAt));
-		add("Własność", formatEnum(listing.ownership, OWNERSHIP_LABELS));
-		add("Ogrodzenie", formatBoolean(listing.fenced));
-		add("Internet", formatBoolean(listing.internet));
-	} else if (propertyType === "commercial") {
-		add("Stan", formatEnum(listing.condition, CONDITION_LABELS));
-		add("Typ budynku", formatEnum(listing.buildingType, BUILDING_TYPE_LABELS));
-		add("Własność", formatEnum(listing.ownership, OWNERSHIP_LABELS));
-		add("Ogrzewanie", formatEnum(listing.heating, HEATING_LABELS));
-		add("Parking", formatTokenList(listing.parking, PARKING_LABELS));
-		add("Bezpieczeństwo", formatTokenList(listing.security, SECURITY_LABELS));
-		add("Internet", formatBoolean(listing.internet));
-		add("Klimatyzacja", formatBoolean(listing.airConditioning));
-		add("Winda", formatBoolean(listing.elevator));
-	} else if (propertyType === "garage") {
-		add("Stan", formatEnum(listing.condition, CONDITION_LABELS));
-		add("Własność", formatEnum(listing.ownership, OWNERSHIP_LABELS));
-		add("Ogrzewanie", formatEnum(listing.heating, HEATING_LABELS));
-		add(
-			"Miejsca parkingowe",
-			listing.parkingSpaces === null ? null : `${listing.parkingSpaces} miejsc`,
-		);
-	} else if (propertyType === "room") {
-		add("Stan", formatEnum(listing.condition, CONDITION_LABELS));
-		add("Typ budynku", formatEnum(listing.buildingType, BUILDING_TYPE_LABELS));
-		add("Wyposażone", formatBoolean(listing.furnished));
-		add("Internet", formatBoolean(listing.internet));
-		add("Ogrzewanie", formatEnum(listing.heating, HEATING_LABELS));
-	}
-
-	add(
-		"Liczba pięter",
-		listing.buildingFloors === null ? null : `${listing.buildingFloors} pięter`,
-	);
-	add("Stan", formatEnum(listing.condition, CONDITION_LABELS));
-	add("Typ budynku", formatEnum(listing.buildingType, BUILDING_TYPE_LABELS));
-	add(
-		"Materiał budynku",
-		formatEnum(listing.buildingMaterial, BUILDING_MATERIAL_LABELS),
-	);
-	add("Ogrzewanie", formatEnum(listing.heating, HEATING_LABELS));
-	add("Okna", formatEnum(listing.windowsType, WINDOWS_LABELS));
-	add("Własność", formatEnum(listing.ownership, OWNERSHIP_LABELS));
-	add(
-		"Certyfikat energetyczny",
-		stringValue(listing.energyCertificate)?.toUpperCase() === "EXEMPT"
-			? "zwolniony"
-			: (stringValue(listing.energyCertificate)?.toUpperCase() ?? null),
-	);
-	add(
-		"Wysokość sufitu",
-		listing.ceilingHeightM === null
-			? null
-			: `${numberFormatter.format(listing.ceilingHeightM)} m`,
-	);
-	add("Winda", formatBoolean(listing.elevator));
-	add("Parking", formatTokenList(listing.parking, PARKING_LABELS));
-	add(
-		"Miejsca parkingowe",
-		listing.parkingSpaces === null ? null : `${listing.parkingSpaces} miejsc`,
-	);
-	add("Balkon / taras", formatOutdoor(listing));
-	add("Ogród", formatBoolean(listing.garden));
-	add("Klimatyzacja", formatBoolean(listing.airConditioning));
-	add("Bezpieczeństwo", formatTokenList(listing.security, SECURITY_LABELS));
-	add("Internet", formatBoolean(listing.internet));
-	add("Ogrodzenie", formatBoolean(listing.fenced));
-	add("Sprzedawca", listing.sellerName);
-	add("Opublikowano", formatDate(listing.publishedAt));
-
-	return attributes;
-}
-
 function attributesHtml(details: ListingDetails): string {
-	const attributes = topListingAttributes(details);
-	if (attributes.length === 0) {
+	const groups = listingAttributeGroups(details);
+	if (groups.length === 0) {
 		return `<p class="listing-popup-muted">Brak dodatkowych atrybutów.</p>`;
 	}
-	return `<dl class="listing-attribute-grid">${attributes
+	return groups
 		.map(
-			(attribute) =>
-				`<div class="listing-attribute"><dt>${escapeHtml(attribute.label)}</dt><dd>${escapeHtml(attribute.value)}</dd></div>`,
+			(group) => `<div class="listing-attribute-group">
+				<h4 class="listing-attribute-group-title">${escapeHtml(group.title)}</h4>
+				<dl class="listing-attribute-grid">${group.attributes
+					.map(
+						(attribute) =>
+							`<div class="listing-attribute"><dt>${escapeHtml(attribute.label)}</dt><dd>${escapeHtml(attribute.value)}</dd></div>`,
+					)
+					.join("")}</dl>
+			</div>`,
 		)
-		.join("")}</dl>`;
-}
-
-function quickFloorValue(properties: Record<string, unknown>): string | null {
-	const label = stringValue(properties.floorLabel);
-	if (label) {
-		const numbered = /^(?:floor_)?(\d+)$/i.exec(label);
-		if (numbered) {
-			const floor = Number(numbered[1]);
-			return floor === 0 ? "parter" : `${floor}. piętro`;
-		}
-		if (["ground_floor", "parter"].includes(label.toLowerCase())) {
-			return "parter";
-		}
-		return label;
-	}
-	const floor = numberValue(properties.floor);
-	if (floor === null) return null;
-	if (floor === 0) return "parter";
-	if (floor < 0) return `${Math.abs(floor)}. piętro podziemne`;
-	return `${floor}. piętro`;
+		.join("");
 }
 
 /** Facts already present on the pin, shown while full details are loading. */
 function quickAttributesHtml(properties: Record<string, unknown>): string {
-	const candidates: Array<{ label: string; value: string | null }> = [
-		{ label: "Piętro", value: quickFloorValue(properties) },
-		{
-			label: "Typ budynku",
-			value: formatEnum(
-				stringValue(properties.buildingType),
-				BUILDING_TYPE_LABELS,
-			),
-		},
-		{
-			label: "Rok budowy",
-			value: numberValue(properties.buildYear)?.toString() ?? null,
-		},
-		{
-			label: "Rynek",
-			value: formatEnum(stringValue(properties.market), MARKET_LABELS),
-		},
-		{
-			label: "Stan",
-			value: formatEnum(stringValue(properties.condition), CONDITION_LABELS),
-		},
-		{
-			label: "Ogrzewanie",
-			value: formatEnum(stringValue(properties.heating), HEATING_LABELS),
-		},
-		{
-			label: "Własność",
-			value: formatEnum(stringValue(properties.ownership), OWNERSHIP_LABELS),
-		},
-		{
-			label: "Parking",
-			value: formatTokenList(stringValue(properties.parking), PARKING_LABELS),
-		},
-	].filter(
-		(attribute): attribute is { label: string; value: string } =>
-			Boolean(attribute.value) && attribute.value !== "unknown",
-	);
-	if (candidates.length === 0) return "";
-	return `<dl class="listing-attribute-grid">${candidates
-		.slice(0, 8)
+	const attributes = quickListingAttributes(properties);
+	if (attributes.length === 0) return "";
+	return `<dl class="listing-attribute-grid">${attributes
 		.map(
 			(attribute) =>
 				`<div class="listing-attribute"><dt>${escapeHtml(attribute.label)}</dt><dd>${escapeHtml(attribute.value)}</dd></div>`,

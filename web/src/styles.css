@@ -396,6 +396,21 @@ body {
   margin: 0;
 }
 
+.listing-attribute-group + .listing-attribute-group {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.listing-attribute-group-title {
+  margin: 0 0 5px;
+  color: var(--muted-foreground);
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
 .listing-attribute {
   min-width: 0;
 }
