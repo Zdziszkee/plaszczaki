@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from xml.etree import ElementTree
 
@@ -26,6 +27,30 @@ class LandObservation:
     region: str | None = None
     commune: str | None = None
     raw: dict[str, str] = field(default_factory=dict)
+
+
+# EGiB publishes a parcel's classes as a list, e.g. "RV,RVI,ŁV,Br/RV".
+# Composite classes use a slash ("Br/RV"), so both characters separate entries.
+_CLASS_LIST_SEPARATOR = re.compile(r"[,;/]")
+
+
+def _first_land_use(raw: object) -> str | None:
+    """Return the first published land-use class from an EGiB class list.
+
+    ``KLASOUZYTKI_EGIB`` (WFS) and ``Oznaczenie użytku`` / ``Oznaczenie
+    konturu`` (KIEG) carry every class of the parcel: ``"RV,RVI,ŁV,Br/RV"``
+    or ``"W/ŁIV,ŁIV"``. Older values are a single class. The first entry is
+    recorded; the complete list stays in ``LandObservation.raw``. Nothing is
+    inferred when the value is empty or explicitly unavailable.
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    for part in _CLASS_LIST_SEPARATOR.split(text):
+        code = normalize_land_use(part)
+        if code is not None:
+            return code
+    return None
 
 
 def _number(value: object) -> float | None:
@@ -67,8 +92,13 @@ def lookup_land_use_wfs(
     if not features:
         return None
     properties = features[0].get("properties") or {}
-    land_use = normalize_land_use(properties.get("KLASOUZYTKI_EGIB"))
+    land_use = _first_land_use(properties.get("KLASOUZYTKI_EGIB"))
     if land_use is None:
+        logger.debug(
+            "EGiB WFS has the parcel %s but no land-use class (raw=%r)",
+            parcel_id,
+            properties.get("KLASOUZYTKI_EGIB"),
+        )
         return None
     return LandObservation(
         land_use=land_use,
@@ -140,7 +170,7 @@ def lookup_land_use_kieg(
         found_id = _normalize_parcel_id(attributes.get("Identyfikator działki"))
         if parcel_id and found_id and found_id != _normalize_parcel_id(parcel_id):
             continue
-        land_use = normalize_land_use(attributes.get("Oznaczenie użytku")) or normalize_land_use(
+        land_use = _first_land_use(attributes.get("Oznaczenie użytku")) or _first_land_use(
             attributes.get("Oznaczenie konturu")
         )
         if land_use is None:

@@ -1,0 +1,28 @@
+{
+  "type": "FeatureCollection",
+  "name": "dzialki",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "urn:ogc:def:crs:EPSG::2180"
+    }
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "ID_DZIALKI": "120604_2.0003.227/1",
+        "NUMER_DZIALKI": "227/1",
+        "NUMER_OBREBU": "0003",
+        "NUMER_JEDNOSTKI": "04_2",
+        "NAZWA_OBREBU": "Jerzmanowice",
+        "NAZWA_GMINY": "Jerzmanowice-Przeginia",
+        "POLE_EWIDENYJNE": "",
+        "KLASOUZYTKI_EGIB": "",
+        "GRUPA_REJESTROWA": "",
+        "DATA": "2026-11-30"
+      },
+      "geometry": null
+    }
+  ]
+}

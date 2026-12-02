@@ -1,0 +1,22 @@
+{
+  "type": "FeatureCollection",
+  "name": "dzialki",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "ID_DZIALKI": "080104_2.0001.387/2",
+        "NUMER_DZIALKI": "387/2",
+        "NUMER_OBREBU": "0001",
+        "NUMER_JEDNOSTKI": "04_2",
+        "NAZWA_OBREBU": "Kłodawa",
+        "NAZWA_GMINY": "Kłodawa",
+        "POLE_EWIDENYJNE": "3.4821",
+        "KLASOUZYTKI_EGIB": "RV,RVI,ŁV,Br/RV",
+        "GRUPA_REJESTROWA": "1",
+        "DATA": "2026-12-01"
+      },
+      "geometry": null
+    }
+  ]
+}
