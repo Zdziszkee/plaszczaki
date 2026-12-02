@@ -136,8 +136,14 @@ _HEATING_MAP = {
     "gas": "gas",
     "gazowe": "gas",
     "co gazowe": "gas",
+    "piec gazowy": "gas",
+    "piec dwufunkcyjny": "gas",
+    "ogrzewanie gazowe": "gas",
+    "kotlownia gazowa": "gas",
     "electrical": "electric",
     "elektryczne": "electric",
+    "ogrzewanie elektryczne": "electric",
+    "ogrzewanie miejskie": "district",
     "boiler room": "own_boiler_room",
     "wlasna kotlownia": "own_boiler_room",
     "co wlasne": "own_boiler_room",
@@ -183,6 +189,17 @@ _SECURITY_MAP = {
 }
 
 _MISSING_TEXT = {"", "none", "null", "unknown", "brak danych"}
+
+_CONDITION_VALUES = frozenset(_CONDITION_MAP.values())
+_BUILDING_TYPE_VALUES = frozenset(_BUILDING_TYPE_MAP.values())
+_MATERIAL_VALUES = frozenset(_MATERIAL_MAP.values())
+_HEATING_VALUES = frozenset(_HEATING_MAP.values())
+_OWNERSHIP_VALUES = frozenset(_OWNERSHIP_MAP.values())
+_WINDOWS_VALUES = frozenset({"plastic", "wood", "aluminium", "partially_new", "new"})
+_PARKING_VALUES = frozenset(
+    {"garage", "underground", "surface", "street", "guarded", "parking", "none"}
+)
+_SECURITY_VALUES = frozenset(_SECURITY_MAP.values())
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -380,6 +397,9 @@ def _parking(value: Any) -> str | None:
     normalized = normalize_text(text)
     if normalized in {"identyfikator", "unknown"}:
         return None
+    canonical = {token for token in normalized.split() if token in _PARKING_VALUES}
+    if canonical:
+        return "+".join(sorted(canonical))
     tokens: set[str] = set()
     for needle, token in (
         ("gara", "garage"),
@@ -408,6 +428,9 @@ def _security(value: Any) -> str | None:
     if text is None:
         return None
     normalized = normalize_text(text)
+    canonical = {token for token in _SECURITY_VALUES if normalize_text(token) in normalized}
+    if canonical:
+        return "+".join(sorted(canonical))
     tokens = {
         token for needle, token in _SECURITY_MAP.items() if normalize_text(needle) in normalized
     }
@@ -418,6 +441,68 @@ def _fenced(value: Any) -> bool | None:
     if isinstance(value, list):
         return True if value else None
     return _boolean(value)
+
+
+def _token_values(value: str | None, allowed: frozenset[str]) -> str | None:
+    if value is None:
+        return None
+    tokens = [token for token in value.split("+") if token in allowed]
+    return "+".join(sorted(tokens)) or None
+
+
+def normalize_extracted_attributes(values: Any) -> dict[str, Any]:
+    """Validate canonical attributes produced by the LLM lane.
+
+    Canonical ids and the Polish/English labels already known to the
+    deterministic maps are accepted; unknown values are dropped so the LLM
+    cannot invent database values.
+    """
+    payload = _dict(values)
+    result: dict[str, Any] = {}
+
+    condition = _condition(payload.get("condition"))
+    if condition in _CONDITION_VALUES:
+        result["condition"] = condition
+
+    building_type = _canonical(payload.get("building_type"), _BUILDING_TYPE_MAP)
+    if building_type in _BUILDING_TYPE_VALUES:
+        result["building_type"] = building_type
+
+    material = _canonical(payload.get("building_material"), _MATERIAL_MAP)
+    if material in _MATERIAL_VALUES:
+        result["building_material"] = material
+
+    heating = _heating(payload.get("heating"))
+    if heating in _HEATING_VALUES:
+        result["heating"] = heating
+
+    windows = _windows(payload.get("windows_type"))
+    if windows in _WINDOWS_VALUES:
+        result["windows_type"] = windows
+
+    ownership = _canonical(payload.get("ownership"), _OWNERSHIP_MAP)
+    if ownership in _OWNERSHIP_VALUES:
+        result["ownership"] = ownership
+
+    parking = _token_values(_parking(payload.get("parking")), _PARKING_VALUES)
+    if parking is not None:
+        result["parking"] = parking
+
+    security = _token_values(_security(payload.get("security")), _SECURITY_VALUES)
+    if security is not None:
+        result["security"] = security
+
+    for field in BOOLEAN_ATTRIBUTE_COLUMNS:
+        value = _boolean(payload.get(field))
+        if value is not None:
+            result[field] = value
+
+    return result
+
+
+def _extracted_values(extra: dict[str, Any]) -> dict[str, Any]:
+    payload = extra.get("extracted_attributes")
+    return payload if isinstance(payload, dict) else {}
 
 
 def _otodom(extra: dict[str, Any]) -> dict[str, Any]:
@@ -612,6 +697,25 @@ def _axiimmo(extra: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _okolica(extra: dict[str, Any]) -> dict[str, Any]:
+    """Map Okolica parameters, chips and text hints to canonical attributes."""
+    payload = _dict(extra.get("okolica"))
+    parameters = _dict(payload.get("parameters"))
+    features = payload.get("features")
+    parking = [
+        item
+        for item in (features if isinstance(features, list) else [])
+        if isinstance(item, str)
+        and ("parking" in normalize_text(item) or "gara" in normalize_text(item))
+    ]
+    return {
+        "condition": _get(parameters, "standard wnetrza"),
+        "building_type": _get(payload, "building_type"),
+        "heating": _get(payload, "heating"),
+        "parking": parking or None,
+    }
+
+
 def _direct(extra: dict[str, Any], source_id: str) -> dict[str, Any]:
     payload = extra.get(source_id)
     values = payload if isinstance(payload, dict) else {}
@@ -643,6 +747,8 @@ def _structured_values(listing: Listing) -> dict[str, Any]:
         return _nieruchomosciowi(extra)
     if source_id == "axiimmo":
         return _axiimmo(extra)
+    if source_id == "okolica":
+        return _okolica(extra)
     if source_id == "vilea":
         amenities = _dict(_dict(extra.get("vilea")).get("amenities"))
         return {"parking": _get(amenities, "Garaż/ parking")}
@@ -683,6 +789,10 @@ def _district(extra: dict[str, Any]) -> str | None:
 def normalize_attributes(listing: Listing, *, overwrite_attributes: bool = False) -> None:
     """Fill canonical columns from explicitly known structured source fields."""
     values = _structured_values(listing)
+    # The LLM lane only fills fields that no source (and no existing column) supplied.
+    for field, value in _extracted_values(listing.extra).items():
+        if values.get(field) is None and getattr(listing, field, None) is None:
+            values[field] = value
 
     def assign(field: str, value: Any) -> None:
         if value is not None and (overwrite_attributes or getattr(listing, field) is None):

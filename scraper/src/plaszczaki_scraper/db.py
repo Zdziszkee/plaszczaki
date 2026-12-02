@@ -572,6 +572,32 @@ def _listing_values(listing: Listing) -> dict[str, Any]:
     return values
 
 
+_ENRICHMENT_KEYS = (
+    "extracted_facts",
+    "extracted_facts_model",
+    "extracted_attributes",
+    "attribute_extraction",
+)
+
+
+def _preserve_enrichment(listing: Listing, row: sqlite3.Row) -> None:
+    """Keep cached LLM output when the offer text is unchanged."""
+    if row["title"] != listing.title or row["description"] != listing.description:
+        return
+    raw = row["extra"]
+    if not raw:
+        return
+    try:
+        old = json.loads(raw)
+    except json.JSONDecodeError:
+        return
+    if not isinstance(old, dict):
+        return
+    for key in _ENRICHMENT_KEYS:
+        if key in old and key not in listing.extra:
+            listing.extra[key] = old[key]
+
+
 def _attribute_row_values(row: sqlite3.Row) -> dict[str, Any]:
     values: dict[str, Any] = {}
     for column in ATTRIBUTE_COLUMNS:
@@ -1703,11 +1729,13 @@ class Database:
 
     def _upsert_one(self, listing: Listing) -> UpsertResult:
         now = _now_ms()
-        values = _listing_values(listing)
         row = self.conn.execute(
             "SELECT * FROM listing WHERE source_id = ? AND external_id = ?",
             (listing.source_id, listing.external_id),
         ).fetchone()
+        if row is not None:
+            _preserve_enrichment(listing, row)
+        values = _listing_values(listing)
 
         if row is None:
             columns = [*values, "first_seen_at", "last_seen_at"]

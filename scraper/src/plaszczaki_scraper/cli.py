@@ -322,10 +322,16 @@ def _parser() -> argparse.ArgumentParser:
 
     postprocess = subparsers.add_parser(
         "postprocess",
-        help="drain a bounded geocode batch, then extract pending facts",
+        help="drain bounded geocode, facts, parcel, plan and LLM batches",
     )
     postprocess.add_argument("--geocode-limit", type=int, default=50)
     postprocess.add_argument("--facts-limit", type=int, default=500)
+    postprocess.add_argument(
+        "--llm-limit",
+        type=int,
+        default=0,
+        help="maximum listings to enrich with the LLM as the last stage (0 disables)",
+    )
     postprocess.add_argument(
         "--parcels-limit",
         type=int,
@@ -1213,6 +1219,7 @@ def _cmd_postprocess(args: argparse.Namespace) -> int:
         or args.facts_limit < 0
         or args.parcels_limit < 0
         or args.plans_limit < 0
+        or args.llm_limit < 0
     ):
         raise ValueError("postprocess limits must be zero or positive")
     regions_config = load_regions_config()
@@ -1225,6 +1232,7 @@ def _cmd_postprocess(args: argparse.Namespace) -> int:
         "planWatch": None,
         "parcels": None,
         "plans": None,
+        "llm": None,
         "errors": {},
     }
     try:
@@ -1310,6 +1318,21 @@ def _cmd_postprocess(args: argparse.Namespace) -> int:
             except Exception as exc:
                 logger.exception("postprocess plans failed")
                 report["errors"]["plans"] = f"{type(exc).__name__}: {exc}"
+
+        # The LLM lane runs last: it only fills attributes the deterministic
+        # sources left empty, so it must see the final source payloads.
+        if args.llm_limit > 0:
+            try:
+                report["llm"] = enrich_listings(
+                    db,
+                    limit=args.llm_limit,
+                    dry_run=args.dry_run,
+                )
+            except LLMConfigError as exc:
+                report["llm"] = {"skipped": str(exc)}
+            except Exception as exc:
+                logger.exception("postprocess llm enrichment failed")
+                report["errors"]["llm"] = f"{type(exc).__name__}: {exc}"
     finally:
         store.close()
         db.close()

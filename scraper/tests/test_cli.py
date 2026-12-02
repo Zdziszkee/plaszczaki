@@ -226,3 +226,102 @@ def test_postprocess_rps_override_is_forwarded(
     assert cli._cmd_postprocess(args) == 0
     assert worker_options[0]["rps"] == 0.25
     capsys.readouterr()
+
+
+def test_postprocess_runs_llm_as_the_last_stage(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    events: list[tuple[str, int, bool]] = []
+
+    class FakeDatabase:
+        def verify_schema(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class FakeStore:
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(cli, "Database", lambda *_: FakeDatabase())
+    monkeypatch.setattr(cli, "GeocodeStore", lambda: FakeStore())
+
+    def fake_facts(*_: Any, **__: Any) -> dict[str, Any]:
+        events.append(("facts", 0, False))
+        return {"processed": 0}
+
+    monkeypatch.setattr(cli, "extract_facts_database", fake_facts)
+
+    def fake_llm(_db: Any, *, limit: int, dry_run: bool) -> dict[str, Any]:
+        events.append(("llm", limit, dry_run))
+        return {"processed": 1, "enriched": 1}
+
+    monkeypatch.setattr(cli, "enrich_listings", fake_llm)
+    args = _parser().parse_args(
+        [
+            "postprocess",
+            "--geocode-limit",
+            "0",
+            "--facts-limit",
+            "0",
+            "--parcels-limit",
+            "0",
+            "--plans-limit",
+            "0",
+            "--skip-plan-watch",
+            "--llm-limit",
+            "7",
+        ]
+    )
+
+    assert cli._cmd_postprocess(args) == 0
+    assert events == [("facts", 0, False), ("llm", 7, False)]
+    report = json.loads(capsys.readouterr().out)
+    assert report["llm"]["enriched"] == 1
+
+
+def test_postprocess_skips_llm_without_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class FakeDatabase:
+        def verify_schema(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class FakeStore:
+        def close(self) -> None:
+            pass
+
+    def fake_llm(*_: Any, **__: Any) -> dict[str, Any]:
+        raise cli.LLMConfigError("OPENCODE_API_KEY is not set")
+
+    monkeypatch.setattr(cli, "Database", lambda *_: FakeDatabase())
+    monkeypatch.setattr(cli, "GeocodeStore", lambda: FakeStore())
+    monkeypatch.setattr(cli, "extract_facts_database", lambda *_, **__: {})
+    monkeypatch.setattr(cli, "enrich_listings", fake_llm)
+    args = _parser().parse_args(
+        [
+            "postprocess",
+            "--geocode-limit",
+            "0",
+            "--facts-limit",
+            "0",
+            "--parcels-limit",
+            "0",
+            "--plans-limit",
+            "0",
+            "--skip-plan-watch",
+            "--llm-limit",
+            "5",
+        ]
+    )
+
+    assert cli._cmd_postprocess(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert "OPENCODE_API_KEY" in report["llm"]["skipped"]
+    assert "llm" not in report["errors"]

@@ -411,7 +411,7 @@ RCN and review timers: `plaszczaki-scraper.timer` runs
 lanes, plus other/national/stealth) every five minutes, `plaszczaki-full.timer` runs
 `run-all --newest --only-non-incremental` nightly for the sources the
 incremental lanes never poll, `plaszczaki-postprocess.timer` drains bounded
-geocode/fact batches, `plaszczaki-alerts.timer` evaluates new offers and sends
+geocode/fact batches and then runs the LLM attribute lane, `plaszczaki-alerts.timer` evaluates new offers and sends
 notifications, `plaszczaki-rcn.timer` runs the daily official RCN sync, and
 `plaszczaki-review.timer` runs the monthly parked-source review. There is no
 separate gdom unit. The scraper image installs Patchright Chromium for the

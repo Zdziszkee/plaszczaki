@@ -104,6 +104,8 @@ def test_parse_detail_fixture() -> None:
     assert detail.rooms == 2
     assert detail.floor == 3
     assert detail.build_year == 1945
+    assert detail.condition == "very_good"
+    assert detail.parking == "parking"
     assert detail.lat == 54.17716
     assert detail.lng == 15.57362
     assert detail.geo_source == "source"
@@ -130,6 +132,17 @@ def test_parse_detail_rent_fixture() -> None:
     assert detail.lat == 50.092694
     assert detail.lng == 19.919315
     assert detail.geo_source == "source"
+
+
+def test_parse_detail_infers_tenement_and_gas_heating() -> None:
+    html = (FIXTURES / "okolica" / "detail_tenement.html").read_text(encoding="utf-8")
+    detail = _adapter().parse_detail(html, _search_summary())
+
+    assert detail.title == "Historyczne centrum Krakowa i tajemniczy ogród"
+    assert detail.building_type == "tenement"
+    assert detail.heating == "gas"
+    assert detail.condition == "to_refresh"
+    assert detail.parking == "parking"
 
 
 def test_parse_detail_plot_fixture() -> None:

@@ -379,10 +379,16 @@ MPZP and POG are read from one `plansGroup: "ALL"` response per parcel.
 up new plans automatically. Use `parcels status` to inspect queue depth and
 coverage by land category and plan status.
 
-`llm enrich` extracts objective facts from public descriptions with any approved
-OpenCode Go `-free` model and caches them in `llm_job` under `extra.extracted_facts`.
+`llm enrich` extracts objective facts and missing canonical attributes from
+public descriptions with any approved OpenCode Go `-free` model and caches them
+in `llm_job`. Facts land in `extra.extracted_facts`; attributes validated against
+the deterministic maps land in `extra.extracted_attributes` and only fill
+columns the sources left empty. Each attempt is marked with the prompt version,
+so a row is not reprocessed until `PROMPT_VERSION` changes.
 It walks the free-model chain in order and moves to the next available `-free`
 model whenever one fails, stopping only when every free model has been tried.
+The same lane runs as the last postprocess stage when `postprocess` is called
+with `--llm-limit N` (the deploy quadlet uses `--llm-limit 50`).
 No model training is performed. Set `OPENCODE_API_KEY` to enable the command.
 
 The scraper does not send email and needs no SMTP configuration. Alerts and any

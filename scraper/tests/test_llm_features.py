@@ -163,3 +163,141 @@ def test_enrich_dry_run_makes_no_requests(monkeypatch, tmp_path: Path) -> None:
     assert calls == []
     assert report["enriched"] == 0
     assert report["dry_run"] is True
+
+
+def test_enrich_stores_validated_attributes_and_column_values(monkeypatch, tmp_path: Path) -> None:
+    db = _database(tmp_path)
+    db.upsert_listing(_listing("attributes"))
+    reply = json.dumps(
+        {
+            "charm": True,
+            "evidence": ["kamienica z 1900 roku"],
+            "attributes": {
+                "building_type": "kamienica",
+                "heating": "piec dwufunkcyjny",
+                "condition": "do odświeżenia",
+                "parking": ["garage", "underground"],
+                "balcony": True,
+                "elevator": False,
+                "made_up": "ignored",
+            },
+        }
+    )
+    _prepare(monkeypatch, [_model("first-free")], lambda _model: _chat_reply(reply))
+
+    report = llm_features.enrich_listings(db, limit=10)
+
+    assert report["enriched"] == 1
+    row = db.conn.execute(
+        """
+        SELECT building_type, heating, condition, parking, balcony, elevator, extra
+        FROM listing
+        """,
+    ).fetchone()
+    assert row["building_type"] == "tenement"
+    assert row["heating"] == "gas"
+    assert row["condition"] == "to_refresh"
+    assert row["parking"] == "garage+underground"
+    assert row["balcony"] == 1
+    assert row["elevator"] == 0
+    extra = json.loads(row["extra"])
+    assert extra["extracted_attributes"]["building_type"] == "tenement"
+    assert "made_up" not in extra["extracted_attributes"]
+    assert extra["attribute_extraction"]["version"] == llm_features.PROMPT_VERSION
+
+
+def test_enrich_never_overwrites_existing_attributes(monkeypatch, tmp_path: Path) -> None:
+    db = _database(tmp_path)
+    listing = _listing("keep")
+    listing.building_type = "block"
+    listing.heating = "district"
+    db.upsert_listing(listing)
+    reply = json.dumps(
+        {
+            "charm": None,
+            "evidence": [],
+            "attributes": {"building_type": "tenement", "heating": "gas"},
+        }
+    )
+    _prepare(monkeypatch, [_model("first-free")], lambda _model: _chat_reply(reply))
+
+    llm_features.enrich_listings(db, limit=10)
+
+    row = db.conn.execute("SELECT building_type, heating FROM listing").fetchone()
+    assert row["building_type"] == "block"
+    assert row["heating"] == "district"
+
+
+def test_enrich_marks_attempted_rows_so_they_are_not_reprocessed(
+    monkeypatch, tmp_path: Path
+) -> None:
+    db = _database(tmp_path)
+    db.upsert_listing(_listing("once"))
+    calls = _prepare(
+        monkeypatch,
+        [_model("first-free")],
+        lambda _model: _chat_reply('{"charm": null, "evidence": [], "attributes": {}}'),
+    )
+
+    first = llm_features.enrich_listings(db, limit=10)
+    second = llm_features.enrich_listings(db, limit=10)
+
+    assert first["enriched"] == 1
+    assert second["processed"] == 0
+    assert calls == ["first-free"]
+
+
+def test_enrich_targets_rows_with_facts_but_missing_attributes(monkeypatch, tmp_path: Path) -> None:
+    db = _database(tmp_path)
+    db.upsert_listing(_listing("facts-only"))
+    with db.conn:
+        db.conn.execute(
+            "UPDATE listing SET extra = ?",
+            (json.dumps({"extracted_facts": {"charm": None, "evidence": []}}),),
+        )
+    _prepare(
+        monkeypatch,
+        [_model("first-free")],
+        lambda _model: _chat_reply(
+            '{"charm": null, "evidence": [], "attributes": {"building_type": "tenement"}}'
+        ),
+    )
+
+    report = llm_features.enrich_listings(db, limit=10)
+
+    assert report["processed"] == 1
+    assert report["enriched"] == 1
+    row = db.conn.execute("SELECT building_type FROM listing").fetchone()
+    assert row["building_type"] == "tenement"
+
+
+def test_rescrape_preserves_llm_attributes_only_for_unchanged_text(
+    monkeypatch, tmp_path: Path
+) -> None:
+    db = _database(tmp_path)
+    db.upsert_listing(_listing("rescrape"))
+    _prepare(
+        monkeypatch,
+        [_model("first-free")],
+        lambda _model: _chat_reply(
+            '{"charm": null, "evidence": [], '
+            '"attributes": {"building_type": "tenement", "heating": "gas"}}'
+        ),
+    )
+    llm_features.enrich_listings(db, limit=10)
+
+    db.upsert_listing(_listing("rescrape"))
+
+    row = db.conn.execute("SELECT building_type, heating, extra FROM listing").fetchone()
+    assert row["building_type"] == "tenement"
+    assert row["heating"] == "gas"
+    assert json.loads(row["extra"])["extracted_attributes"]["building_type"] == "tenement"
+
+    changed = _listing("rescrape")
+    changed.description = "Nowy opis nieruchomości. " * 20
+    db.upsert_listing(changed)
+
+    row = db.conn.execute("SELECT building_type, heating, extra FROM listing").fetchone()
+    assert row["building_type"] is None
+    assert row["heating"] is None
+    assert "extracted_attributes" not in json.loads(row["extra"])

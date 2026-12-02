@@ -8,9 +8,12 @@ scope.  Listings outside the configured voivodeships are resolved by the runner
 from the city or the detail coordinates.
 
 The detail page carries the full description, the parameter list (price, area,
-rooms, floor, build year, market) and the exact coordinates on the map container
-(``div#map[data-lat][data-lng]``).  ``robots.txt`` disallows ``/pokoj/`` so the
-rooms category is intentionally not crawled.
+rooms, floor, build year, market), the "Dodatkowe" chip list (condition,
+parking, …) and the exact coordinates on the map container
+(``div#map[data-lat][data-lng]``).  The description is also mined for a
+conservative building-type hint ("kamienica") and heating hint ("piec
+dwufunkcyjny" → gas).  ``robots.txt`` disallows ``/pokoj/`` so the rooms
+category is intentionally not crawled.
 """
 
 from __future__ import annotations
@@ -74,6 +77,42 @@ _MARKETS: dict[str, Market] = {
 }
 
 _AREA_RE = re.compile(r"^(\d[\d\s\u00a0]*(?:[.,]\d+)?)\s*m2?$", re.IGNORECASE)
+_TENEMENT_RE = re.compile(r"\bkamienic")
+_GAS_HEATING_MARKERS = (
+    "piec dwufunkcyjny",
+    "piec gazowy",
+    "ogrzewanie gazowe",
+    "kotlownia gazowa",
+)
+_DISTRICT_HEATING_MARKERS = (
+    "ogrzewanie miejskie",
+    "co miejskie",
+    "siec miejska",
+    "z sieci miejskiej",
+)
+
+
+def _attribute_hints(
+    title: str | None,
+    description: str | None,
+) -> tuple[str | None, str | None]:
+    """Infer building type and heating from the offer text.
+
+    Okolica has no structured building fields, but the description names them
+    often enough ("kamienica", "piec dwufunkcyjny") for a conservative hint.
+    """
+    text = normalize_text(f"{title or ''} {description or ''}")
+    building_type = "kamienica" if _TENEMENT_RE.search(text) else None
+    heating = None
+    if any(marker in text for marker in _GAS_HEATING_MARKERS):
+        heating = "gazowe"
+    elif any(marker in text for marker in _DISTRICT_HEATING_MARKERS):
+        heating = "miejskie"
+    elif "ogrzewanie elektryczne" in text:
+        heating = "elektryczne"
+    elif "pompa ciepla" in text:
+        heating = "pompa ciepla"
+    return building_type, heating
 
 
 def _squash(value: str | None) -> str:
@@ -202,6 +241,10 @@ class OkolicaAdapter(BaseAdapter):
         )
         if not description:
             description = summary.description
+        description = strip_html(description)
+        building_type_hint, heating_hint = _attribute_hints(title, description)
+        if property_type not in {"flat", "house"}:
+            building_type_hint, heating_hint = None, None
 
         price = parse_price(header_price) or (prices[0] if prices else None)
         price_per_m2 = prices[1] if len(prices) > 1 else summary.price_per_m2_pln
@@ -227,13 +270,16 @@ class OkolicaAdapter(BaseAdapter):
         extra = dict(summary.extra)
         extra["okolica"] = {
             "parameters": params,
+            "features": self._features(tree),
+            "building_type": building_type_hint,
+            "heating": heating_hint,
             "identifier": self._identifier(tree) or summary.external_id,
         }
 
         return replace(
             summary,
             title=title or summary.title,
-            description=strip_html(description),
+            description=description,
             offer_type=offer_type,
             property_type=property_type,
             market=market or summary.market,
@@ -352,6 +398,19 @@ class OkolicaAdapter(BaseAdapter):
                 ]
                 prices = [price for price in parsed if price is not None]
         return values, prices
+
+    @staticmethod
+    def _features(tree: lxml_html.HtmlElement) -> list[str]:
+        """Return the "Dodatkowe" chip list (Piwnica, Miejsce parkingowe, …)."""
+        features: list[str] = []
+        for node in tree.xpath(
+            '//div[contains(@class, "params")][contains(@class, "default-params")]'
+            '//ul[contains(@class, "list")]/li',
+        ):
+            text = _squash(node.text_content())
+            if text and text not in features:
+                features.append(text)
+        return features
 
     @staticmethod
     def _identifier(tree: lxml_html.HtmlElement) -> str | None:

@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 
+from plaszczaki_scraper.attributes import normalize_extracted_attributes
 from plaszczaki_scraper.facts import extract_facts_database
 from plaszczaki_scraper.llm import (
     LLMConfigError,
@@ -27,7 +28,7 @@ from plaszczaki_scraper.llm import (
     free_models,
 )
 
-PROMPT_VERSION = "facts-v1"
+PROMPT_VERSION = "facts-v2"
 
 FEATURE_SYSTEM_PROMPT = """You extract objective facts from a public Polish real-estate listing.
 Return exactly one JSON object and nothing else. Use true only when explicitly
@@ -38,7 +39,26 @@ when unknown. Never guess. Schema:
   "new_windows": true|false|null,
   "charm": true|false|null,
   "building_plot": true|false|null,
-  "evidence": ["short Polish quote 1", "short Polish quote 2"]
+  "evidence": ["short Polish quote 1", "short Polish quote 2"],
+  "attributes": {
+    "condition": "to_finish|to_renovate|to_refresh|move_in_ready|shell_closed|shell_open|developer|very_good|good|high_standard|very_high_standard"|null,
+    "building_type": "block|apartment_building|tenement|detached_house|semi_detached_house|row_house|office_building|warehouse|shopping_centre|other"|null,
+    "building_material": "brick|concrete|aerated_concrete|prefabricated_concrete|reinforced_concrete|silicate|cellular_concrete|wood|mixed|other"|null,
+    "heating": "district|gas|electric|own_boiler_room|heat_pump|solid_fuel_stove|coal|other"|null,
+    "windows_type": "plastic|wood|aluminium|partially_new|new"|null,
+    "ownership": "full_ownership|limited_ownership|share|usufruct|cooperative"|null,
+    "parking": ["garage","underground","surface","street","guarded","parking","none"]|null,
+    "security": ["intercom","monitoring","security_doors","gated_area","alarm","security_shutters","window_grilles","security_guard","24_7","unspecified"]|null,
+    "elevator": true|false|null,
+    "balcony": true|false|null,
+    "terrace": true|false|null,
+    "garden": true|false|null,
+    "furnished": true|false|null,
+    "pets_allowed": true|false|null,
+    "air_conditioning": true|false|null,
+    "internet": true|false|null,
+    "fenced": true|false|null
+  }
 }
 Charm means original/old character: pre-war tenement, original details,
 traditional wooden/brick house, or similar. High ceilings alone are not charm.
@@ -46,7 +66,10 @@ Do not mark charm merely
 because the listing uses marketing words like 'premium' or 'modern'.
 building_plot means MPZP/WZ, building-land designation, utilities and a
 realistic right to build, not an agricultural/forest/recreational plot. Evidence
-quotes must come from the text."""
+quotes must come from the text.
+For attributes use only values explicitly stated in the text. Never infer
+building type, heating or amenities from the price, location or marketing tone.
+Use null when the text does not state the attribute."""
 
 
 def _now_ms() -> int:
@@ -153,6 +176,13 @@ def _validate_features(payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _validate_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "facts": _validate_features(payload),
+        "attributes": normalize_extracted_attributes(payload.get("attributes")),
+    }
+
+
 def _extract_with_chain(
     db: Any,
     *,
@@ -182,7 +212,7 @@ def _extract_with_chain(
                 max_tokens=700,
                 timeout=90.0,
             )
-            payload = _validate_features(_parse_object(_response_content(response)))
+            payload = _validate_payload(_parse_object(_response_content(response)))
         except (RuntimeError, ValueError, httpx.HTTPError) as exc:
             errors.append(f"{candidate}: {exc}")
             index += 1
@@ -207,7 +237,7 @@ def enrich_listings(
     dry_run: bool = False,
     property_types: tuple[str, ...] = ("flat", "house", "plot"),
 ) -> dict[str, Any]:
-    """Extract objective listing facts from descriptions using an approved free model."""
+    """Extract listing facts and missing attributes with an approved free model."""
     if not api_key():
         raise LLMConfigError("OPENCODE_API_KEY is not set; LLM enrichment is unavailable")
     models = _job_models()
@@ -218,11 +248,36 @@ def enrich_listings(
         SELECT * FROM listing
         WHERE property_type IN ({placeholders})
           AND length(coalesce(description, '')) >= 80
-          AND coalesce(json_extract(extra, '$.extracted_facts'), '') = ''
+          AND (
+            coalesce(json_extract(extra, '$.extracted_facts'), '') = ''
+            OR (
+              property_type IN ('flat', 'house', 'commercial')
+              AND coalesce(json_extract(extra, '$.attribute_extraction.version'), '') != ?
+              AND (
+                condition IS NULL
+                OR building_type IS NULL
+                OR building_material IS NULL
+                OR heating IS NULL
+                OR windows_type IS NULL
+                OR ownership IS NULL
+                OR parking IS NULL
+                OR security IS NULL
+                OR elevator IS NULL
+                OR balcony IS NULL
+                OR terrace IS NULL
+                OR garden IS NULL
+                OR furnished IS NULL
+                OR pets_allowed IS NULL
+                OR air_conditioning IS NULL
+                OR internet IS NULL
+                OR fenced IS NULL
+              )
+            )
+          )
         ORDER BY first_seen_at DESC
         LIMIT ?
         """.format(placeholders=",".join("?" for _ in property_types)),
-        (*property_types, limit),
+        (*property_types, PROMPT_VERSION, limit),
     ).fetchall()
     report: dict[str, Any] = {
         "processed": 0,
@@ -280,16 +335,24 @@ def enrich_listings(
             report["model"] = model
         if dry_run:
             continue
+        facts = payload.get("facts")
+        if not isinstance(facts, dict):
+            facts = _validate_features(payload)
+        attributes = payload.get("attributes")
+        if not isinstance(attributes, dict):
+            attributes = {}
         extra = json.loads(row["extra"]) if row["extra"] else {}
         if not isinstance(extra, dict):
             extra = {}
-        extra["extracted_facts"] = payload
+        extra["extracted_facts"] = facts
         extra["extracted_facts_model"] = model
-        with db.conn:
-            db.conn.execute(
-                "UPDATE listing SET extra = ? WHERE id = ?",
-                (_json(extra), int(row["id"])),
-            )
+        extra["extracted_attributes"] = attributes
+        extra["attribute_extraction"] = {"version": PROMPT_VERSION, "model": model}
+        listing = db.get_listing(source_id, str(row["external_id"]))
+        if listing is None:
+            continue
+        listing.extra = extra
+        db.update_listing_backfill(listing, include_extra=True)
         changed_ids.append(int(row["id"]))
         report["enriched"] += 1
     if changed_ids and not dry_run:
