@@ -286,6 +286,21 @@ def select_act_types(types: Iterable[FeatureType], kind: str) -> list[FeatureTyp
         if includes:
             selected.append(feature_type)
 
+    if not selected:
+        # Some geoportal2 gminas name their only plan layer ``ewns:plan`` (or
+        # ``ewns:studium``), without the MPZP/POG tokens used above.
+        fallback_tokens = {
+            "mpzp": ("plan",),
+            "pog": ("plan ogolny", "plan ogólny", "pog"),
+            "suikzp": ("studium",),
+        }[kind]
+        selected = [
+            feature_type
+            for feature_type in types
+            if any(token in feature_type.name.casefold() for token in fallback_tokens)
+            and not any(token in feature_type.name.casefold() for token in _EXCLUDED_ACT_TOKENS)
+        ]
+
     # A bare ``mpzp``/``pog`` layer is usually a geometry boundary, not the
     # act attribute table. Prefer the explicit act layers when they exist, but
     # keep the bare layer for providers that publish nothing else.

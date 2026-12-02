@@ -495,7 +495,8 @@ def gmina_sources(
     lookup_teryt = krakow_plan_teryt(teryt)
     # Curated, live-verified services come first: the generated registry may
     # list a stale or broken URL (http timeouts, invalid certificates).
-    for extra in extra_sources_for(_extra_sources(), lookup_teryt, kind):
+    extras = extra_sources_for(_extra_sources(), lookup_teryt, kind)
+    for extra in extras:
         key = (extra.service, extra.url.rstrip("/"))
         if key in seen:
             continue
@@ -509,10 +510,15 @@ def gmina_sources(
                 adapter=extra.adapter,
             )
         )
+    # A curated endpoint replaces the generated one for the same service: the
+    # generated URL may be the stale http/timeout variant of the same service.
+    replaced_services = {extra.service for extra in extras}
     for source in plan_config.sources.values():
         if source.teryt_gmina != lookup_teryt or source.kind != kind:
             continue
         for service in ("wfs", "wms"):
+            if service in replaced_services:
+                continue
             for url in source.services.get(service, ()):
                 key = (service, url.rstrip("/"))
                 if key in seen:
