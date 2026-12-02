@@ -211,7 +211,7 @@ def _parse_defaults(raw: Any) -> PlanDefaults:
         rps=_positive_number(raw.get("rps", 1.0), "defaults.rps"),
         refresh_minutes=_positive_int(raw.get("refresh_minutes", 1440), "defaults.refresh_minutes"),
         timeout_seconds=_positive_number(
-            raw.get("timeout_seconds", 60.0), "defaults.timeout_seconds"
+            raw.get("timeout_seconds", 25.0), "defaults.timeout_seconds"
         ),
     )
 

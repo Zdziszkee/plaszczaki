@@ -485,6 +485,12 @@ def _parser() -> argparse.ArgumentParser:
         help="resolve MPZP/POG documents for plot listings into listing_plan",
     )
     plans_refresh.add_argument("--limit", type=int, default=None)
+    plans_refresh.add_argument(
+        "--workers",
+        type=int,
+        default=8,
+        help="parallel gmina/parcel workers (default 8)",
+    )
     plans_refresh.add_argument("--dry-run", action="store_true")
     plans_refresh.add_argument("--config", type=Path, help="path to plans.json")
     plans_refresh.add_argument(
@@ -1569,6 +1575,7 @@ def _cmd_plans(args: argparse.Namespace) -> int:
                     limit=args.limit,
                     dry_run=args.dry_run,
                     overrides=overrides,
+                    workers=args.workers,
                 )
         finally:
             store.close()

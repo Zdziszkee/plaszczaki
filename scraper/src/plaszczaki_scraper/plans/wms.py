@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import httpx
 from lxml import etree, html  # ty: ignore[missing-module-member]
@@ -80,18 +80,22 @@ def resolve_wms_plans(
     timeout: float = DEFAULT_TIMEOUT,
     provider: str = "wms",
     diagnostics: list[PlanSourceDiagnostic] | None = None,
+    cache: Any = None,
 ) -> list[PlanAct]:
     """Return plan acts whose layer attributes can be read at one point.
 
     ``kind`` is carried through to :class:`PlanAct`; the WMS itself does not
     distinguish MPZP from POG. The function is intentionally forgiving: a
     broken endpoint yields ``[]`` and an ``error`` diagnostic instead of
-    aborting a multi-source backfill.
+    aborting a multi-source backfill. ``cache`` is an optional
+    :class:`~plaszczaki_scraper.plans.generic_wfs.CapabilitiesCache`; WMS
+    capabilities are large and change rarely, so a shared cache avoids
+    re-downloading them for every listing in a gmina.
     """
     sink = diagnostics if diagnostics is not None else []
 
     try:
-        version, layers, crs = _fetch_capabilities(client, wms_url, timeout=timeout)
+        version, layers, crs = _fetch_capabilities(client, wms_url, timeout=timeout, cache=cache)
     except Exception as exc:
         reason = _short_error(exc)
         logger.warning("WMS capabilities failed for %s: %s", wms_url, reason)
@@ -194,20 +198,30 @@ def _fetch_capabilities(
     wms_url: str,
     *,
     timeout: float,
+    cache: Any = None,
 ) -> tuple[str, tuple[tuple[str, str], ...], str]:
-    response = request_with_tls_fallback(
-        client,
-        "GET",
-        wms_url,
-        params={"SERVICE": "WMS", "REQUEST": "GetCapabilities"},
-        headers={
-            "User-Agent": user_agent(),
-            "Accept": "text/xml, application/xml;q=0.9, */*;q=0.1",
-        },
-        timeout=timeout,
-    )
-    response.raise_for_status()
-    root = etree.fromstring(response.content)
+    payload = cache.get(wms_url) if cache is not None else None
+    if payload is None:
+        response = request_with_tls_fallback(
+            client,
+            "GET",
+            wms_url,
+            params={"SERVICE": "WMS", "REQUEST": "GetCapabilities"},
+            headers={
+                "User-Agent": user_agent(),
+                "Accept": "text/xml, application/xml;q=0.9, */*;q=0.1",
+            },
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        payload = response.content
+        if cache is not None and payload.strip():
+            cache.put(wms_url, payload)
+    return _parse_capabilities(payload)
+
+
+def _parse_capabilities(payload: bytes) -> tuple[str, tuple[tuple[str, str], ...], str]:
+    root = etree.fromstring(payload)
     version = (root.get("version") or "1.3.0").strip()
     layers: dict[str, str] = {}
     crs_values: list[str] = []

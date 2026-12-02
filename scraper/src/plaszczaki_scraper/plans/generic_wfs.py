@@ -26,7 +26,6 @@ from typing import Literal, cast
 import httpx
 from lxml import etree  # ty: ignore[missing-module-member]
 
-from plaszczaki_scraper.config import repo_root
 from plaszczaki_scraper.http import user_agent
 from plaszczaki_scraper.plans.gison import (
     BBox,
@@ -39,6 +38,7 @@ from plaszczaki_scraper.plans.gison import (
 from plaszczaki_scraper.plans.gison import PlanKind as GisonPlanKind
 from plaszczaki_scraper.plans.http import request_with_tls_fallback
 from plaszczaki_scraper.ratelimit import HostRateLimiter
+from plaszczaki_scraper.robots import default_cache_dir
 
 logger = logging.getLogger(__name__)
 
@@ -111,8 +111,12 @@ class FeatureType:
 
 
 def default_capabilities_cache_dir() -> Path:
-    """Return the on-disk capabilities cache directory."""
-    return repo_root() / "data" / "cache" / "plans"
+    """Return the on-disk capabilities cache directory.
+
+    ``PLASZCZAKI_CACHE_DIR`` wins, which keeps the container cache on its
+    writable volume instead of the read-only image checkout.
+    """
+    return default_cache_dir() / "plans"
 
 
 class CapabilitiesCache:
@@ -123,8 +127,9 @@ class CapabilitiesCache:
     responses between runs.
     """
 
-    def __init__(self, cache_dir: Path | None = None) -> None:
+    def __init__(self, cache_dir: Path | None = None, *, prefix: str = "wfs") -> None:
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
+        self.prefix = prefix
         self._memory: dict[str, bytes] = {}
         self._lock = threading.Lock()
 
@@ -169,7 +174,7 @@ class CapabilitiesCache:
         if self.cache_dir is None:  # pragma: no cover - guarded by callers
             raise RuntimeError("disk cache is disabled")
         digest = hashlib.sha256(wfs_url.encode("utf-8")).hexdigest()
-        return self.cache_dir / f"wfs-{digest}.xml"
+        return self.cache_dir / f"{self.prefix}-{digest}.xml"
 
 
 def fetch_capabilities(

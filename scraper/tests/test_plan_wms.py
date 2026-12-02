@@ -300,3 +300,33 @@ def test_unknown_crs_falls_back_to_3857() -> None:
 
     assert acts
     assert captured[0]["CRS"] == "EPSG:3857"
+
+
+def test_capabilities_are_cached_between_calls() -> None:
+    from plaszczaki_scraper.plans.generic_wfs import CapabilitiesCache
+
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.params.get("REQUEST") == "GetCapabilities":
+            return httpx.Response(200, text=CAPABILITIES_130, headers={"content-type": "text/xml"})
+        return httpx.Response(200, text=GFI_XML, headers={"content-type": "text/xml"})
+
+    cache = CapabilitiesCache(cache_dir=None, prefix="wms")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        for _ in range(2):
+            acts = resolve_wms_plans(
+                client,
+                WMS_URL,
+                lat=50.135,
+                lng=19.633,
+                kind="mpzp",
+                cache=cache,
+            )
+            assert acts
+
+    capability_calls = [
+        request for request in requests if request.url.params.get("REQUEST") == "GetCapabilities"
+    ]
+    assert len(capability_calls) == 1

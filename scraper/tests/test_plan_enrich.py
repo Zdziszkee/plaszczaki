@@ -628,6 +628,7 @@ def test_wms_is_used_when_no_wfs_source(monkeypatch: pytest.MonkeyPatch) -> None
         timeout: float = 30,
         provider: str = "wms",
         diagnostics: list[PlanSourceDiagnostic] | None = None,
+        cache: Any = None,
     ) -> list[PlanAct]:
         calls.append((url, kind, provider))
         assert lat == pytest.approx(50.135)
@@ -1361,3 +1362,82 @@ def test_build_plan_coverage_includes_source_matrix() -> None:
     assert mpzp["services"]["wfs"] == 1
     assert mpzp["services"]["wms"] == 1
     assert pog["adapter"] == "igeomap-wfs"
+
+
+def test_refresh_plans_resolves_one_parcel_once_for_parallel_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def fake_resolve(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        listing = args[3]
+        calls.append(str(listing.parcel_id))
+        return [plan_row()]
+
+    monkeypatch.setattr(enrich, "resolve_listing_plans", fake_resolve)
+    with database(tmp_path) as db:
+        for lat, lng in ((50.135, 19.633), (50.136, 19.634)):
+            db.conn.execute(
+                "INSERT INTO listing (property_type, parcel_id, lat, lng) VALUES ('plot', ?, ?, ?)",
+                (KRZESZOWICE_PARCEL, lat, lng),
+            )
+        db.conn.commit()
+
+        report = refresh_plans(
+            db,
+            None,
+            FakeParcelClient(),
+            plan_config(plan_source(kind="mpzp")),
+            build_parcel_config(),
+            limit=10,
+            now=1_700_000_000_000,
+            overrides={},
+            workers=4,
+        )
+
+        assert calls == [KRZESZOWICE_PARCEL]
+        assert report["groups"] == 1
+        assert report["workers"] == 4
+        assert report["processed"] == 2
+        assert report["rows"] == 2
+        counts = {
+            int(row["listing_id"]): int(row["n"])
+            for row in db.conn.execute(
+                "SELECT listing_id, count(*) AS n FROM listing_plan GROUP BY listing_id"
+            ).fetchall()
+        }
+        assert sorted(counts.values()) == [1, 1]
+
+
+def test_refresh_plans_parallel_handles_distinct_parcels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def fake_resolve(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        calls.append(str(args[3].parcel_id))
+        return []
+
+    monkeypatch.setattr(enrich, "resolve_listing_plans", fake_resolve)
+    with database(tmp_path) as db:
+        db.conn.executemany(
+            "INSERT INTO listing (property_type, parcel_id, lat, lng) VALUES ('plot', ?, 50.1, 19.6)",
+            [(KRZESZOWICE_PARCEL,), ("120606_4.0020.99/1",)],
+        )
+        db.conn.commit()
+
+        report = refresh_plans(
+            db,
+            None,
+            FakeParcelClient(),
+            plan_config(plan_source(kind="mpzp")),
+            build_parcel_config(),
+            limit=10,
+            now=1_700_000_000_000,
+            overrides={},
+            workers=4,
+        )
+
+    assert sorted(calls) == sorted([KRZESZOWICE_PARCEL, "120606_4.0020.99/1"])
+    assert report["groups"] == 2
+    assert report["processed"] == 2

@@ -34,8 +34,10 @@ import importlib
 import json
 import logging
 import re
+import threading
 import time
 from collections import Counter
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -51,6 +53,7 @@ from plaszczaki_scraper.parcels.plans import (
     PlansObservation,
     lookup_plans,
 )
+from plaszczaki_scraper.parcels.store import ParcelStore
 from plaszczaki_scraper.plans.bip import (
     BipPlanLink,
     BipSource,
@@ -64,6 +67,10 @@ from plaszczaki_scraper.plans.config import (
     PLAN_SERVICES,
     PlanSourcesConfig,
 )
+from plaszczaki_scraper.plans.generic_wfs import (
+    CapabilitiesCache,
+    default_capabilities_cache_dir,
+)
 from plaszczaki_scraper.plans.gison import (
     DEFAULT_RADIUS_M,
     PlanAct,
@@ -73,10 +80,48 @@ from plaszczaki_scraper.plans.gison import (
 )
 from plaszczaki_scraper.plans.gison import resolve_plans as gison_resolve_plans
 from plaszczaki_scraper.plans.gison import resolve_zones as gison_resolve_zones
+from plaszczaki_scraper.plans.service_cache import ServiceFailureCache
 from plaszczaki_scraper.plans.wms import PlanSourceDiagnostic, resolve_wms_plans
 from plaszczaki_scraper.ratelimit import HostRateLimiter
 
 logger = logging.getLogger(__name__)
+
+#: Shared capabilities caches. A gmina has many listings, so caching the WFS
+#: and WMS capabilities on disk removes one large download per listing.
+_CAPABILITIES_CACHE: CapabilitiesCache | None = None
+_WMS_CAPABILITIES_CACHE: CapabilitiesCache | None = None
+_SERVICE_FAILURES: ServiceFailureCache | None = None
+_CACHE_LOCK = threading.Lock()
+
+#: Browser rendering is heavy; keep only a couple of pages in flight.
+_BIP_RENDER_SEMAPHORE = threading.Semaphore(2)
+
+
+def _capabilities_cache() -> CapabilitiesCache:
+    global _CAPABILITIES_CACHE
+    with _CACHE_LOCK:
+        if _CAPABILITIES_CACHE is None:
+            _CAPABILITIES_CACHE = CapabilitiesCache(default_capabilities_cache_dir())
+        return _CAPABILITIES_CACHE
+
+
+def _wms_capabilities_cache() -> CapabilitiesCache:
+    global _WMS_CAPABILITIES_CACHE
+    with _CACHE_LOCK:
+        if _WMS_CAPABILITIES_CACHE is None:
+            _WMS_CAPABILITIES_CACHE = CapabilitiesCache(
+                default_capabilities_cache_dir(), prefix="wms"
+            )
+        return _WMS_CAPABILITIES_CACHE
+
+
+def _service_failure_cache() -> ServiceFailureCache:
+    global _SERVICE_FAILURES
+    with _CACHE_LOCK:
+        if _SERVICE_FAILURES is None:
+            _SERVICE_FAILURES = ServiceFailureCache()
+        return _SERVICE_FAILURES
+
 
 PLAN_OVERRIDES_RELATIVE_PATH = Path("config") / "plan_overrides.json"
 
@@ -633,13 +678,23 @@ def _discover_bip_source(
                 logger.debug("ignoring malformed BIP cache entry for %s", source.url)
 
     try:
-        discovery = discover_bip(
-            client,
-            source,
-            timeout=timeout,
-            limiter=limiter,
-            rps=rps,
-        )
+        if getattr(source, "render", False):
+            with _BIP_RENDER_SEMAPHORE:
+                discovery = discover_bip(
+                    client,
+                    source,
+                    timeout=timeout,
+                    limiter=limiter,
+                    rps=rps,
+                )
+        else:
+            discovery = discover_bip(
+                client,
+                source,
+                timeout=timeout,
+                limiter=limiter,
+                rps=rps,
+            )
     except Exception as exc:
         diagnostic = PlanSourceDiagnostic(BIP_SOURCE, source.url, "error", _short_error(exc))
         if store is not None:
@@ -666,7 +721,7 @@ def _discover_bip_source(
                 "links": [asdict(link) for link in links],
                 "diagnostic": asdict(diagnostic),
             },
-            86400,
+            7 * 86400 if status != "error" else 86400,
         )
     return links, diagnostic
 
@@ -715,6 +770,7 @@ def _zones_for_point(
                         ref.url,
                         bbox_3857=bbox_3857,
                         limit=200,
+                        cache=_capabilities_cache(),
                         limiter=limiter,
                         rps=rps,
                         timeout=timeout,
@@ -1021,6 +1077,10 @@ def _resolve_wfs_source(
     timeout: float,
 ) -> tuple[list[PlanAct], bool, str]:
     """Try the generic WFS first, then the GISon-compatible MapServer path."""
+    failures = _service_failure_cache()
+    known = failures.get(ref.url)
+    if known is not None:
+        return [], False, f"skipped after recent failure: {known.reason}"
     errors: list[str] = []
     answered = False
     generic = generic_wfs
@@ -1033,6 +1093,7 @@ def _resolve_wfs_source(
                     bbox_3857=bbox_3857,
                     kind=kind,
                     limit=100,
+                    cache=_capabilities_cache(),
                     limiter=limiter,
                     rps=rps,
                     timeout=timeout,
@@ -1044,7 +1105,10 @@ def _resolve_wfs_source(
         else:
             answered = True
             if acts:
+                failures.clear(ref.url)
                 return acts, True, "vector WFS"
+    if answered:
+        failures.clear(ref.url)
     if kind not in _WFS_ACT_KINDS:
         return [], answered, "; ".join(errors) or "unsupported WFS plan kind"
     try:
@@ -1062,8 +1126,11 @@ def _resolve_wfs_source(
     except Exception as exc:
         errors.append(f"gison: {_short_error(exc)}")
         logger.warning("GISon WFS lookup failed for %s", ref.url, exc_info=True)
+        if not answered:
+            failures.record(ref.url, "; ".join(errors))
         return [], answered, "; ".join(errors)
     if acts:
+        failures.clear(ref.url)
         return acts, True, "vector WFS (GISon fallback)"
     return [], True, "no matching act"
 
@@ -1079,6 +1146,20 @@ def _resolve_wms_source(
     limiter: HostRateLimiter | None,
     rps: float | None,
 ) -> tuple[list[PlanAct], list[PlanSourceDiagnostic]]:
+    failures = _service_failure_cache()
+    known = failures.get(ref.url)
+    if known is not None:
+        return (
+            [],
+            [
+                PlanSourceDiagnostic(
+                    ref.provider,
+                    ref.url,
+                    "error",
+                    f"skipped after recent failure: {known.reason}",
+                )
+            ],
+        )
     if limiter is not None:
         limiter.wait(ref.url, rps)
     diagnostics: list[PlanSourceDiagnostic] = []
@@ -1091,7 +1172,13 @@ def _resolve_wms_source(
         timeout=timeout,
         provider=ref.provider,
         diagnostics=diagnostics,
+        cache=_wms_capabilities_cache(),
     )
+    status = diagnostics[-1].status if diagnostics else None
+    if status == "error":
+        failures.record(ref.url, diagnostics[-1].reason)
+    elif status is not None:
+        failures.clear(ref.url)
     return acts, diagnostics
 
 
@@ -1392,6 +1479,39 @@ def build_plan_coverage(
     return {"sources": sources, "database": database}
 
 
+_WORKER_STORES: list[ParcelStore] = []
+_WORKER_STATE = threading.local()
+
+
+def _worker_store(store: Any) -> Any:
+    """Return a ``ParcelStore`` owned by the calling worker thread.
+
+    ``sqlite3`` connections are bound to their creating thread, so each worker
+    opens its own connection to the shared WAL database.
+    """
+    if store is None:
+        return None
+    existing = getattr(_WORKER_STATE, "store", None)
+    if isinstance(existing, ParcelStore):
+        return existing
+    created = ParcelStore()
+    _WORKER_STATE.store = created
+    with _CACHE_LOCK:
+        _WORKER_STORES.append(created)
+    return created
+
+
+def _close_worker_stores() -> None:
+    with _CACHE_LOCK:
+        stores = list(_WORKER_STORES)
+        _WORKER_STORES.clear()
+    for created in stores:
+        try:
+            created.close()
+        except Exception:  # pragma: no cover - best effort cleanup
+            logger.debug("could not close a worker parcel store", exc_info=True)
+
+
 def refresh_plans(
     db: Any,
     store: Any,
@@ -1404,6 +1524,7 @@ def refresh_plans(
     now: int | None = None,
     overrides: dict[str, tuple[PlanOverride, ...]] | None = None,
     wfs_client: httpx.Client | None = None,
+    workers: int = 1,
 ) -> dict[str, Any]:
     """Write ``listing_plan`` rows for stale plot listings.
 
@@ -1411,6 +1532,11 @@ def refresh_plans(
     whose newest observation is older than the configured plan TTL. Parcels
     listed in ``plan_overrides.json`` are always refreshed so an operator edit
     takes effect without waiting for the TTL.
+
+    ``workers`` runs the network-bound resolution in parallel. Listings that
+    share a parcel are resolved once and the rows are copied to every listing,
+    and the capabilities / negative caches turn repeated gmina lookups into
+    cache hits. Database writes stay on the calling thread.
     """
     current = _ms_now() if now is None else now
     resolved_overrides = load_plan_overrides() if overrides is None else overrides
@@ -1448,31 +1574,82 @@ def refresh_plans(
     limiter = HostRateLimiter(plan_config.defaults.rps)
     bip_sources = _load_bip_sources_safe()
     diagnostic_counts: Counter[tuple[str, str]] = Counter()
+
+    # Listings that share a parcel share the plan answer, so resolve it once
+    # per parcel and copy the rows to every listing of that parcel.
+    groups: dict[str, list[Any]] = {}
     for row in candidates:
-        listing = _candidate_from_row(row)
+        groups.setdefault(str(row["parcel_id"]), []).append(row)
+    worker_count = max(1, min(int(workers), 32))
+    report["groups"] = len(groups)
+    report["workers"] = worker_count
+
+    def resolve_group(
+        rows_in_group: list[Any],
+    ) -> tuple[list[dict[str, Any]], list[PlanSourceDiagnostic]]:
+        listing = _candidate_from_row(rows_in_group[0])
         local: list[PlanSourceDiagnostic] = []
-        try:
-            rows = resolve_listing_plans(
-                plan_config,
-                parcel_config,
-                client,
-                listing,
-                current,
-                overrides=resolved_overrides,
-                store=store,
-                wfs_client=http,
-                limiter=limiter,
-                diagnostics=local,
-                bip_sources=bip_sources,
-            )
-        except Exception as exc:
-            report["failed"] += 1
-            report["errors"][type(exc).__name__] = str(exc)[:200]
-            _count_diagnostics(diagnostic_counts, local)
-            continue
+        resolved = resolve_listing_plans(
+            plan_config,
+            parcel_config,
+            client,
+            listing,
+            current,
+            overrides=resolved_overrides,
+            store=store if worker_count == 1 else _worker_store(store),
+            wfs_client=http,
+            limiter=limiter,
+            diagnostics=local,
+            bip_sources=bip_sources,
+        )
+        return resolved, local
+
+    def write_group(rows_in_group: list[Any], resolved: list[dict[str, Any]]) -> int:
+        written = 0
+        for row in rows_in_group:
+            written += db.replace_listing_plans(int(row["id"]), resolved, now=current)
+        return written
+
+    def tally(
+        rows_in_group: list[Any], resolved: list[dict[str, Any]], local: list[PlanSourceDiagnostic]
+    ) -> None:
         _count_diagnostics(diagnostic_counts, local)
-        report["processed"] += 1
-        report["rows"] += db.replace_listing_plans(listing.listing_id, rows, now=current)
+        report["processed"] += len(rows_in_group)
+        report["rows"] += write_group(rows_in_group, resolved)
+
+    def tally_failure(
+        rows_in_group: list[Any], exc: Exception, local: list[PlanSourceDiagnostic]
+    ) -> None:
+        _count_diagnostics(diagnostic_counts, local)
+        report["failed"] += len(rows_in_group)
+        report["errors"][type(exc).__name__] = str(exc)[:200]
+
+    if worker_count == 1:
+        for rows_in_group in groups.values():
+            try:
+                resolved, local = resolve_group(rows_in_group)
+            except Exception as exc:
+                tally_failure(rows_in_group, exc, [])
+                continue
+            tally(rows_in_group, resolved, local)
+    else:
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            futures: dict[
+                Future[tuple[list[dict[str, Any]], list[PlanSourceDiagnostic]]], list[Any]
+            ] = {
+                pool.submit(resolve_group, rows_in_group): rows_in_group
+                for rows_in_group in groups.values()
+            }
+            for future in as_completed(futures):
+                rows_in_group = futures[future]
+                try:
+                    resolved, local = future.result()
+                except Exception as exc:
+                    tally_failure(rows_in_group, exc, [])
+                    continue
+                tally(rows_in_group, resolved, local)
+        _close_worker_stores()
+
     report["diagnostics"] = _diagnostics_report(diagnostic_counts)
     return report
 

@@ -4,4 +4,26 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(autouse=True)
+def _isolated_plan_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the shared plan caches in memory / under ``tmp_path`` per test."""
+    from plaszczaki_scraper.plans import enrich
+    from plaszczaki_scraper.plans.generic_wfs import CapabilitiesCache
+    from plaszczaki_scraper.plans.service_cache import ServiceFailureCache
+
+    monkeypatch.setattr(enrich, "_CAPABILITIES_CACHE", CapabilitiesCache(cache_dir=None))
+    monkeypatch.setattr(
+        enrich,
+        "_WMS_CAPABILITIES_CACHE",
+        CapabilitiesCache(cache_dir=None, prefix="wms"),
+    )
+    monkeypatch.setattr(
+        enrich,
+        "_SERVICE_FAILURES",
+        ServiceFailureCache(tmp_path / "service-failures.json"),
+    )
