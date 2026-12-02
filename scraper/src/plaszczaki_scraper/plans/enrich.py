@@ -1696,6 +1696,8 @@ def resolve_listing_plans(
                 if kind == "pog":
                     pog_entry = _pog_directory().get(lookup_teryt)
                     if pog_entry is not None:
+                        attempts += 1
+                        successes += 1
                         entries.append(_emapa_pog_row(pog_entry))
                         sink.append(
                             PlanSourceDiagnostic(
@@ -1708,6 +1710,8 @@ def resolve_listing_plans(
                         continue
                 declared = _declared_entries(lookup_teryt, kind)
                 if declared:
+                    attempts += 1
+                    successes += 1
                     entries.extend(declared)
                     sink.append(
                         PlanSourceDiagnostic(
