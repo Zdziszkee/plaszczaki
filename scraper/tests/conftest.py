@@ -14,6 +14,7 @@ def _isolated_plan_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     """Keep the shared plan caches in memory / under ``tmp_path`` per test."""
     from plaszczaki_scraper.plans import enrich
     from plaszczaki_scraper.plans.generic_wfs import CapabilitiesCache
+    from plaszczaki_scraper.plans.pog_wfs import PogObservation
     from plaszczaki_scraper.plans.service_cache import ServiceFailureCache
 
     monkeypatch.setattr(enrich, "_CAPABILITIES_CACHE", CapabilitiesCache(cache_dir=None))
@@ -34,3 +35,4 @@ def _isolated_plan_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(enrich, "_EXTRA_SOURCES", [])
     monkeypatch.setattr(enrich, "_DECLARED_SOURCES", [])
     monkeypatch.setattr(enrich, "_POG_DIRECTORY", {})
+    monkeypatch.setattr(enrich, "resolve_pog_wfs", lambda *args, **kwargs: PogObservation())

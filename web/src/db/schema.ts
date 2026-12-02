@@ -470,6 +470,8 @@ export const listingPlan = sqliteTable(
 		sourceUrl: text("source_url"),
 		validFrom: text("valid_from"),
 		validTo: text("valid_to"),
+		/** JSON with POG zones/parameters (see scraper `plans/pog_wfs.py`). */
+		details: text("details"),
 		observedAt: integer("observed_at", { mode: "timestamp_ms" }),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

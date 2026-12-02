@@ -358,6 +358,118 @@ body {
   line-height: 1.4;
 }
 
+.listing-plan-buildable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.listing-plan-buildable strong {
+  font-size: 12px;
+}
+
+.listing-plan-buildable-note {
+  color: var(--muted-foreground);
+  font-size: 10px;
+}
+
+.listing-plan-buildable--yes {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.1);
+}
+
+.listing-plan-buildable--no {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.listing-plan-buildable--conditional {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.listing-plan-conflict {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.1);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.listing-plan-details {
+  margin-top: 6px;
+  overflow-x: auto;
+}
+
+.listing-plan-zones {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10px;
+}
+
+.listing-plan-zones-caption {
+  margin-bottom: 3px;
+  color: var(--muted-foreground);
+  font-size: 9px;
+  font-weight: 600;
+  text-align: left;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.listing-plan-zones th {
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 9px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.listing-plan-zones td {
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.listing-plan-zones tr:last-child td {
+  border-bottom: 0;
+}
+
+.listing-plan-zone-row--containing {
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.listing-plan-zone-flag {
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.listing-plan-details-meta {
+  margin-top: 5px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
 .listing-plan-rows {
   display: grid;
   gap: 2px;

@@ -1,7 +1,11 @@
 import { inArray } from "drizzle-orm";
 import { db } from "#/db";
 import { listingPlan } from "#/db/schema";
-import { sortListingPlans, toListingPlan } from "#/lib/listing-plans";
+import {
+	parsePlanDetails,
+	sortListingPlans,
+	toListingPlan,
+} from "#/lib/listing-plans";
 import type { ListingPlan } from "#/lib/listing-types";
 
 /** SQLite binds a limited number of parameters, so load plans in chunks. */
@@ -31,6 +35,7 @@ const planColumns = {
 	validFrom: listingPlan.validFrom,
 	validTo: listingPlan.validTo,
 	observedAt: listingPlan.observedAt,
+	details: listingPlan.details,
 };
 
 /** Load plans for many listings at once, grouped and ordered for display. */
@@ -51,7 +56,14 @@ export async function loadListingPlansByListing(
 
 			for (const row of rows) {
 				const plans = grouped.get(row.listingId) ?? [];
-				plans.push(toListingPlan(row));
+				plans.push(
+					toListingPlan({
+						...row,
+						// The column stores JSON text; parse it here so a bad value
+						// degrades to "no details" instead of leaking a raw string.
+						details: parsePlanDetails(row.details),
+					}),
+				);
 				grouped.set(row.listingId, plans);
 			}
 		} catch (error) {

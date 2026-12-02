@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wfs:FeatureCollection
+    xmlns:wfs="http://www.opengis.net/wfs/2.0"
+    xmlns:gml="http://www.opengis.net/gml/3.2"
+    xmlns:app-pog="https://www.gov.pl/static/zagospodarowanieprzestrzenne/schemas/app/3.0">
+  <wfs:member>
+    <app-pog:StrefaPlanistyczna gml:id="PL.ZIPPZP.1234_246601-POG_1POG-NONAME">
+      <app-pog:maksWysokoscZabudowy>12</app-pog:maksWysokoscZabudowy>
+      <app-pog:status>obowiązujący</app-pog:status>
+      <app-pog:geometria>
+        <gml:Polygon gml:id="PL.ZIPPZP.1234_246601-POG_1POG-NONAME.geom">
+          <gml:exterior>
+            <gml:LinearRing>
+              <gml:posList srsDimension="2">285300 569200 285300 569800 285800 569800 285800 569200 285300 569200</gml:posList>
+            </gml:LinearRing>
+          </gml:exterior>
+        </gml:Polygon>
+      </app-pog:geometria>
+    </app-pog:StrefaPlanistyczna>
+  </wfs:member>
+</wfs:FeatureCollection>

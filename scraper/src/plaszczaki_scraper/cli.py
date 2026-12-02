@@ -498,6 +498,11 @@ def _parser() -> argparse.ArgumentParser:
         default=8,
         help="parallel gmina/parcel workers (default 8)",
     )
+    plans_refresh.add_argument(
+        "--force",
+        action="store_true",
+        help="re-resolve every listing, ignoring the plan TTL",
+    )
     plans_refresh.add_argument("--dry-run", action="store_true")
     plans_refresh.add_argument("--config", type=Path, help="path to plans.json")
     plans_refresh.add_argument(
@@ -1643,6 +1648,7 @@ def _cmd_plans(args: argparse.Namespace) -> int:
                     dry_run=args.dry_run,
                     overrides=overrides,
                     workers=args.workers,
+                    force=args.force,
                 )
         finally:
             store.close()

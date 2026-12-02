@@ -129,6 +129,39 @@ export type ListingPlanMethod =
 	| "coverage_only";
 export type ListingPlanConfidence = "low" | "medium" | "high";
 
+/** What a plan zone allows: building, open land, or nothing we can prove. */
+export type ListingPlanCategory = "building" | "open" | "unknown";
+
+/** One POG planning zone covering (or near) the plot. */
+export type ListingPlanZone = {
+	symbol: string | null;
+	/** Full designation as published, e.g. `217SO`. */
+	oznaczenie: string | null;
+	/** True for the zone that actually contains the plot. */
+	containing: boolean;
+	maxCoveragePct: number | null;
+	maxIntensity: number | null;
+	maxHeightM: number | null;
+	minBioPct: number | null;
+};
+
+export type ListingPlanConflict = {
+	type: string;
+	message: string;
+};
+
+/** POG/MPZP details stored as a JSON column on `listing_plan`. */
+export type ListingPlanDetails = {
+	zones?: ListingPlanZone[];
+	/** Whether the plot sits inside an OUZ (area uzupełnienia zabudowy). */
+	ouz?: boolean | null;
+	status?: string | null;
+	version?: string | null;
+	validFrom?: string | null;
+	category?: ListingPlanCategory | null;
+	conflict?: ListingPlanConflict | null;
+};
+
 /**
  * One plan document (MPZP, POG or study) covering a listing's plot.
  *
@@ -153,6 +186,8 @@ export type ListingPlan = {
 	validFrom: string | null;
 	validTo: string | null;
 	observedAt: ListingDate | null;
+	/** POG zone table / MPZP classification, parsed from the JSON column. */
+	details: ListingPlanDetails | null;
 };
 
 export type ListingRecord = {

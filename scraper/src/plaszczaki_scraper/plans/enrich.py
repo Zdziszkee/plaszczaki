@@ -62,6 +62,15 @@ from plaszczaki_scraper.plans.bip import (
     filter_bip_links,
     load_bip_sources,
 )
+from plaszczaki_scraper.plans.classify import (
+    classify_mpzp,
+    classify_pog,
+    mpzp_zone_label,
+    pog_zone_label,
+)
+from plaszczaki_scraper.plans.classify import (
+    conflict as plan_conflict,
+)
 from plaszczaki_scraper.plans.config import (
     PLAN_KINDS,
     PLAN_SERVICES,
@@ -104,6 +113,8 @@ from plaszczaki_scraper.plans.national import (
     resolve_kimpzp,
     resolve_pog,
 )
+from plaszczaki_scraper.plans.pog_wfs import RU_POG_WFS_URL
+from plaszczaki_scraper.plans.pog_wfs import resolve_pog as resolve_pog_wfs
 from plaszczaki_scraper.plans.service_cache import ServiceFailureCache
 from plaszczaki_scraper.plans.wms import PlanSourceDiagnostic, resolve_wms_plans
 from plaszczaki_scraper.ratelimit import HostRateLimiter
@@ -190,6 +201,7 @@ KIMPZP_SOURCE = "KIMPZP WMS"
 POG_WMS_SOURCE = "POG WMS"
 EMAPA_SOURCE = "e-mapa POG"
 DECLARED_SOURCE = "BIP/Rejestr (deklaracja)"
+POG_WFS_SOURCE = "POG WFS"
 
 # Evidence richness used when several sources describe the same act. A vector
 # WFS row wins over a WMS attribute read, which in turn wins over the national
@@ -341,6 +353,7 @@ class _PlanEntry:
     valid_to: str | None = None
     match_keys: tuple[str, ...] = ()
     uchwala: str | None = None
+    details: dict[str, Any] | None = None
     richness: int = _RU_RICHNESS
     origin: str = "ru"
 
@@ -359,6 +372,7 @@ class _PlanEntry:
             "source_url": self.source_url,
             "valid_from": self.valid_from,
             "valid_to": self.valid_to,
+            "details": self.details,
             "observed_at": observed_at,
         }
 
@@ -1131,6 +1145,8 @@ def _fill_missing(target: _PlanEntry, other: _PlanEntry) -> None:
         missing = not current or (name == "status" and current == unknown_status)
         if missing and incoming:
             setattr(target, name, incoming)
+    if target.details is None and other.details is not None:
+        target.details = other.details
     target.match_keys = tuple(dict.fromkeys((*target.match_keys, *other.match_keys)))
 
 
@@ -1749,6 +1765,21 @@ def resolve_listing_plans(
                 for link in links:
                     entries.extend(_bip_entries(link, kind=kind))
 
+    if http is not None and listing.parcel_id:
+        attempts += 1
+        if _attach_pog_wfs(
+            entries,
+            http=http,
+            teryt=parcel_teryt(listing.parcel_id),
+            lat=listing.lat,
+            lng=listing.lng,
+            timeout=timeout,
+            limiter=limiter,
+            rps=rps,
+            sink=sink,
+        ):
+            successes += 1
+
     if attempts and not successes:
         raise PlanResolveError(
             f"no plan source answered for {listing.parcel_id or listing.listing_id}"
@@ -1756,10 +1787,117 @@ def resolve_listing_plans(
 
     entries = _dedupe(entries)
     _apply_overrides(entries, overrides or {}, listing.parcel_id)
+    _apply_classification(entries)
     if failures and not entries:
         # Keep the previous rows rather than erasing them on a transient failure.
         raise PlanResolveError(f"plan sources failed for {listing.parcel_id or listing.listing_id}")
     return [entry.as_row(current) for entry in entries]
+
+
+def _attach_pog_wfs(
+    entries: list[_PlanEntry],
+    *,
+    http: httpx.Client,
+    teryt: str,
+    lat: float,
+    lng: float,
+    timeout: float,
+    limiter: HostRateLimiter | None,
+    rps: float | None,
+    sink: list[PlanSourceDiagnostic],
+) -> bool:
+    """Attach the adopted POG zones (and OUZ) to the POG row of this listing."""
+    try:
+        if limiter is not None:
+            # The RU WFS is a public read-only service; 2 rps keeps the
+            # backfill practical without hammering it.
+            limiter.wait(RU_POG_WFS_URL, max(rps or 1.0, 2.0))
+        observation = resolve_pog_wfs(http, lat=lat, lng=lng, timeout=timeout)
+    except Exception as exc:
+        logger.debug("POG WFS lookup failed for %.5f,%.5f", lat, lng, exc_info=True)
+        sink.append(
+            PlanSourceDiagnostic(POG_WFS_SOURCE, RU_POG_WFS_URL, "error", _short_error(exc))
+        )
+        return False
+    if not observation.zones:
+        return False
+
+    details = observation.as_details()
+    dominant = observation.dominant
+    details["category"] = classify_pog(dominant.symbol) if dominant is not None else "unknown"
+    if dominant is not None:
+        details["zoneLabel"] = pog_zone_label(dominant.symbol)
+
+    pog_entries = [entry for entry in entries if entry.kind == "pog"]
+    target: _PlanEntry | None = None
+    if pog_entries:
+        usable = [entry for entry in pog_entries if entry.role != "archived"]
+        binding = [entry for entry in usable if entry.role == "binding"]
+        target = (binding or usable or pog_entries)[-1]
+    if target is None:
+        status = (observation.status or "").casefold()
+        role = "binding" if "wiążą" in status or "legal" in status else "project"
+        plan_key = f"pog-wfs:{teryt}"
+        target = _PlanEntry(
+            kind="pog",
+            plan_key=plan_key,
+            role=role,
+            status=observation.status,
+            method="vector",
+            confidence="high",
+            source=POG_WFS_SOURCE,
+            source_url=RU_POG_WFS_URL,
+            valid_from=observation.valid_from,
+            match_keys=_match_keys(None, "Plan ogólny gminy", plan_key),
+            richness=_WFS_RICHNESS,
+            origin="wfs",
+        )
+        entries.append(target)
+    if dominant is not None and target.zone_symbol is None:
+        target.zone_symbol = dominant.symbol
+        target.zone_label = target.zone_label or pog_zone_label(dominant.symbol)
+    target.details = {**(target.details or {}), **details}
+    sink.append(
+        PlanSourceDiagnostic(
+            POG_WFS_SOURCE,
+            RU_POG_WFS_URL,
+            "ok",
+            f"{len(observation.zones)} zone(s)",
+        )
+    )
+    return True
+
+
+def _apply_classification(entries: list[_PlanEntry]) -> None:
+    """Store the building category and the MPZP/POG conflict on the rows."""
+    mpzp_entries = [entry for entry in entries if entry.kind == "mpzp"]
+    for entry in mpzp_entries:
+        details = dict(entry.details or {})
+        details["category"] = classify_mpzp(entry.zone_symbol)
+        if entry.zone_label is None and entry.zone_symbol:
+            entry.zone_label = mpzp_zone_label(entry.zone_symbol)
+        if entry.zone_symbol is None and entry.role in {"binding", "project"}:
+            details["zoneMissing"] = True
+        entry.details = details
+
+    binding = [entry for entry in mpzp_entries if entry.role == "binding" and entry.zone_symbol]
+    mpzp_symbol = binding[-1] if binding else None
+    mpzp_symbol = mpzp_symbol.zone_symbol if mpzp_symbol else None
+    pog_entries = [entry for entry in entries if entry.kind == "pog"]
+    pog_symbol = None
+    for entry in pog_entries:
+        zones = (entry.details or {}).get("zones") or []
+        containing = [zone for zone in zones if zone.get("containing")]
+        if containing:
+            pog_symbol = containing[0].get("symbol")
+            break
+    warning = plan_conflict(mpzp_symbol, pog_symbol)
+    if warning is None:
+        return
+    for entry in mpzp_entries + pog_entries:
+        details = dict(entry.details or {})
+        details["conflict"] = warning
+        entry.details = details
 
 
 def _candidate_from_row(row: Any) -> PlanCandidate:
@@ -1887,6 +2025,7 @@ def refresh_plans(
     overrides: dict[str, tuple[PlanOverride, ...]] | None = None,
     wfs_client: httpx.Client | None = None,
     workers: int = 1,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Write ``listing_plan`` rows for stale plot listings.
 
@@ -1918,14 +2057,16 @@ def refresh_plans(
     if dry_run:
         report["due"] = len(
             db.iter_plan_candidates(
-                limit=budget, before=cutoff, force_parcel_ids=resolved_overrides
+                limit=budget,
+                before=None if force else cutoff,
+                force_parcel_ids=resolved_overrides,
             )
         )
         return report
 
     candidates = db.iter_plan_candidates(
         limit=budget,
-        before=cutoff,
+        before=None if force else cutoff,
         force_parcel_ids=resolved_overrides,
     )
     report["due"] = len(candidates)

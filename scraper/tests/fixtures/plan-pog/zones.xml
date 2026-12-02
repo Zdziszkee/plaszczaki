@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wfs:FeatureCollection
+    xmlns:wfs="http://www.opengis.net/wfs/2.0"
+    xmlns:gml="http://www.opengis.net/gml/3.2"
+    xmlns:app-pog="https://www.gov.pl/static/zagospodarowanieprzestrzenne/schemas/app/3.0"
+    xmlns:xlink="http://www.w3.org/1999/xlink">
+  <wfs:member>
+    <app-pog:StrefaPlanistyczna gml:id="PL.ZIPPZP.1234_246601-POG_1POG-217SO">
+      <app-pog:oznaczenie>217SO</app-pog:oznaczenie>
+      <app-pog:symbol>SO</app-pog:symbol>
+      <app-pog:obowiazujeOd>2026-04-14</app-pog:obowiazujeOd>
+      <app-pog:poczatekWersjiObiektu>2026-04-14T00:00:00</app-pog:poczatekWersjiObiektu>
+      <app-pog:maksUdzialPowierzchniZabudowy>35,5</app-pog:maksUdzialPowierzchniZabudowy>
+      <app-pog:maksNadziemnaIntensywnoscZabudowy>1.8</app-pog:maksNadziemnaIntensywnoscZabudowy>
+      <app-pog:maksWysokoscZabudowy>12</app-pog:maksWysokoscZabudowy>
+      <app-pog:minUdzialPowierzchniBiologicznieCzynnej>30</app-pog:minUdzialPowierzchniBiologicznieCzynnej>
+      <app-pog:status xlink:title="obowiązujący">obowiązujący</app-pog:status>
+      <app-pog:charakterUstalenia
+          xlink:href="https://inspire.ec.europa.eu/codelist/RegulationNatureValue/generallyBinding"
+          xlink:title="ogólnie wiążące"></app-pog:charakterUstalenia>
+      <app-pog:plan
+          xlink:href="https://www.gov.pl/zagospodarowanieprzestrzenne/app/AktPlanowaniaPrzestrzennego/PL.ZIPPZP.1234/246601-POG/2POG"></app-pog:plan>
+      <app-pog:nazwa
+          xlink:href="https://www.gov.pl/static/zagospodarowanieprzestrzenne/codelist/RodzajStrefyPlanistycznejKod/strefaOtwarta"
+          xlink:title="strefa otwarta"></app-pog:nazwa>
+      <app-pog:geometria>
+        <gml:Polygon gml:id="PL.ZIPPZP.1234_246601-POG_1POG-217SO.geom">
+          <gml:exterior>
+            <gml:LinearRing>
+              <gml:posList srsDimension="2">285300 569200 285300 569800 285800 569800 285800 569200 285300 569200</gml:posList>
+            </gml:LinearRing>
+          </gml:exterior>
+        </gml:Polygon>
+      </app-pog:geometria>
+    </app-pog:StrefaPlanistyczna>
+  </wfs:member>
+  <wfs:member>
+    <app-pog:StrefaPlanistyczna gml:id="PL.ZIPPZP.1234_246601-POG_1POG-32MNW">
+      <app-pog:oznaczenie>32MNW</app-pog:oznaczenie>
+      <app-pog:symbol>MNW</app-pog:symbol>
+      <app-pog:obowiazujeOd>2026-04-14</app-pog:obowiazujeOd>
+      <app-pog:poczatekWersjiObiektu>2026-04-14T00:00:00</app-pog:poczatekWersjiObiektu>
+      <app-pog:status xlink:title="obowiązujący">obowiązujący</app-pog:status>
+      <app-pog:geometria>
+        <gml:Polygon gml:id="PL.ZIPPZP.1234_246601-POG_1POG-32MNW.geom">
+          <gml:exterior>
+            <gml:LinearRing>
+              <gml:posList srsDimension="2">285820 569200 285820 569800 286320 569800 286320 569200 285820 569200</gml:posList>
+            </gml:LinearRing>
+          </gml:exterior>
+        </gml:Polygon>
+      </app-pog:geometria>
+    </app-pog:StrefaPlanistyczna>
+  </wfs:member>
+</wfs:FeatureCollection>

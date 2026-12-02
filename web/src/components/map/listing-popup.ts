@@ -10,6 +10,8 @@ import {
 	stringValue,
 } from "#/lib/listing-labels";
 import {
+	buildableSummary,
+	dominantPlanZone,
 	formatBuildablePct,
 	landClassLabel,
 	MPZP_OUTSIDE_LABEL,
@@ -19,6 +21,7 @@ import {
 	PLAN_KIND_LABELS,
 	PLAN_METHOD_LABELS,
 	PLAN_ROLE_LABELS,
+	pogZoneRows,
 } from "#/lib/listing-plans";
 import type { ListingPlan } from "#/lib/listing-types";
 import { formatParcelDate, landCategoryLabel } from "#/lib/parcel-labels";
@@ -197,6 +200,68 @@ function rcnComparablesHtml(state: ListingRcnState | undefined): string {
 	</section>`;
 }
 
+function planZoneCell(value: string | null): string {
+	return `<td>${value ? escapeHtml(value) : "—"}</td>`;
+}
+
+/** Zone table plus OUZ/status lines for a POG (or classified MPZP) row. */
+function planDetailsHtml(plan: ListingPlan): string {
+	const details = plan.details;
+	if (!details) return "";
+
+	const zones = pogZoneRows(details);
+	const zonesHtml =
+		zones.length > 0
+			? `<table class="listing-plan-zones">
+					<caption class="listing-plan-zones-caption">Strefy planu</caption>
+					<thead><tr><th>Strefa</th><th>Oznaczenie</th><th>Maks. zabudowa</th><th>Intensywność</th><th>Wysokość</th><th>Min. bio</th></tr></thead>
+					<tbody>${zones
+						.map(
+							(zone) => `<tr class="listing-plan-zone-row${
+								zone.containing ? " listing-plan-zone-row--containing" : ""
+							}">
+								<td>${zone.symbol ? `<span class="listing-plan-zone">${escapeHtml(zone.symbol)}</span>` : "—"}${
+									zone.containing
+										? `<span class="listing-plan-zone-flag">działka</span>`
+										: ""
+								}</td>
+								${planZoneCell(zone.oznaczenie)}
+								${planZoneCell(zone.maxCoveragePct)}
+								${planZoneCell(zone.maxIntensity)}
+								${planZoneCell(zone.maxHeightM)}
+								${planZoneCell(zone.minBioPct)}
+							</tr>`,
+						)
+						.join("")}</tbody>
+				</table>`
+			: "";
+
+	const meta: string[] = [];
+	if (typeof details.ouz === "boolean") {
+		meta.push(details.ouz ? "OUZ: w obszarze" : "OUZ: poza obszarem");
+	}
+	const detailStatus = stringValue(details.status);
+	if (detailStatus && detailStatus !== stringValue(plan.status)) {
+		const scope = plan.kind === "pog" ? "Status POG" : "Status aktu";
+		meta.push(`${scope}: ${detailStatus}`);
+	}
+	const detailValidFrom = formatDate(stringValue(details.validFrom));
+	if (detailValidFrom && !plan.validFrom) {
+		meta.push(`Obowiązuje od: ${detailValidFrom}`);
+	}
+	const version = formatDate(stringValue(details.version), true);
+	if (version) meta.push(`Wersja danych: ${version}`);
+
+	const metaHtml =
+		meta.length > 0
+			? `<div class="listing-plan-details-meta">${meta
+					.map(escapeHtml)
+					.join(" · ")}</div>`
+			: "";
+	if (!zonesHtml && !metaHtml) return "";
+	return `<div class="listing-plan-details">${zonesHtml}${metaHtml}</div>`;
+}
+
 function planCardHtml(plan: ListingPlan | null, emptyText: string): string {
 	if (!plan) {
 		return `<div class="listing-plan-card"><p class="listing-popup-muted">${escapeHtml(emptyText)}</p></div>`;
@@ -204,7 +269,8 @@ function planCardHtml(plan: ListingPlan | null, emptyText: string): string {
 
 	const kind = formatEnum(plan.kind, PLAN_KIND_LABELS) ?? "Plan";
 	const role = formatEnum(plan.role, PLAN_ROLE_LABELS) ?? "brak danych";
-	const zone = stringValue(plan.zoneSymbol);
+	const dominantZone = dominantPlanZone(plan.details);
+	const zone = stringValue(plan.zoneSymbol) ?? dominantZone?.symbol ?? null;
 	const zoneLabel = stringValue(plan.zoneLabel);
 	const headingText = zoneLabel ?? (zone ? null : plan.planKey);
 	const buildable = formatBuildablePct(plan.buildablePct);
@@ -253,6 +319,11 @@ function planCardHtml(plan: ListingPlan | null, emptyText: string): string {
 						: "projekt — niewiążący",
 				)}</div>`
 			: "";
+	const missingZoneNote =
+		plan.kind === "mpzp" && plan.role === "binding" && !zone
+			? `<p class="listing-plan-note">Strefa planu nie jest publikowana w API — wymaga wypisu/wyrysu z MPZP.</p>`
+			: "";
+	const detailsHtml = planDetailsHtml(plan);
 	const heading = [
 		zone ? `<span class="listing-plan-zone">${escapeHtml(zone)}</span>` : "",
 		headingText
@@ -264,7 +335,9 @@ function planCardHtml(plan: ListingPlan | null, emptyText: string): string {
 		<div class="listing-plan-role">${escapeHtml(kind)} · ${escapeHtml(role)}</div>
 		${heading ? `<div class="listing-plan-heading">${heading}</div>` : ""}
 		${warning}
+		${missingZoneNote}
 		${rowsHtml ? `<dl class="listing-plan-rows">${rowsHtml}</dl>` : ""}
+		${detailsHtml}
 		${metaHtml}
 	</div>`;
 }
@@ -294,6 +367,31 @@ function mpzpOutsideCardHtml(details: ListingDetails): string {
 		<p class="listing-plan-note">Działka nie jest objęta miejscowym planem zagospodarowania przestrzennego w sprawdzonych rejestrach.</p>
 		${landRows}
 	</div>`;
+}
+
+function buildableSummaryHtml(plans: ListingPlan[]): string {
+	const summary = buildableSummary(plans);
+	const note = summary.note
+		? `<span class="listing-plan-buildable-note">${escapeHtml(summary.note)}</span>`
+		: "";
+	return `<div class="listing-plan-buildable listing-plan-buildable--${summary.tone}"><strong>${escapeHtml(summary.label)}</strong>${note}</div>`;
+}
+
+/** One warning per distinct conflict reported by the scraper. */
+function planConflictsHtml(plans: ListingPlan[]): string {
+	const messages = [
+		...new Set(
+			plans
+				.map((plan) => stringValue(plan.details?.conflict?.message))
+				.filter((message): message is string => Boolean(message)),
+		),
+	];
+	return messages
+		.map(
+			(message) =>
+				`<div class="listing-plan-conflict" role="alert">Konflikt planów: ${escapeHtml(message)}</div>`,
+		)
+		.join("");
 }
 
 function mpzpPlanSection(details: ListingDetails): string {
@@ -327,6 +425,7 @@ function mpzpPlanSection(details: ListingDetails): string {
 			: "";
 	return `<section class="listing-popup-section" aria-labelledby="listing-mpzp-title">
 		<h3 id="listing-mpzp-title" class="listing-popup-section-title">Obowiązujący MPZP</h3>
+		${buildableSummaryHtml(plans)}
 		${change}
 		${card}
 		${history}
@@ -348,7 +447,7 @@ function pogPlanSection(plans: ListingPlan[]): string {
 /** Two independent plan cards for a plot: the binding MPZP and the POG. */
 function plotPlanSectionsHtml(details: ListingDetails): string {
 	if (details.propertyType !== "plot") return "";
-	return `${mpzpPlanSection(details)}${pogPlanSection(details.plans ?? [])}`;
+	return `${planConflictsHtml(details.plans ?? [])}${mpzpPlanSection(details)}${pogPlanSection(details.plans ?? [])}`;
 }
 
 function descriptionHtml(details: ListingDetails): string {

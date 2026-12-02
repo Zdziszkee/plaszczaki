@@ -1106,6 +1106,7 @@ CREATE TABLE listing_plan (
     source_url TEXT,
     valid_from TEXT,
     valid_to TEXT,
+    details TEXT,
     observed_at INTEGER,
     created_at INTEGER NOT NULL DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)),
     UNIQUE (listing_id, plan_key)

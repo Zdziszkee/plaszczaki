@@ -232,6 +232,7 @@ EXPECTED_SCHEMA: dict[str, set[str]] = {
         "source_url",
         "valid_from",
         "valid_to",
+        "details",
         "observed_at",
         "created_at",
     },
@@ -2600,6 +2601,9 @@ class Database:
                 row.get("source_url"),
                 row.get("valid_from"),
                 row.get("valid_to"),
+                json.dumps(row["details"], ensure_ascii=False)
+                if row.get("details") is not None
+                else None,
                 current if observed_at is None else int(observed_at),
             )
 
@@ -2611,8 +2615,8 @@ class Database:
                     INSERT INTO listing_plan (
                         listing_id, plan_key, kind, role, status, zone_symbol,
                         zone_label, buildable_pct, method, confidence, source,
-                        source_url, valid_from, valid_to, observed_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        source_url, valid_from, valid_to, details, observed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     list(prepared.values()),
                 )
