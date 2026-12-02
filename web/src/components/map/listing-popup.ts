@@ -14,6 +14,7 @@ import {
 	landClassLabel,
 	MPZP_OUTSIDE_LABEL,
 	mpzpCoverage,
+	mpzpTimeline,
 	PLAN_CONFIDENCE_LABELS,
 	PLAN_KIND_LABELS,
 	PLAN_METHOD_LABELS,
@@ -301,36 +302,34 @@ function mpzpPlanSection(details: ListingDetails): string {
 		hasParcel: Boolean(details.parcelId),
 		parcelStatus: details.parcelMpzpStatus,
 	});
-	const mpzpPlans = plans.filter((plan) => plan.kind === "mpzp");
-	const binding = mpzpPlans.find((plan) => plan.role === "binding") ?? null;
-	const fallback = binding ?? mpzpPlans[0] ?? null;
-	const note =
-		fallback && !binding
-			? `<p class="listing-plan-note">Brak obowiązującego MPZP w sprawdzonych rejestrach.</p>`
-			: "";
-	const others = binding
-		? mpzpPlans.filter(
-				(plan) => plan.id !== binding.id && plan.role === "binding",
-			)
-		: [];
-	const othersNote =
-		others.length > 0
-			? `<p class="listing-plan-note">Dodatkowe obowiązujące plany: ${others
-					.map(
-						(plan) =>
-							`${escapeHtml(plan.planKey)}${plan.validFrom ? ` (od ${escapeHtml(plan.validFrom)})` : ""}`,
-					)
-					.join(", ")}.</p>`
-			: "";
+	const timeline = mpzpTimeline(plans);
 	const card =
 		coverage === "outside"
 			? mpzpOutsideCardHtml(details)
-			: planCardHtml(fallback, "brak danych w sprawdzonych rejestrach");
+			: planCardHtml(timeline.current, "brak danych w sprawdzonych rejestrach");
+	const change = timeline.changed
+		? `<p class="listing-plan-change">Zmiana przeznaczenia: <strong>${escapeHtml(
+				timeline.previousZone ?? "?",
+			)}</strong> → <strong>${escapeHtml(timeline.currentZone ?? "?")}</strong></p>`
+		: timeline.previous.length > 0 &&
+				timeline.currentZone &&
+				timeline.previousZone === timeline.currentZone
+			? `<p class="listing-plan-note">Przeznaczenie bez zmian (${escapeHtml(
+					timeline.currentZone,
+				)}).</p>`
+			: "";
+	const history =
+		timeline.previous.length > 0
+			? `<div class="listing-plan-history">
+				<p class="listing-plan-note">Wcześniejsze plany dla tej działki:</p>
+				${timeline.previous.map((plan) => planCardHtml(plan, "")).join("")}
+			</div>`
+			: "";
 	return `<section class="listing-popup-section" aria-labelledby="listing-mpzp-title">
 		<h3 id="listing-mpzp-title" class="listing-popup-section-title">Obowiązujący MPZP</h3>
+		${change}
 		${card}
-		${note}
-		${othersNote}
+		${history}
 	</section>`;
 }
 

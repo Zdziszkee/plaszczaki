@@ -301,6 +301,20 @@ body {
   border-style: dashed;
 }
 
+.listing-plan-change {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  font-size: 12px;
+}
+
+.listing-plan-history {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
 .listing-plan-role {
   margin-bottom: 4px;
   color: var(--muted-foreground);

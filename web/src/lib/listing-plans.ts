@@ -108,6 +108,56 @@ export function mpzpCoverage(
 /** Short badge for a plot that is not covered by any MPZP. */
 export const MPZP_OUTSIDE_LABEL = "Poza MPZP";
 
+export type MpzpTimeline = {
+	/** The newest binding act, or the newest act when none is binding. */
+	current: ListingPlan | null;
+	/** Older/archived acts affecting the same plot, oldest first. */
+	previous: ListingPlan[];
+	/** Zone text of the newest and the previous act. */
+	currentZone: string | null;
+	previousZone: string | null;
+	/** True when both zones are known and differ (a real designation change). */
+	changed: boolean;
+};
+
+function planZone(plan: ListingPlan): string | null {
+	return plan.zoneSymbol ?? plan.zoneLabel ?? null;
+}
+
+/**
+ * Old vs new MPZP for one plot.
+ *
+ * A parcel can be covered by an older plan and a newer change at the same
+ * time; both rows are kept in `listing_plan`. The timeline orders them by
+ * validity so the popup can show "before" and "now" side by side.
+ */
+export function mpzpTimeline(plans: ListingPlan[]): MpzpTimeline {
+	const mpzp = plans.filter((plan) => plan.kind === "mpzp");
+	const sorted = [...mpzp].sort((a, b) =>
+		(a.validFrom ?? "").localeCompare(b.validFrom ?? ""),
+	);
+	const current =
+		[...sorted].reverse().find((plan) => plan.role === "binding") ??
+		sorted.at(-1) ??
+		null;
+	const previous = current
+		? sorted.filter((plan) => plan.id !== current.id)
+		: [];
+	const currentZone = current ? planZone(current) : null;
+	const previousZone = previous.length
+		? planZone(previous[previous.length - 1])
+		: null;
+	return {
+		current,
+		previous,
+		currentZone,
+		previousZone,
+		changed: Boolean(
+			currentZone && previousZone && currentZone !== previousZone,
+		),
+	};
+}
+
 /** Shape of a `listing_plan` row as read from SQLite. */
 export type ListingPlanRow = {
 	id: number;

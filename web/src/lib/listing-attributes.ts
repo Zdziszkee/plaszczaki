@@ -243,6 +243,14 @@ export function listingAttributeGroups(
 						.join(" · ")
 				: null,
 		);
+		if (details.facts?.features?.building_plot === true) {
+			add(
+				basics,
+				"Typ działki (ogłoszenie)",
+				"budowlana",
+				"na podstawie opisu ogłoszenia, nie z EGiB",
+			);
+		}
 		add(basics, "Dane z", formatParcelDate(details.parcelCheckedAt));
 	}
 	addRequired(
