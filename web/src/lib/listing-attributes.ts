@@ -159,14 +159,14 @@ export function listingAttributeGroups(
 		label: string,
 		value: string | null | undefined,
 		detail?: string | null,
+		options: { placeholder?: boolean } = {},
 	) => {
+		if (seen.has(label)) return;
 		const text = stringValue(value);
-		if (
-			!text ||
-			text === "unknown" ||
-			text === "unspecified" ||
-			seen.has(label)
-		) {
+		if (!text || text === "unknown" || text === "unspecified") {
+			if (!options.placeholder) return;
+			seen.add(label);
+			group.attributes.push({ label, value: "brak" });
 			return;
 		}
 		const extra = stringValue(detail);
@@ -176,6 +176,14 @@ export function listingAttributeGroups(
 			value: extra ? `${text} · ${extra}` : text,
 		});
 	};
+
+	/** Core attributes: an absent source value is shown as "brak". */
+	const addRequired = (
+		group: ListingAttributeGroup,
+		label: string,
+		value: string | null | undefined,
+		detail?: string | null,
+	) => add(group, label, value, detail, { placeholder: true });
 
 	const propertyType = details.propertyType;
 	const isPlot = propertyType === "plot";
@@ -189,36 +197,44 @@ export function listingAttributeGroups(
 
 	const basics = push("Podstawowe");
 	if (isPlot) {
-		add(
+		addRequired(
 			basics,
 			"Powierzchnia działki",
 			formatAreaValue(details.landAreaM2 ?? details.areaM2),
 		);
 	} else {
-		add(basics, "Powierzchnia użytkowa", formatAreaValue(details.areaM2));
+		addRequired(
+			basics,
+			"Powierzchnia użytkowa",
+			formatAreaValue(details.areaM2),
+		);
 		if (details.landAreaM2 !== null) {
 			add(basics, "Powierzchnia działki", formatAreaValue(details.landAreaM2));
 		}
 	}
-	add(basics, "Liczba pokoi", formatRoomsValue(details.rooms));
+	addRequired(basics, "Liczba pokoi", formatRoomsValue(details.rooms));
 	if (!isPlot && propertyType !== "house") {
-		add(basics, "Piętro", formatFloorValue(details.floor, details.floorLabel));
+		addRequired(
+			basics,
+			"Piętro",
+			formatFloorValue(details.floor, details.floorLabel),
+		);
 	}
-	add(
+	addRequired(
 		basics,
 		"Liczba pięter",
 		formatCount(details.buildingFloors, "piętro", "piętra", "pięter"),
 	);
 	if (!isPlot) {
-		add(
+		addRequired(
 			basics,
 			"Rok budowy",
 			details.buildYear === null ? null : String(details.buildYear),
 		);
 	}
-	add(basics, "Rynek", formatEnum(details.market, MARKET_LABELS));
+	addRequired(basics, "Rynek", formatEnum(details.market, MARKET_LABELS));
 	if (isPlot) {
-		add(
+		addRequired(
 			basics,
 			"Użytek (EGiB)",
 			details.parcelLandCategory
@@ -229,38 +245,56 @@ export function listingAttributeGroups(
 		);
 		add(basics, "Dane z", formatParcelDate(details.parcelCheckedAt));
 	}
-	add(basics, "Własność", formatEnum(details.ownership, OWNERSHIP_LABELS));
-	add(basics, "Dostępne od", formatDateValue(details.availableFrom));
-	add(basics, "Opublikowano", formatDateValue(details.publishedAt));
+	addRequired(
+		basics,
+		"Własność",
+		formatEnum(details.ownership, OWNERSHIP_LABELS),
+	);
+	if (["rent", "lease"].includes(details.offerType)) {
+		addRequired(basics, "Dostępne od", formatDateValue(details.availableFrom));
+	}
+	addRequired(basics, "Opublikowano", formatDateValue(details.publishedAt));
 
 	if (hasBuilding) {
 		const building = push("Budynek");
-		add(
+		addRequired(
 			building,
 			"Typ budynku",
 			formatEnum(details.buildingType, BUILDING_TYPE_LABELS),
 		);
-		add(
+		addRequired(
 			building,
 			"Materiał budynku",
 			formatEnum(details.buildingMaterial, BUILDING_MATERIAL_LABELS),
 		);
-		add(building, "Stan", formatEnum(details.condition, CONDITION_LABELS));
-		add(building, "Ogrzewanie", formatEnum(details.heating, HEATING_LABELS));
-		add(building, "Okna", formatEnum(details.windowsType, WINDOWS_LABELS));
-		add(
+		addRequired(
+			building,
+			"Stan",
+			formatEnum(details.condition, CONDITION_LABELS),
+		);
+		addRequired(
+			building,
+			"Ogrzewanie",
+			formatEnum(details.heating, HEATING_LABELS),
+		);
+		addRequired(
+			building,
+			"Okna",
+			formatEnum(details.windowsType, WINDOWS_LABELS),
+		);
+		addRequired(
 			building,
 			"Certyfikat energetyczny",
 			formatEnergyCertificate(details.energyCertificate),
 		);
 		const ceiling =
 			details.ceilingHeightM ?? details.facts?.metrics.ceiling_height_m ?? null;
-		add(
+		addRequired(
 			building,
 			"Wysokość sufitu",
 			ceiling === null ? null : `${numberFormatter.format(ceiling)} m`,
 		);
-		add(building, "Winda", formatBoolean(details.elevator));
+		addRequired(building, "Winda", formatBoolean(details.elevator));
 		if (details.facts?.features?.insulation === true) {
 			add(building, "Ocieplenie", "tak");
 		}
@@ -273,18 +307,29 @@ export function listingAttributeGroups(
 	}
 
 	const amenities = push("Wyposażenie");
-	add(amenities, "Parking", formatTokenList(details.parking, PARKING_LABELS));
-	add(
+	addRequired(
+		amenities,
+		"Parking",
+		formatTokenList(details.parking, PARKING_LABELS),
+	);
+	addRequired(
 		amenities,
 		"Miejsca parkingowe",
 		formatCount(details.parkingSpaces, "miejsce", "miejsca", "miejsc"),
 	);
-	add(amenities, "Balkon / taras", formatOutdoor(details));
-	if (["flat", "house", "plot", "room"].includes(propertyType)) {
-		add(amenities, "Ogród", formatBoolean(details.garden));
+	if (["flat", "house", "commercial", "room"].includes(propertyType)) {
+		addRequired(amenities, "Balkon / taras", formatOutdoor(details));
 	}
-	add(amenities, "Umeblowane", formatBoolean(details.furnished));
-	add(amenities, "Zwierzęta", formatBoolean(details.petsAllowed));
+	if (["house", "plot"].includes(propertyType)) {
+		addRequired(amenities, "Ogród", formatBoolean(details.garden));
+	}
+	if (["rent", "lease"].includes(details.offerType)) {
+		addRequired(amenities, "Umeblowane", formatBoolean(details.furnished));
+		addRequired(amenities, "Zwierzęta", formatBoolean(details.petsAllowed));
+	} else {
+		add(amenities, "Umeblowane", formatBoolean(details.furnished));
+		add(amenities, "Zwierzęta", formatBoolean(details.petsAllowed));
+	}
 	add(amenities, "Klimatyzacja", formatBoolean(details.airConditioning));
 	add(amenities, "Internet", formatBoolean(details.internet));
 	add(
@@ -293,11 +338,11 @@ export function listingAttributeGroups(
 		formatTokenList(details.security, SECURITY_LABELS),
 	);
 	if (["house", "plot"].includes(propertyType)) {
-		add(amenities, "Ogrodzenie", formatBoolean(details.fenced));
+		addRequired(amenities, "Ogrodzenie", formatBoolean(details.fenced));
 	}
 	if (["rent", "lease"].includes(details.offerType)) {
-		add(amenities, "Kaucja", formatMoney(details.depositPln));
-		add(
+		addRequired(amenities, "Kaucja", formatMoney(details.depositPln));
+		addRequired(
 			amenities,
 			"Czynsz administracyjny",
 			formatMoney(details.administrativeRentPln),
@@ -354,9 +399,9 @@ export function listingAttributeGroups(
 	const offer = push("Ogłoszenie");
 	const sellerName = stringValue(details.sellerName);
 	const sellerType = formatEnum(details.sellerType, SELLER_TYPE_LABELS);
-	add(offer, "Sprzedawca", sellerName ?? sellerType);
-	if (sellerName) add(offer, "Typ sprzedawcy", sellerType);
-	add(offer, "Źródło", stringValue(details.sourceLabel));
+	addRequired(offer, "Sprzedawca", sellerName ?? sellerType);
+	if (sellerName) addRequired(offer, "Typ sprzedawcy", sellerType);
+	addRequired(offer, "Źródło", stringValue(details.sourceLabel));
 	add(offer, "ID w źródle", stringValue(details.externalId));
 
 	return groups.filter((group) => group.attributes.length > 0);
