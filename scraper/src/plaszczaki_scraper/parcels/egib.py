@@ -206,7 +206,22 @@ def resolve_land_use(
             if observation is not None:
                 return observation
     try:
-        return lookup_land_use_kieg(client, config, lat, lng, parcel_id=parcel_id)
+        observation = lookup_land_use_kieg(client, config, lat, lng, parcel_id=parcel_id)
     except Exception:
         logger.warning("KIEG lookup failed for %.5f,%.5f", lat, lng, exc_info=True)
+        observation = None
+    if observation is not None or not parcel_id:
+        return observation
+    # Some starostwa publish the class only in their own EGiB WMS.
+    try:
+        from plaszczaki_scraper.parcels.egib_powiat import lookup_land_use_powiat
+
+        return lookup_land_use_powiat(
+            client,
+            parcel_id=parcel_id,
+            lat=lat,
+            lng=lng,
+        )
+    except Exception:
+        logger.warning("powiat EGiB WMS lookup failed for %s", parcel_id, exc_info=True)
         return None
