@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from plaszczaki_scraper.config import FACTS_RELATIVE_PATH, load_json_config
+from plaszczaki_scraper.db import PRICE_MODEL_COLUMNS
 from plaszczaki_scraper.geodata import GeoContext, haversine_km
 from plaszczaki_scraper.normalize import normalize_text
 
@@ -1039,7 +1040,7 @@ def extract_facts_database(
         return empty_report
 
     geo = GeoContext.load()
-    price_rows = list(db.iter_fact_rows())
+    price_rows = list(db.iter_fact_rows(columns=PRICE_MODEL_COLUMNS))
     prices = PriceModel(price_rows)
     regions = {_text(row, "voivodeship") for row in price_rows} - {""}
     object_kinds = {

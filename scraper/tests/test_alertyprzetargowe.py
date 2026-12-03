@@ -120,7 +120,7 @@ def test_parse_detail_flat_fixture() -> None:
     assert detail.description is not None
     assert "cena wywoławcza" in detail.description
     assert len(detail.images) >= 5
-    assert detail.extra["otoprzetargi"]["edition"] == "10/11/2026"
+    assert detail.extra["alertyprzetargowe"]["edition"] == "10/11/2026"
 
 
 def test_parse_detail_plot_fixture() -> None:

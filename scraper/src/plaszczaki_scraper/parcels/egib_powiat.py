@@ -21,6 +21,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from plaszczaki_scraper.config import load_regions_config
 from plaszczaki_scraper.http import user_agent
 from plaszczaki_scraper.parcels.codes import normalize_land_use
 from plaszczaki_scraper.parcels.egib import LandObservation, _first_land_use
@@ -30,8 +31,6 @@ from plaszczaki_scraper.robots import default_cache_dir
 logger = logging.getLogger(__name__)
 
 EZIUDP_URL = "https://integracja.gugik.gov.pl/eziudp/api.php"
-#: Voivodeships that appear in the listing data (Małopolskie, Śląskie, Opolskie).
-DEFAULT_VOIVODESHIPS = ("12", "24", "16")
 CACHE_TTL_SECONDS = 30 * 86400
 DEFAULT_TIMEOUT = 30.0
 
@@ -146,16 +145,28 @@ def reset_cache() -> None:
         _memory = None
 
 
+def default_voivodeships() -> tuple[str, ...]:
+    """TERYT codes of the voivodeships in the scrape scope.
+
+    Derived from ``regions.json`` so the EGiB catalogue cannot drift away from
+    the regions listings are actually collected for.
+    """
+    config = load_regions_config()
+    return tuple(config.regions[region].teryt for region in config.default)
+
+
 def load_powiat_services(
     *,
     client: httpx.Client | None = None,
     cache_path: Path | None = None,
     refresh: bool = False,
-    voivodeships: tuple[str, ...] = DEFAULT_VOIVODESHIPS,
+    voivodeships: tuple[str, ...] | None = None,
     timeout: float = DEFAULT_TIMEOUT,
 ) -> dict[str, PowiatService]:
     """Return the cached EZiUDP EGiB service catalogue for the powiats."""
     global _memory
+    if voivodeships is None:
+        voivodeships = default_voivodeships()
     path = Path(cache_path) if cache_path is not None else default_cache_path()
     now = time.time()
     with _lock:

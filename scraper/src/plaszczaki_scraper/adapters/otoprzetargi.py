@@ -478,6 +478,16 @@ class OtoprzetargiAdapter(BaseAdapter):
             },
         }
 
+        # Lease/rent offers quote a periodic fee, not a sale price. Mirror the
+        # detail-page logic so a card-only listing is not stored as "total".
+        price_pln: int | None = price
+        rent_pln: int | None = None
+        price_unit = "total"
+        if _is_lease(transaction, offer_type):
+            price_pln = None
+            rent_pln = price
+            price_unit = "monthly" if _is_rent(transaction, offer_type) else "unknown"
+
         return Listing(
             source_id=self.source_id,
             external_id=slug,
@@ -487,8 +497,9 @@ class OtoprzetargiAdapter(BaseAdapter):
             property_type=property_type,
             market="secondary",
             price_kind="starting" if offer_type == "auction" else "asking",
-            price_unit="total",
-            price_pln=price,
+            price_unit=price_unit,
+            price_pln=price_pln,
+            rent_pln=rent_pln,
             area_m2=area if property_type != "plot" else None,
             land_area_m2=area if property_type == "plot" else None,
             voivodeship=self.regions.canonical_voivodeship(province) or query.region,

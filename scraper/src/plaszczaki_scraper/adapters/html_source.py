@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-from plaszczaki_scraper.adapters.base import Query, SearchPage
+from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
 from plaszczaki_scraper.adapters.common import (
     detail_facts,
     find_area,
@@ -139,8 +139,17 @@ class HtmlSourceAdapter:
             items.append(listing)
 
         total_pages = max_page_from_links(document, self.page_pattern) or query.page
-        if matched_links == 0 and not items and self._looks_empty(document):
-            total_pages = query.page
+        if matched_links == 0 and not items:
+            if self._looks_empty(document):
+                total_pages = query.page
+            else:
+                # The page has content but no link matched the detail pattern:
+                # the markup changed, which is a parse failure rather than an
+                # empty result set. Without this the run reports "empty" and is
+                # indistinguishable from a source that genuinely has no offers.
+                raise ParseError(
+                    f"no detail links matched {self.detail_pattern.pattern!r} on {query.url}"
+                )
         return SearchPage(
             items=items,
             current_page=query.page,

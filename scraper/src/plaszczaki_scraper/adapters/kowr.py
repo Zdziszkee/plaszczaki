@@ -193,17 +193,19 @@ class KowrAdapter:
             query.region if self.regions.has_region(query.region) else location.get("voivodeship")
         )
 
+        offer_type = _offer_type(distribution, auction_text)
+
         return Listing(
             source_id=self.source_id,
             external_id=external_id,
             url=url,
             title=title,
             description=title,
-            offer_type=_offer_type(distribution, auction_text),
+            offer_type=offer_type,
             property_type=property_type,
             market="unknown",
             price_kind="starting" if price is not None else "call",
-            price_unit="total",
+            price_unit="monthly" if offer_type in {"rent", "lease"} else "total",
             price_pln=price,
             area_m2=area_m2,
             land_area_m2=land_area_m2,

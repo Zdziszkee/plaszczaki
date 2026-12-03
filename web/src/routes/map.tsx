@@ -79,9 +79,12 @@ function MapPage() {
 
 	useEffect(() => {
 		setMounted(true);
+		// Read the original value before overriding it, otherwise the cleanup
+		// below restores "hidden" and leaves the page unscrollable for the rest
+		// of the session.
+		const previousOverflow = document.body.style.overflow;
 		document.body.style.overflow = "hidden";
 		// The side panel is the desktop default; phones start with just the map.
-		const previousOverflow = document.body.style.overflow;
 		const mobileQuery = window.matchMedia("(max-width: 767px)");
 		const syncControls = () => setControlsOpen(!mobileQuery.matches);
 		syncControls();

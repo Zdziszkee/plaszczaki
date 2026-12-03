@@ -13,7 +13,7 @@ import socket
 import sqlite3
 import time
 import uuid
-from collections.abc import Generator, Iterable
+from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from enum import StrEnum
@@ -106,6 +106,33 @@ FACT_INPUT_COLUMNS = (
     "listing_facts",
     "listing_facts_version",
     "listing_facts_at",
+)
+
+#: Columns ``facts.PriceModel`` reads to build its comparable-price baseline.
+#: The baseline is built from every listing on every postprocess run, so it
+#: selects these instead of the full 71-column fact input set.
+PRICE_MODEL_COLUMNS = (
+    "id",
+    "canonical_key",
+    "source_id",
+    "external_id",
+    "property_type",
+    "offer_type",
+    "price_pln",
+    "rent_pln",
+    "price_per_m2_pln",
+    "area_m2",
+    "land_area_m2",
+    "lat",
+    "lng",
+    "city",
+    "commune",
+    "district",
+    "county",
+    "voivodeship",
+    "building_type",
+    "market",
+    "rooms",
 )
 
 MINUTE_MS = 60_000
@@ -2166,6 +2193,7 @@ class Database:
         limit: int | None = None,
         pending_only: bool = False,
         facts_version: str | None = None,
+        columns: Sequence[str] = FACT_INPUT_COLUMNS,
     ) -> Iterable[sqlite3.Row]:
         """Read canonical inputs for objective-fact extraction, excluding scores.
 
@@ -2186,8 +2214,8 @@ class Database:
         elif pending_only:
             conditions.append("listing_facts_at IS NULL")
         where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
-        columns = ", ".join(FACT_INPUT_COLUMNS)
-        sql = f"SELECT {columns} FROM listing{where} ORDER BY id"
+        selected = ", ".join(columns)
+        sql = f"SELECT {selected} FROM listing{where} ORDER BY id"
         if limit is not None:
             sql += " LIMIT ?"
             params.append(limit)

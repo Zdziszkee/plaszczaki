@@ -275,7 +275,7 @@ class AlertyPrzetargoweAdapter(BaseAdapter):
         lat = safe_float(lat_match.group(1)) if lat_match else None
         lng = safe_float(lng_match.group(1)) if lng_match else None
 
-        edition = (summary.extra.get("otoprzetargi") or {}).get("edition")
+        edition = (summary.extra.get("alertyprzetargowe") or {}).get("edition")
         published_at = summary.published_at
         edition_text = _first_text(
             tree.xpath(
@@ -301,15 +301,15 @@ class AlertyPrzetargoweAdapter(BaseAdapter):
             auction_at = _parse_date(".".join(auction_match.groups()))
 
         extra = dict(summary.extra)
-        otoprzetargi_extra = dict(extra.get("otoprzetargi") or {})
-        otoprzetargi_extra.update(
+        source_extra = dict(extra.get("alertyprzetargowe") or {})
+        source_extra.update(
             {
                 "edition": edition,
                 "transaction": transaction,
                 "subject": subject,
             },
         )
-        extra["otoprzetargi"] = otoprzetargi_extra
+        extra["alertyprzetargowe"] = source_extra
 
         return replace(
             summary,
@@ -381,15 +381,17 @@ class AlertyPrzetargoweAdapter(BaseAdapter):
             city = (head or location_text).strip() or None
             voivodeship = province.strip() or None
 
+        offer_type = self._offer_type(transaction, query.offer_type)
+
         return Listing(
             source_id=self.source_id,
             external_id=url.rstrip("/").rsplit("/", 1)[-1],
             url=url,
             title=title,
-            offer_type=self._offer_type(transaction, query.offer_type),
+            offer_type=offer_type,
             property_type=self._property_type(subject, query.property_type),
             price_kind="asking",
-            price_unit="total",
+            price_unit="monthly" if offer_type in {"rent", "lease"} else "total",
             price_pln=_parse_amount(labels.get("cena")),
             area_m2=_parse_measure(labels.get("powierzchnia")),
             voivodeship=self.regions.canonical_voivodeship(voivodeship),
@@ -397,7 +399,7 @@ class AlertyPrzetargoweAdapter(BaseAdapter):
             published_at=_parse_date(labels.get("data")),
             images=self._card_images(anchor),
             extra={
-                "otoprzetargi": {
+                "alertyprzetargowe": {
                     "transaction": transaction,
                     "subject": subject,
                 },

@@ -28,6 +28,9 @@ DetailOutcome = Literal["ok", "failed", "blocked", "robots", "deferred", "remove
 MAX_ERROR_SAMPLES = 20
 MAX_ERROR_TEXT = 1_000
 MAX_TRACE_CHARS = 20_000
+# Run-ownership heartbeats are rate limited so a long discovery loop does not
+# commit a transaction per listing. Well under db.DEFAULT_STALE_RUN_MS (15 min).
+HEARTBEAT_INTERVAL_SECONDS = 30.0
 # One transient detail fetch must not degrade a whole lane; a pattern of them
 # still deserves the "partial" status and an explanatory error.
 PARTIAL_DETAIL_FAILURE_FLOOR = 2
@@ -165,6 +168,8 @@ class Runner:
         self._deadline_monotonic: float | None = None
         self._run_id: int | None = None
         self._interrupted = False
+        self._last_heartbeat_monotonic: float | None = None
+        self._listings_total_cache: int | None = None
 
     def run(self) -> dict[str, Any]:
         self.started_at = int(time.time() * 1000)
@@ -172,6 +177,8 @@ class Runner:
         self._discovery_count = 0
         self._interrupted = False
         self._run_id = None
+        self._last_heartbeat_monotonic = None
+        self._listings_total_cache = None
         if self.options.deadline_at is not None:
             remaining = (self.options.deadline_at - self.started_at) / 1000
             self._deadline_monotonic = time.monotonic() + max(0.0, remaining)
@@ -257,12 +264,23 @@ class Runner:
         result = self._final_stats(status)
         result["status"] = status
         result["error"] = error
-        result["listings_total"] = self.db.count_listings(self.options.source_id)
+        result["listings_total"] = self._listings_total()
         result["run_id"] = self._run_id
         result["worker_id"] = self.worker_id
         if reason is not None:
             result["reason"] = reason
         return result
+
+    def _listings_total(self) -> int:
+        """Total listings for this source, counted once per run.
+
+        ``_final_stats`` runs twice (once from ``finally``, once from
+        ``_result``) and ``_result`` asked for the count a third time, so an
+        unbounded ``COUNT(*)`` over ``listing`` ran three times per run.
+        """
+        if self._listings_total_cache is None:
+            self._listings_total_cache = self.db.count_listings(self.options.source_id)
+        return self._listings_total_cache
 
     def _final_stats(self, status: RunStatus) -> dict[str, Any]:
         stats = self.stats.as_dict()
@@ -277,7 +295,7 @@ class Runner:
                 "deadline_at": self.options.deadline_at,
                 "query_offset": self.options.query_offset,
                 "status": status,
-                "listings_total": self.db.count_listings(self.options.source_id),
+                "listings_total": self._listings_total(),
                 "duration_seconds": round(time.time() - (self.started_at / 1000), 1),
             }
         )
@@ -332,15 +350,25 @@ class Runner:
         if self._deadline_monotonic is not None and time.monotonic() >= self._deadline_monotonic:
             self._interrupted = True
             raise _RunInterrupted("deadline reached")
-        if self._run_id is not None and not self.db.heartbeat_run(
-            run_id=self._run_id,
-            worker_id=self.worker_id,
-        ):
-            self._interrupted = True
-            raise _RunInterrupted("run ownership lost")
+        self._heartbeat()
 
     def _heartbeat(self) -> None:
-        if self._run_id is not None and not self.db.heartbeat_run(
+        """Refresh run ownership, at most every ``HEARTBEAT_INTERVAL_SECONDS``.
+
+        Called once per discovered listing, so an unconditional write would
+        commit a transaction per item. The stale-run threshold is 15 minutes,
+        which leaves a wide margin at this interval.
+        """
+        if self._run_id is None:
+            return
+        now = time.monotonic()
+        if (
+            self._last_heartbeat_monotonic is not None
+            and now - self._last_heartbeat_monotonic < HEARTBEAT_INTERVAL_SECONDS
+        ):
+            return
+        self._last_heartbeat_monotonic = now
+        if not self.db.heartbeat_run(
             run_id=self._run_id,
             worker_id=self.worker_id,
         ):

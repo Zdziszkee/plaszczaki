@@ -964,7 +964,7 @@
 			"incremental_pages": 2,
 			"newest_param": null,
 			"newest_value": null,
-			"hydrate_details": true,
+			"hydrate_details": false,
 			"fetch_mode": "http",
 			"crawl_delay_mode": "sleep"
 		},

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-import threading
+import queue
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -400,60 +400,81 @@ def refresh_parcels(
     if dry_run:
         return report
 
-    thread_state = threading.local()
+    # sqlite3 connections are bound to their creating thread, so each worker
+    # needs its own. Open them here, serially, rather than lazily inside the
+    # workers: ParcelStore.__init__ creates the schema and runs migrations, and
+    # two threads racing on that can fail intermittently. Reusing a fixed pool
+    # also avoids opening a connection per group.
+    worker_stores = [ParcelStore() for _ in range(config.workers)]
+    available: queue.SimpleQueue[ParcelStore] = queue.SimpleQueue()
+    for worker_store in worker_stores:
+        available.put(worker_store)
 
     def enrich_group(key: tuple[float, float], members: list[tuple[Any, Any]]) -> Any:
-        if not hasattr(thread_state, "store"):
-            thread_state.store = ParcelStore()
-        return enrich_parcel(
-            client,
-            thread_state.store,
-            config,
-            key[0],
-            key[1],
-            force_plans=any(job.force_plans for job, _row in members),
-            now=current,
-        )
-
-    with ThreadPoolExecutor(max_workers=config.workers) as pool:
-        futures = {pool.submit(enrich_group, key, members): key for key, members in groups.items()}
-        for future in as_completed(futures):
-            key = futures[future]
-            members = groups[key]
-            try:
-                profile = future.result()
-            except Exception as exc:
-                report["failed"] += 1
-                report["errors"][type(exc).__name__] = str(exc)[:200]
-                for job, _row in members:
-                    store.mark_failed(job.listing_id, str(exc), now=current)
-                continue
-
-            report["processed"] += 1
-            facts = profile.facts()
-            in_progress = any(group.in_progress for group in profile.plans.values())
-            next_due = (
-                current
-                + (
-                    config.ttl.seconds("plan_in_progress")
-                    if in_progress
-                    else config.ttl.seconds("plan")
-                )
-                * 1000
+        worker_store = available.get()
+        try:
+            return enrich_parcel(
+                client,
+                worker_store,
+                config,
+                key[0],
+                key[1],
+                force_plans=any(job.force_plans for job, _row in members),
+                now=current,
             )
-            for job, _row in members:
-                change = db.update_parcel_profile(job.listing_id, facts)
-                report["updated"] += 1
-                if change["kind"] != "unchanged":
-                    report["changed"] += 1
-                    store.add_observation(
-                        job.listing_id,
-                        profile.parcel_id,
-                        change["kind"],
-                        {"before": change["before"], "after": change["after"]},
-                        now=current,
+        finally:
+            available.put(worker_store)
+
+    try:
+        with ThreadPoolExecutor(max_workers=config.workers) as pool:
+            futures = {
+                pool.submit(enrich_group, key, members): key for key, members in groups.items()
+            }
+            for future in as_completed(futures):
+                key = futures[future]
+                members = groups[key]
+                try:
+                    profile = future.result()
+                except Exception as exc:
+                    report["failed"] += 1
+                    report["errors"][type(exc).__name__] = str(exc)[:200]
+                    for job, _row in members:
+                        store.mark_failed(job.listing_id, str(exc), now=current)
+                    continue
+
+                report["processed"] += 1
+                facts = profile.facts()
+                in_progress = any(group.in_progress for group in profile.plans.values())
+                next_due = (
+                    current
+                    + (
+                        config.ttl.seconds("plan_in_progress")
+                        if in_progress
+                        else config.ttl.seconds("plan")
                     )
-                store.schedule(job.listing_id, next_due, force_plans=False)
+                    * 1000
+                )
+                for job, _row in members:
+                    change = db.update_parcel_profile(job.listing_id, facts)
+                    report["updated"] += 1
+                    if change["kind"] != "unchanged":
+                        report["changed"] += 1
+                        store.add_observation(
+                            job.listing_id,
+                            profile.parcel_id,
+                            change["kind"],
+                            {"before": change["before"], "after": change["after"]},
+                            now=current,
+                        )
+                    store.schedule(job.listing_id, next_due, force_plans=False)
+    finally:
+        for created in worker_stores:
+            try:
+                created.close()
+            except Exception:  # pragma: no cover - best effort cleanup
+                logger.debug("could not close a worker parcel store", exc_info=True)
+        worker_stores.clear()
+
     store.prune_cache(now=current)
     store.prune_observations(now=current)
     return report

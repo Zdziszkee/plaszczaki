@@ -22,12 +22,10 @@ import { Route as AdminScraperRouteImport } from './routes/admin/scraper'
 import { Route as AdminSourcesRouteImport } from './routes/admin/sources'
 import { Route as ApiListingsRouteImport } from './routes/api/listings'
 import { Route as ApiRcnRouteImport } from './routes/api/rcn'
-import { Route as ApiSourcesRouteImport } from './routes/api/sources'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiListingsIdRouteImport } from './routes/api/listings/$id'
 import { Route as ApiListingsClustersRouteImport } from './routes/api/listings/clusters'
 import { Route as ApiListingsStatsRouteImport } from './routes/api/listings/stats'
-import { Route as ApiRcnStatusRouteImport } from './routes/api/rcn/status'
 import { Route as ApiListingsIdRcnRouteImport } from './routes/api/listings/$id.rcn'
 
 const IndexRoute = IndexRouteImport.update({
@@ -95,11 +93,6 @@ const ApiRcnRoute = ApiRcnRouteImport.update({
   path: '/api/rcn',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiSourcesRoute = ApiSourcesRouteImport.update({
-  id: '/api/sources',
-  path: '/api/sources',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -120,11 +113,6 @@ const ApiListingsStatsRoute = ApiListingsStatsRouteImport.update({
   path: '/stats',
   getParentRoute: () => ApiListingsRoute,
 } as any)
-const ApiRcnStatusRoute = ApiRcnStatusRouteImport.update({
-  id: '/status',
-  path: '/status',
-  getParentRoute: () => ApiRcnRoute,
-} as any)
 const ApiListingsIdRcnRoute = ApiListingsIdRcnRouteImport.update({
   id: '/rcn',
   path: '/rcn',
@@ -144,13 +132,11 @@ export interface FileRoutesByFullPath {
   '/admin/scraper': typeof AdminScraperRoute
   '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
-  '/api/rcn': typeof ApiRcnRouteWithChildren
-  '/api/sources': typeof ApiSourcesRoute
+  '/api/rcn': typeof ApiRcnRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/listings/$id': typeof ApiListingsIdRouteWithChildren
   '/api/listings/clusters': typeof ApiListingsClustersRoute
   '/api/listings/stats': typeof ApiListingsStatsRoute
-  '/api/rcn/status': typeof ApiRcnStatusRoute
   '/api/listings/$id/rcn': typeof ApiListingsIdRcnRoute
 }
 export interface FileRoutesByTo {
@@ -166,13 +152,11 @@ export interface FileRoutesByTo {
   '/admin/scraper': typeof AdminScraperRoute
   '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
-  '/api/rcn': typeof ApiRcnRouteWithChildren
-  '/api/sources': typeof ApiSourcesRoute
+  '/api/rcn': typeof ApiRcnRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/listings/$id': typeof ApiListingsIdRouteWithChildren
   '/api/listings/clusters': typeof ApiListingsClustersRoute
   '/api/listings/stats': typeof ApiListingsStatsRoute
-  '/api/rcn/status': typeof ApiRcnStatusRoute
   '/api/listings/$id/rcn': typeof ApiListingsIdRcnRoute
 }
 export interface FileRoutesById {
@@ -189,13 +173,11 @@ export interface FileRoutesById {
   '/admin/scraper': typeof AdminScraperRoute
   '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
-  '/api/rcn': typeof ApiRcnRouteWithChildren
-  '/api/sources': typeof ApiSourcesRoute
+  '/api/rcn': typeof ApiRcnRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/listings/$id': typeof ApiListingsIdRouteWithChildren
   '/api/listings/clusters': typeof ApiListingsClustersRoute
   '/api/listings/stats': typeof ApiListingsStatsRoute
-  '/api/rcn/status': typeof ApiRcnStatusRoute
   '/api/listings/$id/rcn': typeof ApiListingsIdRcnRoute
 }
 export interface FileRouteTypes {
@@ -214,12 +196,10 @@ export interface FileRouteTypes {
     | '/admin/sources'
     | '/api/listings'
     | '/api/rcn'
-    | '/api/sources'
     | '/api/auth/$'
     | '/api/listings/$id'
     | '/api/listings/clusters'
     | '/api/listings/stats'
-    | '/api/rcn/status'
     | '/api/listings/$id/rcn'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -236,12 +216,10 @@ export interface FileRouteTypes {
     | '/admin/sources'
     | '/api/listings'
     | '/api/rcn'
-    | '/api/sources'
     | '/api/auth/$'
     | '/api/listings/$id'
     | '/api/listings/clusters'
     | '/api/listings/stats'
-    | '/api/rcn/status'
     | '/api/listings/$id/rcn'
   id:
     | '__root__'
@@ -258,12 +236,10 @@ export interface FileRouteTypes {
     | '/admin/sources'
     | '/api/listings'
     | '/api/rcn'
-    | '/api/sources'
     | '/api/auth/$'
     | '/api/listings/$id'
     | '/api/listings/clusters'
     | '/api/listings/stats'
-    | '/api/rcn/status'
     | '/api/listings/$id/rcn'
   fileRoutesById: FileRoutesById
 }
@@ -278,8 +254,7 @@ export interface RootRouteChildren {
   OfertyRoute: typeof OfertyRoute
   RegisterRoute: typeof RegisterRoute
   ApiListingsRoute: typeof ApiListingsRouteWithChildren
-  ApiRcnRoute: typeof ApiRcnRouteWithChildren
-  ApiSourcesRoute: typeof ApiSourcesRoute
+  ApiRcnRoute: typeof ApiRcnRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
 
@@ -376,13 +351,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiRcnRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/sources': {
-      id: '/api/sources'
-      path: '/api/sources'
-      fullPath: '/api/sources'
-      preLoaderRoute: typeof ApiSourcesRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -410,13 +378,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/listings/stats'
       preLoaderRoute: typeof ApiListingsStatsRouteImport
       parentRoute: typeof ApiListingsRoute
-    }
-    '/api/rcn/status': {
-      id: '/api/rcn/status'
-      path: '/status'
-      fullPath: '/api/rcn/status'
-      preLoaderRoute: typeof ApiRcnStatusRouteImport
-      parentRoute: typeof ApiRcnRoute
     }
     '/api/listings/$id/rcn': {
       id: '/api/listings/$id/rcn'
@@ -468,17 +429,6 @@ const ApiListingsRouteWithChildren = ApiListingsRoute._addFileChildren(
   ApiListingsRouteChildren,
 )
 
-interface ApiRcnRouteChildren {
-  ApiRcnStatusRoute: typeof ApiRcnStatusRoute
-}
-
-const ApiRcnRouteChildren: ApiRcnRouteChildren = {
-  ApiRcnStatusRoute: ApiRcnStatusRoute,
-}
-
-const ApiRcnRouteWithChildren =
-  ApiRcnRoute._addFileChildren(ApiRcnRouteChildren)
-
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRouteWithChildren,
@@ -490,8 +440,7 @@ const rootRouteChildren: RootRouteChildren = {
   OfertyRoute: OfertyRoute,
   RegisterRoute: RegisterRoute,
   ApiListingsRoute: ApiListingsRouteWithChildren,
-  ApiRcnRoute: ApiRcnRouteWithChildren,
-  ApiSourcesRoute: ApiSourcesRoute,
+  ApiRcnRoute: ApiRcnRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }
 export const routeTree = rootRouteImport

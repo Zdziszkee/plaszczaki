@@ -22,7 +22,7 @@ from urllib.parse import urljoin, urlsplit
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import Query, SearchPage
+from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
 from plaszczaki_scraper.adapters.common import find_city, find_price, street_name, text
 from plaszczaki_scraper.adapters.html_source import HtmlSourceAdapter, QuerySpec
 from plaszczaki_scraper.models import Listing, PropertyType
@@ -86,7 +86,7 @@ class SyndyksprzedaAdapter(HtmlSourceAdapter):
         tree = lxml_html.fromstring(html)
         title = _title(tree)
         if "404" in (title or ""):
-            raise ValueError("syndyksprzeda index page is missing")
+            raise ParseError("syndyksprzeda index page is missing")
         pages = _active_links(tree)
         self.stats = {
             "pages": 0,
