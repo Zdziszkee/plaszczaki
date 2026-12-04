@@ -315,7 +315,10 @@ ordering, and it never persists normalized scoring factors.
 Each payload contains neutral facts only:
 
 - `geo` — raw distances in km to the nearest rail station, tram stop, lake, river
-  and forest, plus station/stop names when known.
+  and forest, plus station/stop names when known. Rail and tram cover geocoded
+  flats, houses and plots; nature covers houses and plots. `config/facts.json`
+  caps the search radius (10 km for rail, forest, lake and river; 3 km for tram),
+  so `null` means “nothing within reach”, not zero.
 - `metrics` — `ceiling_height_m` and `large_windows`.
 - `features` — `insulation`, `new_windows`, `charm`, `building_plot`, `utilities`,
   `mountains` and `tourist_area`, each `true`/`false`/`null`.

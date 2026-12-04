@@ -6,9 +6,9 @@
 		"distance_zero_km": 3.0
 	},
 	"nature": {
-		"forest": { "zero_m": 3000 },
-		"lake": { "zero_m": 3000 },
-		"river": { "zero_m": 3000 }
+		"forest": { "zero_m": 10000 },
+		"lake": { "zero_m": 10000 },
+		"river": { "zero_m": 10000 }
 	},
 	"comps": {
 		"radius_km": 2.5,

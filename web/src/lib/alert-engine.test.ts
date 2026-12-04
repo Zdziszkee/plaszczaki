@@ -230,6 +230,25 @@ describe("alert field catalog", () => {
 		);
 	});
 
+	it("keeps the geo distances in their own category", () => {
+		const distances = ALERT_FIELD_GROUPS.find(
+			(entry) => entry.id === "distances",
+		);
+		expect(distances?.fields.map((entry) => entry.id)).toEqual([
+			"geoRailStationKm",
+			"geoForestKm",
+			"geoRiverKm",
+			"geoLakeKm",
+			"geoTramStopKm",
+		]);
+		for (const entry of distances?.fields ?? []) {
+			expect(entry.kind).toBe("number");
+			expect(entry.unit).toBe("km");
+			expect(entry.operators).toContain("lte");
+			expect(entry.description).toBeTruthy();
+		}
+	});
+
 	it("creates usable defaults", () => {
 		const defaultCondition = createCondition();
 		expect(defaultCondition.type).toBe("condition");

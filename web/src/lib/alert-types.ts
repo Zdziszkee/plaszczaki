@@ -73,6 +73,7 @@ export type AlertFieldCategory =
 	| "building"
 	| "amenities"
 	| "location"
+	| "distances"
 	| "dates"
 	| "seller"
 	| "facts"

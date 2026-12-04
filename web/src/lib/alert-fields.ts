@@ -105,6 +105,7 @@ const CATEGORY_LABELS: Record<AlertFieldCategory, string> = {
 	building: "Budynek",
 	amenities: "Udogodnienia",
 	location: "Lokalizacja",
+	distances: "Odległości (przyroda i kolej)",
 	dates: "Daty",
 	seller: "Sprzedawca",
 	facts: "Fakty i cechy",
@@ -118,6 +119,7 @@ const CATEGORY_ORDER: readonly AlertFieldCategory[] = [
 	"building",
 	"amenities",
 	"location",
+	"distances",
 	"dates",
 	"seller",
 	"facts",
@@ -484,6 +486,70 @@ export const ALERT_FIELDS: readonly AlertFieldDefinition[] = [
 		{ unit: "km" },
 	),
 
+	// Distances to nature and rail, measured by the scraper for geocoded offers
+	// and stored in `facts.geo`. A missing value means "nothing within reach",
+	// not "zero", so `missing` and `lte` behave differently.
+	field(
+		"geoRailStationKm",
+		"Odległość od stacji kolejowej",
+		"distances",
+		"number",
+		NUMBER_OPERATORS,
+		{
+			unit: "km",
+			description:
+				"Mieszkania, domy i działki. Dane do 10 km; brak wartości oznacza brak stacji w tym zasięgu.",
+		},
+	),
+	field(
+		"geoForestKm",
+		"Odległość od lasu",
+		"distances",
+		"number",
+		NUMBER_OPERATORS,
+		{
+			unit: "km",
+			description:
+				"Tylko domy i działki. Dane do 10 km; brak wartości oznacza brak lasu w tym zasięgu.",
+		},
+	),
+	field(
+		"geoRiverKm",
+		"Odległość od rzeki",
+		"distances",
+		"number",
+		NUMBER_OPERATORS,
+		{
+			unit: "km",
+			description:
+				"Tylko domy i działki. Dane do 10 km; brak wartości oznacza brak rzeki w tym zasięgu.",
+		},
+	),
+	field(
+		"geoLakeKm",
+		"Odległość od jeziora",
+		"distances",
+		"number",
+		NUMBER_OPERATORS,
+		{
+			unit: "km",
+			description:
+				"Tylko domy i działki. Dane do 10 km; brak wartości oznacza brak jeziora w tym zasięgu.",
+		},
+	),
+	field(
+		"geoTramStopKm",
+		"Odległość od przystanku tramwajowego",
+		"distances",
+		"number",
+		NUMBER_OPERATORS,
+		{
+			unit: "km",
+			description:
+				"Mieszkania, domy i działki. Dane do 3 km; brak wartości oznacza brak przystanku w tym zasięgu.",
+		},
+	),
+
 	// Dates
 	field("availableFrom", "Dostępne od", "dates", "date", DATE_OPERATORS),
 	field("publishedAt", "Data publikacji", "dates", "date", DATE_OPERATORS),
@@ -536,52 +602,6 @@ export const ALERT_FIELDS: readonly AlertFieldDefinition[] = [
 		"facts",
 		"boolean",
 		BOOLEAN_OPERATORS,
-	),
-	field(
-		"geoRailStationKm",
-		"Odległość od stacji kolejowej",
-		"facts",
-		"number",
-		NUMBER_OPERATORS,
-		{ unit: "km" },
-	),
-	field(
-		"geoTramStopKm",
-		"Odległość od przystanku tramwajowego",
-		"facts",
-		"number",
-		NUMBER_OPERATORS,
-		{ unit: "km" },
-	),
-	field(
-		"geoLakeKm",
-		"Odległość od jeziora",
-		"facts",
-		"number",
-		NUMBER_OPERATORS,
-		{
-			unit: "km",
-		},
-	),
-	field(
-		"geoRiverKm",
-		"Odległość od rzeki",
-		"facts",
-		"number",
-		NUMBER_OPERATORS,
-		{
-			unit: "km",
-		},
-	),
-	field(
-		"geoForestKm",
-		"Odległość od lasu",
-		"facts",
-		"number",
-		NUMBER_OPERATORS,
-		{
-			unit: "km",
-		},
 	),
 	field(
 		"ceilingHeight",

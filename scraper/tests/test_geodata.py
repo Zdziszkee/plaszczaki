@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from pyproj import Transformer
@@ -15,6 +16,7 @@ from plaszczaki_scraper.geodata import (
     _shapefile_rings,
     _simplify_lnglat,
     _transit_category,
+    fetch_nature,
 )
 
 
@@ -122,3 +124,61 @@ def test_geo_context_loads_transit_sidecar_without_overwriting_pois(
 
     assert {poi["cat"] for poi in context.pois} == {"grocery", "tram_stop"}
     assert context.nearest_poi(50.0, 19.0, categories=("tram_stop",)) is not None
+
+
+def _nature_cache(**extra: Any) -> dict[str, Any]:
+    ring = [[19.0, 50.0], [19.01, 50.0], [19.01, 50.01]]
+    payload: dict[str, Any] = {
+        "source": "BDOT10k",
+        "forest": [ring],
+        "water": [ring],
+    }
+    payload.update(extra)
+    return payload
+
+
+def test_fetch_nature_refetches_cache_without_lake_and_river(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pre-lake/river cache must not be reused: it would silently zero both distances."""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "nature.json").write_text(json.dumps(_nature_cache()), encoding="utf-8")
+    monkeypatch.setattr("plaszczaki_scraper.geodata.cache_dir", lambda: cache)
+    calls: list[bool] = []
+
+    def fake_bdot(*, force: bool) -> tuple[list[Any], list[Any], list[Any], list[Any]]:
+        calls.append(force)
+        ring = [[19.0, 50.0], [19.01, 50.0], [19.01, 50.01]]
+        return [ring], [ring], [ring], [ring]
+
+    monkeypatch.setattr("plaszczaki_scraper.geodata._fetch_bdot_nature", fake_bdot)
+
+    report = fetch_nature()
+
+    assert calls == [False]
+    assert report["lake"] == 1
+    assert report["river"] == 1
+    stored = json.loads((cache / "nature.json").read_text(encoding="utf-8"))
+    assert stored["lake"] and stored["river"]
+
+
+def test_fetch_nature_keeps_complete_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "nature.json").write_text(
+        json.dumps(_nature_cache(lake=[[[19.0, 50.0]]], river=[[[19.1, 50.1]]])),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("plaszczaki_scraper.geodata.cache_dir", lambda: cache)
+
+    def fail(*, force: bool) -> tuple[list[Any], list[Any], list[Any], list[Any]]:
+        raise AssertionError("complete cache must not trigger a download")
+
+    monkeypatch.setattr("plaszczaki_scraper.geodata._fetch_bdot_nature", fail)
+
+    report = fetch_nature()
+
+    assert report["cached"] is True
+    assert report["lake"] == 1
+    assert report["river"] == 1

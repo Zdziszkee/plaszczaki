@@ -206,6 +206,24 @@ The editor validates rules, shows matching offers in a live preview and stores
 the rule in SQLite. Existing offers form a silent baseline; only listings
 discovered after saving the rule can notify.
 
+The **Odległości (przyroda i kolej)** category holds the measured distances:
+`geoRailStationKm`, `geoForestKm`, `geoRiverKm`, `geoLakeKm` and
+`geoTramStopKm`. Rail and tram are measured for geocoded flats, houses and
+plots, nature only for houses and plots. Distances are capped at 10 km (3 km for
+tram), and a missing value means “nothing within reach”, so `≤ X km` and `brak`
+answer different questions. They come from `facts.geo`, so they only change when
+the scraper refreshes `data/cache/nature.json` and `poi.json` and re-extracts
+facts:
+
+```bash
+uv run --directory scraper python -m plaszczaki_scraper geodata --part nature --force
+uv run --directory scraper python -m plaszczaki_scraper geodata --part poi --force
+uv run --directory scraper python -m plaszczaki_scraper facts
+```
+
+`facts --pending` is not enough after a cache refresh: the facts version does not
+change, so a full pass (no `--pending`) is what recomputes the distances.
+
 The `plaszczaki-alerts.timer` worker checks new listing IDs every five minutes.
 Matches are always written to the in-app inbox. When SMTP is configured, each
 user receives one grouped email per run containing all new matches. SMTP is
