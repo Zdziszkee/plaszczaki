@@ -43,6 +43,15 @@ const KOLEJ_PLUS_SOURCE = "kolej-plus";
 const KOLEJ_PLUS_URL = "/data/kolej-plus.geojson";
 const KOLEJ_PLUS_ATTRIBUTION = PLANNED_RAIL_ATTRIBUTION;
 
+const ZSK_KDP_SOURCE = "zsk-kdp";
+/**
+ * Curated high-speed corridors from the ZSK concept (zsk.gov.pl), committed as
+ * a static snapshot. The query string only invalidates stale browser caches.
+ */
+const ZSK_KDP_URL = "/data/zsk-kdp.geojson?v=2026-12-03";
+const ZSK_KDP_ATTRIBUTION =
+	'Korytarze KDP — <a href="https://zsk.gov.pl/o-projekcie/mapa/">ZSK (Port Polska)</a>, przebieg orientacyjny';
+
 /** Line layers that should show the project popup and pointer cursor. */
 export const PLANNED_RAIL_LINE_LAYERS = [
 	LAYER_IDS.plannedRailConstruction,
@@ -50,6 +59,7 @@ export const PLANNED_RAIL_LINE_LAYERS = [
 	LAYER_IDS.portPolskaLine,
 	LAYER_IDS.kolejPlusLine,
 	LAYER_IDS.kolejPlusPoint,
+	LAYER_IDS.zskKdpLine,
 ] as const;
 
 const MODEL_ID = "wind-turbine";
@@ -688,6 +698,87 @@ export function addKolejPlusLayers(map: MapboxMap): void {
 				"circle-stroke-width": 1.5,
 				"circle-emissive-strength": 1,
 			},
+		});
+	}
+}
+
+/**
+ * High-speed corridors from the Zintegrowana Sieć Kolejowa concept: planned
+ * lines only, drawn in the article's convention (red = 350 km/h, blue =
+ * 250 km/h). Dashed because the ZSK map shows corridors, not final alignments.
+ */
+export function addZskKdpLayers(map: MapboxMap): void {
+	if (!map.getSource(ZSK_KDP_SOURCE)) {
+		map.addSource(ZSK_KDP_SOURCE, {
+			type: "geojson",
+			data: ZSK_KDP_URL,
+			attribution: ZSK_KDP_ATTRIBUTION,
+		});
+	}
+
+	const casingWidth: ExpressionSpecification = [
+		"interpolate",
+		["linear"],
+		["zoom"],
+		5,
+		3.4,
+		10,
+		6,
+		14,
+		9.5,
+		18,
+		15,
+	];
+	const lineWidth: ExpressionSpecification = [
+		"interpolate",
+		["linear"],
+		["zoom"],
+		5,
+		2,
+		10,
+		3.8,
+		14,
+		6.5,
+		18,
+		11,
+	];
+
+	if (!map.getLayer(LAYER_IDS.zskKdpCasing)) {
+		map.addLayer({
+			id: LAYER_IDS.zskKdpCasing,
+			type: "line",
+			source: ZSK_KDP_SOURCE,
+			layout: { "line-cap": "round", "line-join": "round" },
+			paint: {
+				"line-color": COLORS.plannedCasing,
+				"line-width": casingWidth,
+				"line-opacity": 0.75,
+				"line-dasharray": [2, 1.5],
+			},
+			slot: "middle",
+		});
+	}
+
+	if (!map.getLayer(LAYER_IDS.zskKdpLine)) {
+		map.addLayer({
+			id: LAYER_IDS.zskKdpLine,
+			type: "line",
+			source: ZSK_KDP_SOURCE,
+			layout: { "line-cap": "round", "line-join": "round" },
+			paint: {
+				"line-color": [
+					"match",
+					["get", "speed"],
+					350,
+					COLORS.zskKdp350,
+					COLORS.zskKdp250,
+				],
+				"line-width": lineWidth,
+				"line-opacity": 0.95,
+				"line-dasharray": [2, 1.5],
+				"line-emissive-strength": 1,
+			},
+			slot: "middle",
 		});
 	}
 }
@@ -1464,6 +1555,16 @@ export function applyToggles(map: MapboxMap, toggles: LayerToggles): void {
 		map,
 		LAYER_IDS.kolejPlusPoint,
 		toggles.plannedRail && toggles.kolejPlus,
+	);
+	setVisibility(
+		map,
+		LAYER_IDS.zskKdpCasing,
+		toggles.plannedRail && toggles.zskKdp,
+	);
+	setVisibility(
+		map,
+		LAYER_IDS.zskKdpLine,
+		toggles.plannedRail && toggles.zskKdp,
 	);
 
 	setVisibility(map, LAYER_IDS.tramCasing, toggles.tram);

@@ -56,6 +56,8 @@ export const COLORS = {
 	plannedCasing: "#020617",
 	portPolska: "#2dd4bf",
 	kolejPlus: "#a3e635",
+	zskKdp350: "#ef4444",
+	zskKdp250: "#3b82f6",
 	tram: "#38bdf8",
 	tramCasing: "#020617",
 	station: "#fbbf24",
@@ -84,6 +86,7 @@ export type LayerToggles = {
 	plannedRail: boolean;
 	portPolska: boolean;
 	kolejPlus: boolean;
+	zskKdp: boolean;
 	tram: boolean;
 	stops: boolean;
 	boundaries: boolean;
@@ -105,6 +108,7 @@ export const DEFAULT_TOGGLES: LayerToggles = {
 	plannedRail: true,
 	portPolska: true,
 	kolejPlus: true,
+	zskKdp: true,
 	tram: true,
 	stops: true,
 	boundaries: true,
@@ -144,6 +148,8 @@ export const LAYER_IDS = {
 	kolejPlusCasing: "kolej-plus-casing",
 	kolejPlusLine: "kolej-plus-line",
 	kolejPlusPoint: "kolej-plus-point",
+	zskKdpCasing: "zsk-kdp-casing",
+	zskKdpLine: "zsk-kdp-line",
 	tramCasing: "tram-casing",
 	tramLine: "tram-line",
 	railStation: "rail-station",

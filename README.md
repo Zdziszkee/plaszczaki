@@ -112,9 +112,11 @@ Segments belonging to **Port Polska (CPK)** — Katowice–Ostrawa and the
 Jastrzębie/Wodzisław connectors — are tagged `program=port-polska` and drawn in
 teal with their own toggle. The tag also covers the PLK-managed
 Katowice–Mikołów approach, because the investment is joint CPK/PLK. In the
-current ZSK plan there is **no Port Polska rail project in Małopolska**: the
-former Małopolsko-Śląski hub (including a new Katowice–Kraków line) was dropped,
-and Podłęże–Piekiełko is a PKP PLK project shown as ordinary planned rail. The
+current ZSK plan there is **no Port Polska rail project in Małopolska** beyond
+what ZSK's KDP map adds: the former Małopolsko-Śląski hub was dropped, and
+Podłęże–Piekiełko is a PKP PLK project shown as ordinary planned rail. The
+Katowice–Kraków line that ZSK's KDP map (25.11.2026) plans as part of
+Magistrala Południowa comes from the separate KDP layer, not from OSM. The
 Olkusz–Kraków improvement is also mapped: it is not a new full line but the
 4 km Borowa Górka–Pieczyska connector in Jaworzno (Kolej Plus, PKP PLK). Its
 environmental-decision procedure resumed in 2026 and PLK lists 2028–2030.
@@ -147,6 +149,21 @@ heavy-rail ways and write deterministic GeoJSON snapshots. The map never calls
 Overpass at runtime, and the snapshots are not an official investment schedule.
 Kolej Plus project boxes and metadata live in
 `web/scripts/kolej-plus-projects.ts`.
+
+The **KDP (ZSK)** toggle draws the planned high-speed corridors of the
+Zintegrowana Sieć Kolejowa from `web/public/data/zsk-kdp.geojson`: red for
+350 km/h, blue for 250 km/h, always dashed. It is a curated snapshot, not an
+OSM extract — ZSK publishes no geometry, only a schematic map, so the corridors
+were read from the vector map at <https://zsk.gov.pl/o-projekcie/mapa/>,
+georeferenced against Poland's outline (fit error of a few km, well inside the
+±20 km accuracy the map itself declares) and labelled with the corridor names
+and speeds from Port Polska's KDP map of 25.11.2026. Every feature carries
+`corridor`, `section`, `speed` and `status: "schematic"`, and the popup says
+plainly that the map shows a corridor, not a final alignment. There is no
+refresh script: ZSK has no stable data endpoint, so the file is updated by hand
+when the concept changes. Corridors that already have OSM geometry
+(Katowice–Ostrawa, Podłęże–Piekiełko) are left to the Port Polska and planned
+rail layers, and lines the KDP map shows below 200 km/h are not included.
 
 The **Działki ewidencyjne** toggle draws cadastral parcel borders from the KIEG
 WMS (`integracja.gugik.gov.pl`, the free aggregate Geoportal itself renders) as

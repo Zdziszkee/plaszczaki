@@ -59,6 +59,11 @@ const OPTIONS: Array<{ key: keyof LayerToggles; label: string; hint: string }> =
 			label: "Kolej Plus",
 			hint: "Program Kolej Plus (PKP PLK)",
 		},
+		{
+			key: "zskKdp",
+			label: "KDP (ZSK)",
+			hint: "Korytarze 350/250 km/h (zsk.gov.pl)",
+		},
 		{ key: "tram", label: "Tramwaje", hint: "Od zbliżenia 10" },
 		{ key: "stops", label: "Przystanki", hint: "Stacje i przystanki" },
 		{ key: "boundaries", label: "Granice", hint: "Województwa i powiaty" },
@@ -637,6 +642,14 @@ export default function MapControls({
 									Kolej Plus
 								</Badge>
 								<Badge variant="outline">
+									<span className="size-1.5 rounded-full bg-red-500" />
+									KDP 350
+								</Badge>
+								<Badge variant="outline">
+									<span className="size-1.5 rounded-full bg-blue-500" />
+									KDP 250
+								</Badge>
+								<Badge variant="outline">
 									<span className="size-1.5 rounded-full bg-sky-400" />
 									tramwaje
 								</Badge>
@@ -673,6 +686,17 @@ export default function MapControls({
 									className="text-[10px] text-muted-foreground underline-offset-2 hover:underline"
 								>
 									Kolej planowana: dane © OpenStreetMap (ODbL)
+								</a>
+							)}
+							{toggles.plannedRail && toggles.zskKdp && (
+								<a
+									href="https://zsk.gov.pl/o-projekcie/mapa/"
+									target="_blank"
+									rel="noreferrer"
+									className="text-[10px] leading-4 text-muted-foreground underline-offset-2 hover:underline"
+								>
+									Korytarze KDP: Zintegrowana Sieć Kolejowa (ZSK, Port Polska) —
+									przebieg orientacyjny, nie docelowa trasa.
 								</a>
 							)}
 							{toggles.rcn && (
