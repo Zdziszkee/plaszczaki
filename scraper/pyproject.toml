@@ -6,6 +6,7 @@ readme = "README.md"
 authors = [{ name = "Zdziszkee", email = "zdziszkee@gmail.com" }]
 requires-python = ">=3.14"
 dependencies = [
+    "aiohttp>=3.13,<4",
     "duckdb>=1.5,<2",
     "flatgeobuf>=0.1.0",
     "fsspec>=2025.3.0",
@@ -15,6 +16,7 @@ dependencies = [
     "protego>=0.7,<0.8",
     "pyproj>=3.7,<4",
     "pyshp>=2.3",
+    "requests>=2.32,<3",
     "scrapling[fetchers]>=0.5.1,<0.6",
 ]
 

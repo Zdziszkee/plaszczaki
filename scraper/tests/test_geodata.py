@@ -126,6 +126,18 @@ def test_geo_context_loads_transit_sidecar_without_overwriting_pois(
     assert context.nearest_poi(50.0, 19.0, categories=("tram_stop",)) is not None
 
 
+def test_http_filesystem_is_available() -> None:
+    """BDOT10k streams single zip members over HTTP through fsspec.
+
+    fsspec only registers its HTTP filesystem when `requests` and `aiohttp` are
+    installed, so a missing extra silently turns the BDOT import into the OSM
+    fallback instead of failing loudly.
+    """
+    import fsspec
+
+    assert fsspec.get_filesystem_class("http") is not None
+
+
 def _nature_cache(**extra: Any) -> dict[str, Any]:
     ring = [[19.0, 50.0], [19.01, 50.0], [19.01, 50.01]]
     payload: dict[str, Any] = {
