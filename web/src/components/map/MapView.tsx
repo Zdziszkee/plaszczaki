@@ -20,7 +20,6 @@ import type {
 } from "#/lib/rcn-types";
 import { sourceColor } from "#/lib/source-colors";
 import {
-	COLORS,
 	LAYER_IDS,
 	type LayerToggles,
 	LISTINGS_POINTS_MIN_ZOOM,
@@ -41,7 +40,6 @@ import {
 	addPlannedRailLayers,
 	addRailLayers,
 	addTerrainLayers,
-	addZskKdpLayers,
 	applyToggles,
 	LISTINGS_AGG_SOURCE,
 	PLANNED_RAIL_LINE_LAYERS,
@@ -96,9 +94,6 @@ function featureProperties(feature: unknown): Record<string, unknown> | null {
 
 /** Popup content for a planned/under-construction rail segment. */
 function plannedRailPopupHtml(properties: Record<string, unknown>): string {
-	const isZsk = properties.program === "zsk";
-	const zskSpeed =
-		typeof properties.speed === "number" ? properties.speed : null;
 	const status =
 		properties.status === "construction"
 			? "w budowie"
@@ -108,37 +103,19 @@ function plannedRailPopupHtml(properties: Record<string, unknown>): string {
 	const statusColor =
 		properties.status === "construction"
 			? "#f472b6"
-			: isZsk
-				? zskSpeed === 350
-					? COLORS.zskKdp350
-					: COLORS.zskKdp250
-				: properties.status === "schematic"
-					? "#a3e635"
-					: "#e879f9";
+			: properties.status === "schematic"
+				? "#a3e635"
+				: "#e879f9";
 	const name = typeof properties.name === "string" ? properties.name : "";
 	const ref = typeof properties.ref === "string" ? properties.ref : "";
 	const project =
 		typeof properties.project === "string" ? properties.project : null;
-	const corridor =
-		typeof properties.corridor === "string" ? properties.corridor : null;
 	const title =
-		corridor ||
-		project ||
-		name ||
-		(ref ? `Linia kolejowa nr ${ref}` : "Linia kolejowa");
+		project || name || (ref ? `Linia kolejowa nr ${ref}` : "Linia kolejowa");
 
 	const details: string[] = [];
-	if (name && ref && !project && !corridor) details.push(`Linia nr ${ref}`);
-	if (isZsk) {
-		details.push("Program: Zintegrowana Sieć Kolejowa (KDP)");
-		if (typeof properties.section === "string") {
-			details.push(`Odcinek: ${properties.section}`);
-		}
-		if (zskSpeed !== null) {
-			details.push(`Prędkość konstrukcyjna do ${zskSpeed} km/h`);
-		}
-		details.push("Mapa wskazuje korytarz, nie docelową trasę");
-	} else if (properties.program === "port-polska") {
+	if (name && ref && !project) details.push(`Linia nr ${ref}`);
+	if (properties.program === "port-polska") {
 		details.push("Program: Port Polska (KDP)");
 		details.push("Cel realizacji: 2035");
 	} else if (properties.program === "kolej-plus") {
@@ -179,9 +156,7 @@ function plannedRailPopupHtml(properties: Record<string, unknown>): string {
 		)
 		.join("");
 
-	const source = isZsk
-		? "Dane: ZSK / Port Polska (zsk.gov.pl)"
-		: "Dane: OpenStreetMap (ODbL)";
+	const source = "Dane: OpenStreetMap (ODbL)";
 
 	return `<div style="font:12px/1.45 system-ui,sans-serif;color:var(--popover-foreground);max-width:280px">
 		<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
@@ -447,7 +422,6 @@ export default function MapView({
 			addRailLayers(map);
 			addPlannedRailLayers(map);
 			addKolejPlusLayers(map);
-			addZskKdpLayers(map);
 			addBoundaryLayers(map);
 			addParcelLayers(map);
 			addHeatmapLayers(map);

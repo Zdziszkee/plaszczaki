@@ -96,9 +96,8 @@ type PlannedRailFeature = {
  *
  * There is no Port Polska rail project in Małopolska in the current ZSK plan:
  * the former Małopolsko-Śląski hub was dropped in 2026. Podłęże–Piekiełko is a
- * PKP PLK project, not Port Polska. The Katowice–Kraków line that ZSK's KDP
- * map (25.11.2026) plans as part of Magistrala Południowa is not in OSM and
- * comes from `web/public/data/zsk-kdp.geojson` instead.
+ * PKP PLK project, not Port Polska. The Katowice–Kraków high-speed line is not
+ * in OSM and is not drawn: ZSK publishes only a schematic corridor map.
  */
 const PORT_POLSKA_NAME =
 	/Katowice\s*-\s*Ostrawa|Wodzisław Śląski - Jastrzębie Zdrój|Bohumin-Wodzisław Śląski/i;
