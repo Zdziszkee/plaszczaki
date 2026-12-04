@@ -582,8 +582,8 @@ def _fetch_bdot_nature(
 ) -> tuple[
     list[list[list[float]]],
     list[list[list[float]]],
-    list[list[list[float]]],
-    list[list[list[float]]],
+    list[list[list[float]]] | None,
+    list[list[list[float]]] | None,
 ]:
     root = cache_dir() / "bdot10k"
     root.mkdir(parents=True, exist_ok=True)
@@ -635,9 +635,14 @@ def _fetch_bdot_nature(
             else:
                 water.extend(rings)
     # BDOT's combined water layer is retained as the legacy aggregate. Separate
-    # lake/river geometry comes from OSM so the new sliders remain meaningful.
-    osm_forest, osm_water, osm_lake, osm_river = _fetch_osm_nature()
-    del osm_forest, osm_water
+    # lake/river geometry comes from OSM. When Overpass is unavailable those two
+    # stay `None` ("unknown") instead of failing the whole import, so the caller
+    # can keep BDOT forest/water plus cached lake/river geometry.
+    try:
+        _osm_forest, _osm_water, osm_lake, osm_river = _fetch_osm_nature()
+    except Exception as exc:  # OSM is best-effort here; BDOT forest/water still counts
+        logger.warning("OSM nature query failed (%s); keeping BDOT forest/water", exc)
+        osm_lake, osm_river = None, None
     return forest, water, osm_lake, osm_river
 
 
@@ -710,6 +715,11 @@ def fetch_nature(*, force: bool = False) -> dict[str, Any]:
             }
         forest, water, lake, river = _fetch_osm_nature()
         source = "OSM"
+    # Lake/river geometry is OSM-only; when Overpass is down keep what we have.
+    if lake is None:
+        lake = list(cached.get("lake", [])) if cached else []
+    if river is None:
+        river = list(cached.get("river", [])) if cached else []
     result = {
         "source": source,
         "generated_at": int(time.time() * 1000),

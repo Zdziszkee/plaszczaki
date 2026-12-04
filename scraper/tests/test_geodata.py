@@ -10,6 +10,7 @@ from pyproj import Transformer
 
 from plaszczaki_scraper.geodata import (
     GeoContext,
+    _fetch_bdot_nature,
     _geojson_polygon_rings,
     _poi_elements,
     _project_ring,
@@ -173,6 +174,65 @@ def test_fetch_nature_refetches_cache_without_lake_and_river(
     assert report["river"] == 1
     stored = json.loads((cache / "nature.json").read_text(encoding="utf-8"))
     assert stored["lake"] and stored["river"]
+
+
+def test_fetch_nature_keeps_bdot_and_cached_lakes_when_overpass_is_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BDOT forest/water must not be thrown away because Overpass is unreachable."""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    ring = [[19.0, 50.0], [19.01, 50.0], [19.01, 50.01]]
+    (cache / "nature.json").write_text(
+        json.dumps(
+            {
+                "source": "OSM",
+                "forest": [ring],
+                "water": [ring],
+                "lake": [ring],
+                "river": [ring],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("plaszczaki_scraper.geodata.cache_dir", lambda: cache)
+
+    def bdot_without_osm(*, force: bool) -> tuple[list[Any], list[Any], None, None]:
+        return [ring], [ring], None, None
+
+    monkeypatch.setattr("plaszczaki_scraper.geodata._fetch_bdot_nature", bdot_without_osm)
+
+    report = fetch_nature(force=True)
+
+    assert report["source"] == "BDOT10k"
+    assert report["forest"] == 1 and report["water"] == 1
+    assert report["lake"] == 1 and report["river"] == 1
+    stored = json.loads((cache / "nature.json").read_text(encoding="utf-8"))
+    assert stored["lake"] and stored["river"]
+
+
+def test_bdot_nature_keeps_working_when_overpass_is_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ring = [[19.0, 50.0], [19.01, 50.0], [19.01, 50.01]]
+    monkeypatch.setattr("plaszczaki_scraper.geodata.cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        "plaszczaki_scraper.geodata._extract_remote_zip_member", lambda *a, **k: None
+    )
+    monkeypatch.setattr("plaszczaki_scraper.geodata._read_flatgeobuf_rings", lambda *a, **k: [ring])
+    monkeypatch.setattr("plaszczaki_scraper.geodata._download", lambda *a, **k: None)
+    monkeypatch.setattr("plaszczaki_scraper.geodata._extract_zip_member", lambda *a, **k: None)
+    monkeypatch.setattr("plaszczaki_scraper.geodata._read_shapefile_rings", lambda *a, **k: [ring])
+
+    def overpass_down() -> tuple[list[Any], list[Any], list[Any], list[Any]]:
+        raise RuntimeError("all Overpass endpoints failed")
+
+    monkeypatch.setattr("plaszczaki_scraper.geodata._fetch_osm_nature", overpass_down)
+
+    forest, water, lake, river = _fetch_bdot_nature(force=True)
+
+    assert forest and water
+    assert lake is None and river is None
 
 
 def test_fetch_nature_keeps_complete_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
