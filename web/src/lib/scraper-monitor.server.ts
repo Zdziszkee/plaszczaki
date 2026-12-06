@@ -7,9 +7,11 @@ import {
 	sourceCatalog,
 } from "#/db/schema";
 import type {
+	ScraperErrorSample,
 	ScraperMonitorDto,
 	ScraperMonitorSummary,
 	ScraperRunStatus,
+	ScraperRunSummary,
 	ScraperSourceMonitor,
 	ScraperSourceStatus,
 	ScraperStatusDto,
@@ -25,6 +27,7 @@ type StateRow = typeof scraperSourceState.$inferSelect;
 
 type LatestRunRow = {
 	source_id: string;
+	mode: string;
 	started_at: number;
 	finished_at: number | null;
 	status: string;
@@ -34,13 +37,42 @@ type LatestRunRow = {
 	heartbeat_at: number | null;
 };
 
+type RawErrorSample = {
+	stage?: unknown;
+	kind?: unknown;
+	error?: unknown;
+	url?: unknown;
+	query_key?: unknown;
+	count?: unknown;
+	trace?: unknown;
+};
+
 type RunStats = {
-	details_failed?: number;
+	discovered?: number;
+	inserted?: number;
+	updated?: number;
+	unchanged?: number;
+	known?: number;
+	removed?: number;
+	out_of_scope?: number;
+	deferred?: number;
 	details_attempted?: number;
+	details_ok?: number;
+	details_failed?: number;
+	details_skipped?: number;
+	details_denied?: number;
+	pages_scanned?: number;
+	queries_scanned?: number;
+	http_errors?: number;
+	parse_errors?: number;
 	search_http_errors?: number;
 	search_parse_errors?: number;
 	skipped_robots?: number;
 	blocked_requests?: number;
+	error_samples?: RawErrorSample[];
+	error_samples_dropped?: number;
+	duration_seconds?: number;
+	listings_total?: number;
 };
 
 function toIso(value: Date | number | null | undefined): string | null {
@@ -102,8 +134,8 @@ function latestRuns(): LatestRunRow[] {
 			       ) AS latest_rank
 			FROM scraper_run AS r
 		)
-		SELECT source_id, started_at, finished_at, status, error, stats,
-		       heartbeat_at, substr(trace, 1, 6000) AS trace
+		SELECT source_id, mode, started_at, finished_at, status, error, stats,
+		       heartbeat_at, trace
 		FROM ranked
 		WHERE latest_rank = 1
 	`);
@@ -153,6 +185,51 @@ function runReason(run: LatestRunRow): string | null {
 	return parts.length > 0 ? parts.join("; ") : null;
 }
 
+function runSummary(run: LatestRunRow, stats: RunStats): ScraperRunSummary {
+	return {
+		mode: run.mode,
+		status: runStatus(run.status),
+		durationSeconds:
+			stats.duration_seconds == null ? null : asNumber(stats.duration_seconds),
+		discovered: asNumber(stats.discovered),
+		known: asNumber(stats.known),
+		inserted: asNumber(stats.inserted),
+		updated: asNumber(stats.updated),
+		unchanged: asNumber(stats.unchanged),
+		removed: asNumber(stats.removed),
+		outOfScope: asNumber(stats.out_of_scope),
+		detailsAttempted: asNumber(stats.details_attempted),
+		detailsOk: asNumber(stats.details_ok),
+		detailsFailed: asNumber(stats.details_failed),
+		httpErrors: asNumber(stats.http_errors),
+		searchHttpErrors: asNumber(stats.search_http_errors),
+		searchParseErrors: asNumber(stats.search_parse_errors),
+		skippedRobots: asNumber(stats.skipped_robots),
+		blockedRequests: asNumber(stats.blocked_requests),
+		listingsTotal:
+			stats.listings_total == null ? null : asNumber(stats.listings_total),
+	};
+}
+
+function sampleText(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	return trimmed === "" ? null : trimmed;
+}
+
+function toErrorSamples(stats: RunStats): ScraperErrorSample[] {
+	const raw = Array.isArray(stats.error_samples) ? stats.error_samples : [];
+	return raw.map((sample) => ({
+		stage: sampleText(sample.stage) ?? "run",
+		kind: sampleText(sample.kind) ?? "error",
+		message: sampleText(sample.error) ?? "Nieznany błąd",
+		url: sampleText(sample.url),
+		queryKey: sampleText(sample.query_key),
+		count: Math.max(1, asNumber(sample.count ?? 1)),
+		trace: sampleText(sample.trace),
+	}));
+}
+
 function sourceStatus(
 	catalog: CatalogRow,
 	state: StateRow | undefined,
@@ -196,15 +273,7 @@ function sourceStatus(
 		.slice()
 		.sort((a, b) => b.started_at - a.started_at)[0];
 	if (latest?.status === "failed" || latest?.status === "blocked") {
-		problems.push(
-			runReason(latest) ?? "Ostatnie uruchomienie zakończyło się błędem.",
-		);
 		return { status: "error", problems };
-	}
-	if (latest?.status === "partial") {
-		problems.push(
-			runReason(latest) ?? "Ostatnie uruchomienie zakończyło się częściowo.",
-		);
 	}
 
 	if (state.nextRunAt.getTime() <= now) return { status: "due", problems };
@@ -250,6 +319,7 @@ function buildMonitor(): ScraperMonitorDto {
 		const latestRun = sourceRuns
 			.slice()
 			.sort((a, b) => b.started_at - a.started_at)[0];
+		const latestStats = latestRun ? statsValue(latestRun.stats) : null;
 		if (
 			status === "scheduled" &&
 			state?.lastFinishedAt &&
@@ -273,8 +343,15 @@ function buildMonitor(): ScraperMonitorDto {
 			lastRunAt: toIso(state?.lastRunAt ?? latestRun?.started_at),
 			lastFinishedAt: toIso(state?.lastFinishedAt ?? latestRun?.finished_at),
 			lastStatus: latestRun ? runStatus(latestRun.status) : null,
-			lastError: latestRun?.error ?? null,
+			lastMode: latestRun?.mode ?? null,
+			lastError: latestRun ? runReason(latestRun) : null,
 			lastTrace: latestRun?.trace ?? null,
+			lastRun:
+				latestRun && latestStats ? runSummary(latestRun, latestStats) : null,
+			errorSamples: latestStats ? toErrorSamples(latestStats) : [],
+			errorSamplesDropped: latestStats
+				? asNumber(latestStats.error_samples_dropped)
+				: 0,
 			consecutiveFailures: state?.consecutiveFailures ?? 0,
 			status,
 			problems,

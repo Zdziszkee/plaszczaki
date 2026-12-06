@@ -1,6 +1,5 @@
 import {
 	createFileRoute,
-	Link,
 	notFound,
 	Outlet,
 	redirect,
@@ -66,50 +65,30 @@ function AdminLayout() {
 	};
 
 	return (
-		<main className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 sm:py-10">
-			<header className="flex flex-col gap-5 border-b border-border pb-6 lg:flex-row lg:items-center lg:justify-between">
-				<div className="flex flex-col gap-3">
+		<main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-10">
+			<header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+				<div className="flex min-w-0 items-center gap-2">
 					<Badge
 						variant="outline"
-						className="w-fit font-mono uppercase tracking-[0.16em]"
+						className="font-mono uppercase tracking-[0.16em]"
 					>
 						<ShieldCheckIcon />
 						Panel administracyjny
 					</Badge>
-					<div>
-						<h1 className="text-2xl font-semibold tracking-tight sm:text-4xl">
-							Zarządzanie scraperem
-						</h1>
-						<p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-							Sprawdzaj kondycję źródeł, harmonogram i ostatnie błędy pobierania
-							ogłoszeń.
-						</p>
-					</div>
-				</div>
-				<div className="flex flex-wrap items-center gap-2">
-					<Button asChild variant="outline" size="sm">
-						<Link
-							to="/admin/scraper"
-							activeProps={{ className: "bg-accent text-accent-foreground" }}
-						>
-							Źródła
-						</Link>
-					</Button>
 					<span className="hidden max-w-56 truncate text-xs text-muted-foreground sm:inline">
 						{adminSession.user.email}
 					</span>
-					<Button
-						type="button"
-						variant="ghost"
-						size="sm"
-						className="hidden md:inline-flex"
-						onClick={signOut}
-						disabled={signingOut}
-					>
-						{signingOut ? <Spinner /> : <LogOutIcon data-icon="inline-start" />}
-						Wyloguj
-					</Button>
 				</div>
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					onClick={signOut}
+					disabled={signingOut}
+				>
+					{signingOut ? <Spinner /> : <LogOutIcon data-icon="inline-start" />}
+					Wyloguj
+				</Button>
 			</header>
 			{error && (
 				<Alert variant="destructive" className="mt-5">

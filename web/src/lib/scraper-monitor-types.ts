@@ -18,6 +18,38 @@ export type ScraperSourceStatus =
 	| "disabled"
 	| "unscheduled";
 
+export type ScraperErrorSample = {
+	stage: string;
+	kind: string;
+	message: string;
+	url: string | null;
+	queryKey: string | null;
+	count: number;
+	trace: string | null;
+};
+
+export type ScraperRunSummary = {
+	mode: string | null;
+	status: ScraperRunStatus | null;
+	durationSeconds: number | null;
+	discovered: number;
+	known: number;
+	inserted: number;
+	updated: number;
+	unchanged: number;
+	removed: number;
+	outOfScope: number;
+	detailsAttempted: number;
+	detailsOk: number;
+	detailsFailed: number;
+	httpErrors: number;
+	searchHttpErrors: number;
+	searchParseErrors: number;
+	skippedRobots: number;
+	blockedRequests: number;
+	listingsTotal: number | null;
+};
+
 export type ScraperSourceMonitor = {
 	id: string;
 	label: string;
@@ -32,8 +64,12 @@ export type ScraperSourceMonitor = {
 	lastRunAt: string | null;
 	lastFinishedAt: string | null;
 	lastStatus: ScraperRunStatus | null;
+	lastMode: string | null;
 	lastError: string | null;
 	lastTrace: string | null;
+	lastRun: ScraperRunSummary | null;
+	errorSamples: ScraperErrorSample[];
+	errorSamplesDropped: number;
 	consecutiveFailures: number;
 	status: ScraperSourceStatus;
 	problems: string[];
