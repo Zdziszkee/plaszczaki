@@ -85,11 +85,6 @@ function MapPage() {
 		// of the session.
 		const previousOverflow = document.body.style.overflow;
 		document.body.style.overflow = "hidden";
-		// The side panel is the desktop default; phones start with just the map.
-		const mobileQuery = window.matchMedia("(max-width: 767px)");
-		const syncControls = () => setControlsOpen(!mobileQuery.matches);
-		syncControls();
-		mobileQuery.addEventListener("change", syncControls);
 		try {
 			const raw = window.localStorage.getItem(TOGGLES_STORAGE_KEY);
 			if (raw) {
@@ -116,7 +111,6 @@ function MapPage() {
 			// Storage disabled or malformed: keep the defaults.
 		}
 		return () => {
-			mobileQuery.removeEventListener("change", syncControls);
 			document.body.style.overflow = previousOverflow;
 		};
 	}, []);
