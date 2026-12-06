@@ -106,6 +106,7 @@ export const COLORS = {
 export type LayerToggles = {
 	rail: boolean;
 	plannedRail: boolean;
+	plannedStations: boolean;
 	portPolska: boolean;
 	kolejPlus: boolean;
 	tram: boolean;
@@ -128,6 +129,7 @@ export type LayerToggles = {
 export const DEFAULT_TOGGLES: LayerToggles = {
 	rail: true,
 	plannedRail: true,
+	plannedStations: true,
 	portPolska: true,
 	kolejPlus: true,
 	tram: true,
@@ -165,6 +167,8 @@ export const LAYER_IDS = {
 	plannedRailConstruction: "planned-rail-construction",
 	plannedRailCasingProposed: "planned-rail-casing-proposed",
 	plannedRailProposed: "planned-rail-proposed",
+	plannedStationPoint: "planned-station-point",
+	plannedStationLabel: "planned-station-label",
 	portPolskaCasing: "port-polska-casing",
 	portPolskaLine: "port-polska-line",
 	kolejPlusCasing: "kolej-plus-casing",

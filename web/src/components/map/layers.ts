@@ -28,6 +28,7 @@ import {
 import type { ListingFeatureCollection, ListingsMode } from "./listings-types";
 import { type AggregateMapTheme, readAggregateMapTheme } from "./map-theme";
 import { PLANNED_RAIL_SNAPSHOT_VERSION } from "./planned-rail-snapshot";
+import { PLANNED_STATIONS_SNAPSHOT_VERSION } from "./planned-stations-snapshot";
 
 /** One vector source serves rail, boundaries and the POI heatmap. */
 const STREETS_SOURCE = "streets";
@@ -43,6 +44,10 @@ const KOLEJ_PLUS_SOURCE = "kolej-plus";
 const KOLEJ_PLUS_URL = "/data/kolej-plus.geojson";
 const KOLEJ_PLUS_ATTRIBUTION = PLANNED_RAIL_ATTRIBUTION;
 
+const PLANNED_STATIONS_SOURCE = "planned-stations";
+/** Committed OSM snapshot, regenerated with `bun run data:planned-stations`. */
+const PLANNED_STATIONS_URL = `/data/planned-stations.geojson?v=${PLANNED_STATIONS_SNAPSHOT_VERSION}`;
+
 /** Line layers that should show the project popup and pointer cursor. */
 export const PLANNED_RAIL_LINE_LAYERS = [
 	LAYER_IDS.plannedRailConstruction,
@@ -51,6 +56,9 @@ export const PLANNED_RAIL_LINE_LAYERS = [
 	LAYER_IDS.kolejPlusLine,
 	LAYER_IDS.kolejPlusPoint,
 ] as const;
+
+/** Point layers that should show the planned-station popup and pointer cursor. */
+export const PLANNED_STATION_LAYERS = [LAYER_IDS.plannedStationPoint] as const;
 
 const MODEL_ID = "wind-turbine";
 const WIND_FARM_SOURCE = "wind-farm";
@@ -687,6 +695,77 @@ export function addKolejPlusLayers(map: MapboxMap): void {
 				"circle-stroke-color": COLORS.labelHalo,
 				"circle-stroke-width": 1.5,
 				"circle-emissive-strength": 1,
+			},
+		});
+	}
+}
+
+/**
+ * Planned and under-construction stations and stops from the committed OSM
+ * snapshot. The point colour separates works in progress from proposals;
+ * labels start at city scale so the layer does not bury the existing stops.
+ */
+export function addPlannedStationLayers(map: MapboxMap): void {
+	if (!map.getSource(PLANNED_STATIONS_SOURCE)) {
+		map.addSource(PLANNED_STATIONS_SOURCE, {
+			type: "geojson",
+			data: PLANNED_STATIONS_URL,
+			attribution: PLANNED_RAIL_ATTRIBUTION,
+		});
+	}
+
+	const stationColor: ExpressionSpecification = [
+		"match",
+		["get", "status"],
+		"construction",
+		COLORS.plannedConstruction,
+		COLORS.plannedProposed,
+	];
+
+	if (!map.getLayer(LAYER_IDS.plannedStationPoint)) {
+		map.addLayer({
+			id: LAYER_IDS.plannedStationPoint,
+			type: "circle",
+			source: PLANNED_STATIONS_SOURCE,
+			minzoom: 6,
+			paint: {
+				"circle-radius": [
+					"interpolate",
+					["linear"],
+					["zoom"],
+					6,
+					3,
+					12,
+					5,
+					16,
+					7,
+				],
+				"circle-color": stationColor,
+				"circle-stroke-color": COLORS.labelHalo,
+				"circle-stroke-width": 1.4,
+				"circle-emissive-strength": 1,
+			},
+		});
+	}
+
+	if (!map.getLayer(LAYER_IDS.plannedStationLabel)) {
+		map.addLayer({
+			id: LAYER_IDS.plannedStationLabel,
+			type: "symbol",
+			source: PLANNED_STATIONS_SOURCE,
+			minzoom: 10,
+			layout: {
+				"text-field": ["coalesce", ["get", "name"], ""],
+				"text-size": ["interpolate", ["linear"], ["zoom"], 10, 10, 16, 12],
+				"text-offset": [0, 1.1],
+				"text-anchor": "top",
+				"text-allow-overlap": false,
+				"text-padding": 3,
+			},
+			paint: {
+				"text-color": COLORS.plannedProposed,
+				"text-halo-color": COLORS.labelHalo,
+				"text-halo-width": 1.3,
 			},
 		});
 	}
@@ -1561,6 +1640,9 @@ export function applyToggles(map: MapboxMap, toggles: LayerToggles): void {
 	setVisibility(map, LAYER_IDS.plannedRailConstruction, toggles.plannedRail);
 	setVisibility(map, LAYER_IDS.plannedRailCasingProposed, toggles.plannedRail);
 	setVisibility(map, LAYER_IDS.plannedRailProposed, toggles.plannedRail);
+
+	setVisibility(map, LAYER_IDS.plannedStationPoint, toggles.plannedStations);
+	setVisibility(map, LAYER_IDS.plannedStationLabel, toggles.plannedStations);
 	setVisibility(
 		map,
 		LAYER_IDS.portPolskaCasing,

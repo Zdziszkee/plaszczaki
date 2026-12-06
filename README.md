@@ -121,6 +121,17 @@ Olkusz–Kraków improvement is also mapped: it is not a new full line but the
 4 km Borowa Górka–Pieczyska connector in Jaworzno (Kolej Plus, PKP PLK). Its
 environmental-decision procedure resumed in 2026 and PLK lists 2028–2030.
 
+Planned and under-construction stations and stops are a separate point layer
+from `web/public/data/planned-stations.geojson` (© OpenStreetMap contributors,
+ODbL), with their own toggle. OSM supplies the coordinates and the raw
+station tags; `web/scripts/planned-stations-projects.ts` adds the public project
+name, stage and a `robocza` flag for provisional names. The script logs
+announced stops that have no OSM geometry yet instead of inventing coordinates:
+
+```bash
+bun run data:planned-stations
+```
+
 Kolej Plus has its own lime layer and `web/public/data/kolej-plus.geojson`
 (© OpenStreetMap contributors, ODbL). It includes both new lines and
 modernisations of existing tracks for the current PKP PLK projects in the two

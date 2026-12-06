@@ -13,6 +13,7 @@
     "start": "bun run .output/server/index.mjs",
     "typecheck": "tsc --noEmit",
     "data:planned-rail": "bun scripts/fetch-planned-rail.ts",
+    "data:planned-stations": "bun scripts/fetch-planned-stations.ts",
     "data:kolej-plus": "bun scripts/fetch-kolej-plus.ts",
     "data:macro": "bun scripts/fetch-macro.ts",
     "alerts": "bun run scripts/run-alerts.ts",

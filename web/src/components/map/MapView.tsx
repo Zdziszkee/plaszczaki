@@ -42,11 +42,13 @@ import {
 	addKolejPlusLayers,
 	addParcelLayers,
 	addPlannedRailLayers,
+	addPlannedStationLayers,
 	addRailLayers,
 	addTerrainLayers,
 	applyToggles,
 	LISTINGS_AGG_SOURCE,
 	PLANNED_RAIL_LINE_LAYERS,
+	PLANNED_STATION_LAYERS,
 	RCN_SOURCE,
 	sync3d,
 	syncAggregateTheme,
@@ -174,6 +176,59 @@ function plannedRailPopupHtml(properties: Record<string, unknown>): string {
 		<div style="font-weight:600;margin-bottom:4px">${escapeHtml(title)}</div>
 		${detailsHtml}
 		<div style="margin-top:6px;font-size:10px;color:var(--muted-foreground)">${source}</div>
+	</div>`;
+}
+
+/** Popup content for a planned/under-construction station or stop. */
+function plannedStationPopupHtml(properties: Record<string, unknown>): string {
+	const status =
+		properties.status === "construction" ? "w budowie" : "planowana";
+	const statusColor =
+		properties.status === "construction" ? "#f472b6" : "#e879f9";
+	const name =
+		typeof properties.name === "string" ? properties.name : "Stacja kolejowa";
+
+	const details: string[] = [];
+	if (properties.kind === "station") details.push("Stacja");
+	else if (properties.kind === "halt") details.push("Przystanek");
+	if (properties.name_status === "robocza") details.push("Nazwa robocza");
+	if (typeof properties.project === "string") {
+		details.push(`Projekt: ${properties.project}`);
+	}
+	if (properties.program === "kolej-plus") {
+		details.push("Program: Kolej Plus");
+	} else if (properties.program === "pkp-plk") {
+		details.push("Inwestor: PKP PLK");
+	} else if (properties.program === "port-polska") {
+		details.push("Program: Port Polska (KDP)");
+	} else if (properties.program === "ska") {
+		details.push("Program: Szybka Kolej Aglomeracyjna");
+	}
+	if (typeof properties.stage === "string") {
+		details.push(`Etap: ${properties.stage}`);
+	}
+	if (typeof properties.target === "string") {
+		details.push(`Plan realizacji: ${properties.target}`);
+	}
+	if (typeof properties.operator === "string") {
+		details.push(`Zarządca: ${properties.operator}`);
+	}
+
+	const detailsHtml = details
+		.map(
+			(detail) =>
+				`<div style="color:var(--muted-foreground)">${escapeHtml(detail)}</div>`,
+		)
+		.join("");
+
+	return `<div style="font:12px/1.45 system-ui,sans-serif;color:var(--popover-foreground);max-width:280px">
+		<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
+			<span style="width:8px;height:8px;border-radius:9999px;background:${statusColor}"></span>
+			<span style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted-foreground)">${status}</span>
+		</div>
+		<div style="font-weight:600;margin-bottom:4px">${escapeHtml(name)}</div>
+		${detailsHtml}
+		<div style="margin-top:6px;font-size:10px;color:var(--muted-foreground)">Migawka OSM; nie jest to oficjalny harmonogram. Dane: OpenStreetMap (ODbL)</div>
 	</div>`;
 }
 
@@ -435,6 +490,7 @@ export default function MapView({
 			addContourLayers(map);
 			addRailLayers(map);
 			addPlannedRailLayers(map);
+			addPlannedStationLayers(map);
 			addKolejPlusLayers(map);
 			addBoundaryLayers(map);
 			addParcelLayers(map);
@@ -748,6 +804,14 @@ export default function MapView({
 						? map.queryRenderedFeatures(point, { layers: plannedLayers })
 								.length > 0
 						: false;
+				const plannedStationLayers = togglesRef.current.plannedStations
+					? PLANNED_STATION_LAYERS.filter((id) => map.getLayer(id))
+					: [];
+				const hoveringPlannedStation =
+					point && plannedStationLayers.length > 0
+						? map.queryRenderedFeatures(point, { layers: plannedStationLayers })
+								.length > 0
+						: false;
 				const listingLayers = togglesRef.current.listings
 					? [
 							LAYER_IDS.listingPoint,
@@ -789,7 +853,11 @@ export default function MapView({
 					aggregateFeature ? LISTINGS_AGG_SOURCE : RCN_SOURCE,
 				);
 				map.getCanvas().style.cursor =
-					hoveringPlanned || hoveringListing || hoveringAggregate || hoveringRcn
+					hoveringPlanned ||
+					hoveringPlannedStation ||
+					hoveringListing ||
+					hoveringAggregate ||
+					hoveringRcn
 						? "pointer"
 						: "";
 
@@ -978,6 +1046,29 @@ export default function MapView({
 				})
 					.setLngLat(event.lngLat)
 					.setHTML(plannedRailPopupHtml(plannedProperties))
+					.addTo(map);
+				return;
+			}
+
+			const plannedStationLayers = PLANNED_STATION_LAYERS.filter((id) =>
+				map.getLayer(id),
+			);
+			const plannedStationFeature =
+				plannedStationLayers.length > 0
+					? map.queryRenderedFeatures(event.point, {
+							layers: plannedStationLayers,
+						})[0]
+					: undefined;
+			const plannedStationProperties = featureProperties(plannedStationFeature);
+			if (plannedStationProperties) {
+				closePopup();
+				popupRef.current = new mapboxgl.Popup({
+					closeButton: true,
+					offset: 12,
+					maxWidth: "320px",
+				})
+					.setLngLat(event.lngLat)
+					.setHTML(plannedStationPopupHtml(plannedStationProperties))
 					.addTo(map);
 				return;
 			}

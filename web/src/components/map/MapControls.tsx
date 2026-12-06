@@ -54,6 +54,11 @@ const OPTIONS: Array<{ key: keyof LayerToggles; label: string; hint: string }> =
 			hint: "W budowie i planowana (OSM)",
 		},
 		{
+			key: "plannedStations",
+			label: "Planowane przystanki",
+			hint: "Nowe stacje i przystanki (OSM)",
+		},
+		{
 			key: "portPolska",
 			label: "Port Polska (KDP)",
 			hint: "Katowice–Ostrawa (CPK/PLK)",
@@ -656,6 +661,10 @@ export default function MapControls({
 									<span className="size-1.5 rounded-full bg-sky-300" />
 									przystanki
 								</Badge>
+								<Badge variant="outline">
+									<span className="size-1.5 rounded-full bg-fuchsia-400" />
+									planowane
+								</Badge>
 								{toggles.traffic && (
 									<>
 										<Badge variant="outline">
@@ -673,14 +682,15 @@ export default function MapControls({
 									</>
 								)}
 							</div>
-							{toggles.plannedRail && (
+							{(toggles.plannedRail || toggles.plannedStations) && (
 								<a
 									href="https://www.openstreetmap.org/copyright"
 									target="_blank"
 									rel="noreferrer"
 									className="text-[10px] text-muted-foreground underline-offset-2 hover:underline"
 								>
-									Kolej planowana: dane © OpenStreetMap (ODbL)
+									Kolej planowana i planowane przystanki: dane © OpenStreetMap
+									(ODbL)
 								</a>
 							)}
 							{toggles.rcn && (

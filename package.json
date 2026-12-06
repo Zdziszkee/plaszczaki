@@ -13,6 +13,7 @@
     "format": "biome format --write",
     "lint": "biome lint",
     "data:planned-rail": "bun run --cwd web data:planned-rail",
+    "data:planned-stations": "bun run --cwd web data:planned-stations",
     "data:kolej-plus": "bun run --cwd web data:kolej-plus",
     "data:macro": "bun run --cwd web data:macro",
     "alerts": "bun run --cwd web alerts",
