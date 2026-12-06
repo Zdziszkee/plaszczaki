@@ -33,7 +33,11 @@ import type {
 	OfferType,
 	PostedWithin,
 } from "#/lib/listing-filter-types";
-import { LAND_CATEGORY_LABELS, PLAN_STATUS_LABELS } from "#/lib/parcel-labels";
+import {
+	BUILDING_TYPE_FILTER_OPTIONS,
+	PLOT_BUILDABILITY_LABELS,
+} from "#/lib/listing-labels";
+import { LAND_CATEGORY_LABELS } from "#/lib/parcel-labels";
 import type { RcnMapFilters } from "#/lib/rcn-types";
 import { sourceColor } from "#/lib/source-colors";
 import { cn } from "#/lib/utils";
@@ -110,14 +114,11 @@ const LAND_CATEGORY_OPTIONS = [
 	{ value: "unknown", label: LAND_CATEGORY_LABELS.unknown },
 ] as const;
 
-const PLAN_STATUS_OPTIONS = [
-	{ value: "", label: "Wszystkie statusy" },
-	{ value: "binding", label: PLAN_STATUS_LABELS.binding },
-	{ value: "adoption", label: PLAN_STATUS_LABELS.adoption },
-	{ value: "in_progress", label: PLAN_STATUS_LABELS.in_progress },
-	{ value: "obsolete", label: PLAN_STATUS_LABELS.obsolete },
-	{ value: "none", label: PLAN_STATUS_LABELS.none },
-	{ value: "unknown", label: PLAN_STATUS_LABELS.unknown },
+const PLOT_BUILDABILITY_OPTIONS = [
+	{ value: "", label: "Wszystkie" },
+	{ value: "yes", label: PLOT_BUILDABILITY_LABELS.yes },
+	{ value: "no", label: PLOT_BUILDABILITY_LABELS.no },
+	{ value: "unknown", label: PLOT_BUILDABILITY_LABELS.unknown },
 ] as const;
 
 export default function MapControls({
@@ -468,46 +469,42 @@ export default function MapControls({
 									</label>
 									<label className="flex flex-col gap-1 text-xs">
 										<span className="text-muted-foreground">
-											Plan miejscowy (MPZP)
+											Możliwość zabudowy
 										</span>
 										<select
-											id="listing-mpzp-status"
+											id="listing-plot-buildability"
 											className={selectClass}
-											value={filters.mpzpStatus ?? ""}
+											value={filters.plotBuildability ?? ""}
 											onChange={(event) =>
 												onFiltersChange({
-													mpzpStatus: event.target.value
+													plotBuildability: event.target.value
 														? (event.target
-																.value as ListingFilters["mpzpStatus"])
+																.value as ListingFilters["plotBuildability"])
 														: undefined,
 												})
 											}
 										>
-											{PLAN_STATUS_OPTIONS.map((option) => (
-												<option key={option.value} value={option.value}>
+											{PLOT_BUILDABILITY_OPTIONS.map((option) => (
+												<option key={option.label} value={option.value}>
 													{option.label}
 												</option>
 											))}
 										</select>
 									</label>
 									<label className="flex flex-col gap-1 text-xs">
-										<span className="text-muted-foreground">
-											Plan ogólny (POG)
-										</span>
+										<span className="text-muted-foreground">Typ budynku</span>
 										<select
-											id="listing-pog-status"
+											id="listing-building-type"
 											className={selectClass}
-											value={filters.pogStatus ?? ""}
+											value={filters.buildingType ?? ""}
 											onChange={(event) =>
 												onFiltersChange({
-													pogStatus: event.target.value
-														? (event.target
-																.value as ListingFilters["pogStatus"])
-														: undefined,
+													buildingType: event.target.value || undefined,
 												})
 											}
 										>
-											{PLAN_STATUS_OPTIONS.map((option) => (
+											<option value="">Wszystkie typy</option>
+											{BUILDING_TYPE_FILTER_OPTIONS.map((option) => (
 												<option key={option.value} value={option.value}>
 													{option.label}
 												</option>

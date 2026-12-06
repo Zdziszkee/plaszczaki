@@ -80,6 +80,103 @@ export const BUILDING_TYPE_LABELS: Record<string, string> = {
 	other: "inny",
 };
 
+export type BuildingTypeFilterOption = {
+	value: string;
+	label: string;
+	aliases: readonly string[];
+};
+
+/**
+ * Building types offered by the map filter, grouped so one option covers
+ * every spelling a source stores (`block` and `blok`, `tenement` and
+ * `kamienica`, ...).
+ */
+export const BUILDING_TYPE_FILTER_OPTIONS: readonly BuildingTypeFilterOption[] =
+	[
+		{
+			value: "block",
+			label: "blok",
+			aliases: [
+				"block",
+				"blok",
+				"budynek_wielorodzinny",
+				"niski_wielorodzinny",
+			],
+		},
+		{
+			value: "apartment_building",
+			label: "apartamentowiec",
+			aliases: ["apartment_building", "mieszkalno_biurowy"],
+		},
+		{
+			value: "tenement",
+			label: "kamienica",
+			aliases: ["tenement", "kamienica"],
+		},
+		{
+			value: "detached_house",
+			label: "dom wolnostojący",
+			aliases: [
+				"detached_house",
+				"detached",
+				"wolnostojacy",
+				"budynek_wolnostojacy",
+				"house",
+				"private_house",
+				"dom_jednorodzinny",
+				"dom",
+				"willa",
+			],
+		},
+		{
+			value: "semi_detached_house",
+			label: "dom bliźniaczy",
+			aliases: ["semi_detached_house", "blizniak"],
+		},
+		{
+			value: "row_house",
+			label: "dom szeregowy",
+			aliases: [
+				"row_house",
+				"szeregowy",
+				"szeregowiec",
+				"segment",
+				"segment_srodkowy",
+			],
+		},
+		{
+			value: "office",
+			label: "biurowiec",
+			aliases: ["office", "office_building", "biurowiec"],
+		},
+		{ value: "highrise", label: "wieżowiec", aliases: ["wiezowiec"] },
+		{ value: "warehouse", label: "magazyn", aliases: ["warehouse"] },
+		{
+			value: "shopping_centre",
+			label: "centrum handlowe",
+			aliases: ["shopping_centre"],
+		},
+		{
+			value: "other",
+			label: "inny",
+			aliases: ["other", "pozostale", "inna"],
+		},
+	];
+
+/** Aliases stored for a filter option, or null for an unknown option. */
+export function buildingTypeAliases(value: string): readonly string[] | null {
+	return (
+		BUILDING_TYPE_FILTER_OPTIONS.find((option) => option.value === value)
+			?.aliases ?? null
+	);
+}
+
+export const PLOT_BUILDABILITY_LABELS: Record<string, string> = {
+	yes: "budowlana",
+	no: "niebudowlana",
+	unknown: "brak danych",
+};
+
 export const BUILDING_MATERIAL_LABELS: Record<string, string> = {
 	brick: "cegła",
 	aerated_concrete: "beton komórkowy",

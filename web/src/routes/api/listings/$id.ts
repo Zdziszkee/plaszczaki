@@ -102,6 +102,7 @@ export const Route = createFileRoute("/api/listings/$id")({
 						auctionRound: listing.auctionRound,
 						caseNumber: listing.caseNumber,
 						facts: listing.facts,
+						plotBuildability: listing.plotBuildability,
 						parcelId: listing.parcelId,
 						parcelLandUse: listing.parcelLandUse,
 						parcelLandCategory: listing.parcelLandCategory,
@@ -194,6 +195,7 @@ export const Route = createFileRoute("/api/listings/$id")({
 					auctionRound: row.auctionRound,
 					caseNumber: row.caseNumber,
 					facts: row.facts,
+					plotBuildability: row.plotBuildability,
 					parcelId: row.parcelId,
 					parcelLandUse: row.parcelLandUse,
 					parcelLandCategory:

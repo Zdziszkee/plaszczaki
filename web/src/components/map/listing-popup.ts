@@ -10,7 +10,6 @@ import {
 	stringValue,
 } from "#/lib/listing-labels";
 import {
-	buildableSummary,
 	dominantPlanZone,
 	formatBuildablePct,
 	landClassLabel,
@@ -369,14 +368,6 @@ function mpzpOutsideCardHtml(details: ListingDetails): string {
 	</div>`;
 }
 
-function buildableSummaryHtml(plans: ListingPlan[]): string {
-	const summary = buildableSummary(plans);
-	const note = summary.note
-		? `<span class="listing-plan-buildable-note">${escapeHtml(summary.note)}</span>`
-		: "";
-	return `<div class="listing-plan-buildable listing-plan-buildable--${summary.tone}"><strong>${escapeHtml(summary.label)}</strong>${note}</div>`;
-}
-
 /** One warning per distinct conflict reported by the scraper. */
 function planConflictsHtml(plans: ListingPlan[]): string {
 	const messages = [
@@ -425,7 +416,6 @@ function mpzpPlanSection(details: ListingDetails): string {
 			: "";
 	return `<section class="listing-popup-section" aria-labelledby="listing-mpzp-title">
 		<h3 id="listing-mpzp-title" class="listing-popup-section-title">Obowiązujący MPZP</h3>
-		${buildableSummaryHtml(plans)}
 		${change}
 		${card}
 		${history}

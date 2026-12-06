@@ -4,6 +4,7 @@ import type {
 	ListingPlan,
 	ParcelLandCategory,
 	ParcelPlanStatus,
+	PlotBuildability,
 } from "#/lib/listing-types";
 
 /** Canonical listing fields returned by the map's on-demand detail endpoint. */
@@ -72,6 +73,7 @@ export type ListingDetails = {
 	auctionRound: number | null;
 	caseNumber: string | null;
 	facts: ListingFacts | null;
+	plotBuildability: PlotBuildability | null;
 	parcelId: string | null;
 	parcelLandUse: string | null;
 	parcelLandCategory: ParcelLandCategory | null;

@@ -359,6 +359,22 @@ export const ALERT_FIELDS: readonly AlertFieldDefinition[] = [
 	field("floor", "Piętro", "property", "number", NUMBER_OPERATORS),
 	field("floorLabel", "Piętro (opis)", "property", "text", TEXT_OPERATORS),
 	field("buildYear", "Rok budowy", "property", "number", NUMBER_OPERATORS),
+	field(
+		"plotBuildability",
+		"Możliwość zabudowy",
+		"property",
+		"enum",
+		ENUM_OPERATORS,
+		{
+			options: [
+				option("yes", "budowlana"),
+				option("no", "niebudowlana"),
+				option("unknown", "brak danych"),
+			],
+			description:
+				"Jedna ocena działki: potwierdzona przez opis, MPZP, plan ogólny lub plan w opracowaniu.",
+		},
+	),
 	field("condition", "Stan", "property", "enum", ENUM_OPERATORS, {
 		options: optionsFromLabels(CONDITION_LABELS),
 	}),
@@ -589,10 +605,14 @@ export const ALERT_FIELDS: readonly AlertFieldDefinition[] = [
 	),
 	field(
 		"featureBuildingPlot",
-		"Możliwość zabudowy",
+		"Możliwość zabudowy (sam opis)",
 		"facts",
 		"boolean",
 		BOOLEAN_OPERATORS,
+		{
+			description:
+				"Wyłącznie wzmianka w opisie oferty; pełna ocena jest w polu „Możliwość zabudowy”.",
+		},
 	),
 	field("featureUtilities", "Media", "facts", "boolean", BOOLEAN_OPERATORS),
 	field("featureMountains", "Góry", "facts", "boolean", BOOLEAN_OPERATORS),

@@ -362,6 +362,12 @@ The land-use code maps to a coarse category (rolna, leśna, budowlana, wodna,
 inna). Land and plans are separate facts: a plot can be `R` in EGiB and covered
 by a building plan, or the other way round.
 
+`plot_buildability` on `listing` is the single answer for "is this plot
+building land?": `yes` as soon as the description, MPZP, POG or a plan in
+progress says so, `no` when nothing confirms it and a source excludes it, and
+`unknown` otherwise. The facts and plan refresh keep it current;
+`plans buildability` backfills it for every plot.
+
 Freshness is driven by two loops:
 
 1. `parcels watch-plans` checks a per-gmina publication watermark in the

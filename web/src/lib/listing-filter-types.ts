@@ -1,6 +1,7 @@
 /** Client-safe listing filter types and validation. */
 
-import type { ParcelLandCategory, ParcelPlanStatus } from "./listing-types";
+import { buildingTypeAliases } from "./listing-labels";
+import type { ParcelLandCategory, PlotBuildability } from "./listing-types";
 
 export const OFFER_TYPES = [
 	"sale",
@@ -38,14 +39,12 @@ export const PARCEL_LAND_CATEGORIES = [
 	"unknown",
 ] as const satisfies readonly ParcelLandCategory[];
 
-export const PARCEL_PLAN_STATUSES = [
-	"binding",
-	"adoption",
-	"in_progress",
-	"obsolete",
-	"none",
+/** Values of the single plot building-land verdict. */
+export const PLOT_BUILDABILITY_VALUES = [
+	"yes",
+	"no",
 	"unknown",
-] as const satisfies readonly ParcelPlanStatus[];
+] as const satisfies readonly PlotBuildability[];
 
 export type ListingFilters = {
 	offerType?: OfferType;
@@ -54,8 +53,8 @@ export type ListingFilters = {
 	sourceId?: string;
 	postedWithin?: PostedWithin;
 	landCategory?: ParcelLandCategory;
-	mpzpStatus?: ParcelPlanStatus;
-	pogStatus?: ParcelPlanStatus;
+	plotBuildability?: PlotBuildability;
+	buildingType?: string;
 	minPrice?: number;
 	maxPrice?: number;
 	sort?: ListingSort;
@@ -72,8 +71,7 @@ const OFFER_TYPE_SET = new Set<string>(OFFER_TYPES);
 const PROPERTY_TYPE_SET = new Set<string>(PROPERTY_TYPES);
 const POSTED_WITHIN_SET = new Set<string>(POSTED_WITHIN_VALUES);
 const LAND_CATEGORY_SET = new Set<string>(PARCEL_LAND_CATEGORIES);
-const MPZP_STATUS_SET = new Set<string>(PARCEL_PLAN_STATUSES);
-const POG_STATUS_SET = new Set<string>(PARCEL_PLAN_STATUSES);
+const PLOT_BUILDABILITY_SET = new Set<string>(PLOT_BUILDABILITY_VALUES);
 const LISTING_SORT_SET = new Set<string>(LISTING_SORTS);
 
 function nonEmptyString(value: unknown): string | undefined {
@@ -123,14 +121,14 @@ export function sanitizeListingFilters(value: unknown): ListingFilters {
 		filters.landCategory = landCategory as ParcelLandCategory;
 	}
 
-	const mpzpStatus = nonEmptyString(input.mpzpStatus);
-	if (mpzpStatus && MPZP_STATUS_SET.has(mpzpStatus)) {
-		filters.mpzpStatus = mpzpStatus as ParcelPlanStatus;
+	const plotBuildability = nonEmptyString(input.plotBuildability);
+	if (plotBuildability && PLOT_BUILDABILITY_SET.has(plotBuildability)) {
+		filters.plotBuildability = plotBuildability as PlotBuildability;
 	}
 
-	const pogStatus = nonEmptyString(input.pogStatus);
-	if (pogStatus && POG_STATUS_SET.has(pogStatus)) {
-		filters.pogStatus = pogStatus as ParcelPlanStatus;
+	const buildingType = nonEmptyString(input.buildingType);
+	if (buildingType && buildingTypeAliases(buildingType)) {
+		filters.buildingType = buildingType;
 	}
 
 	filters.minPrice = positiveInt(input.minPrice);
@@ -160,8 +158,8 @@ export function parseListingFilters(search: URLSearchParams): ListingFilters {
 		sourceId: search.get("sourceId"),
 		postedWithin: search.get("postedWithin"),
 		landCategory: search.get("landCategory"),
-		mpzpStatus: search.get("mpzpStatus"),
-		pogStatus: search.get("pogStatus"),
+		plotBuildability: search.get("plotBuildability"),
+		buildingType: search.get("buildingType"),
 		minPrice: search.get("minPrice"),
 		maxPrice: search.get("maxPrice"),
 		sort: search.get("sort"),
@@ -210,8 +208,10 @@ export function filtersToSearchParams(
 	if (filters.landCategory) {
 		params.set("landCategory", filters.landCategory);
 	}
-	if (filters.mpzpStatus) params.set("mpzpStatus", filters.mpzpStatus);
-	if (filters.pogStatus) params.set("pogStatus", filters.pogStatus);
+	if (filters.plotBuildability) {
+		params.set("plotBuildability", filters.plotBuildability);
+	}
+	if (filters.buildingType) params.set("buildingType", filters.buildingType);
 	if (filters.minPrice !== undefined) {
 		params.set("minPrice", String(filters.minPrice));
 	}

@@ -223,6 +223,8 @@ export function listingFieldValue(
 			return listing.facts?.features?.charm ?? null;
 		case "featureBuildingPlot":
 			return listing.facts?.features?.building_plot ?? null;
+		case "plotBuildability":
+			return listing.plotBuildability ?? null;
 		case "featureUtilities":
 			return listing.facts?.features?.utilities ?? null;
 		case "featureMountains":

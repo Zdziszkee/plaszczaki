@@ -14,6 +14,7 @@ import type {
 	ListingFacts,
 	ListingParcelFacts,
 	ListingPreview,
+	PlotBuildability,
 } from "#/lib/listing-types";
 
 export const user = sqliteTable("user", {
@@ -391,6 +392,10 @@ export const listing = sqliteTable(
 		factsVersion: text("listing_facts_version"),
 		factsAt: integer("listing_facts_at", { mode: "timestamp_ms" }),
 
+		// One verdict for "is this plot building land?", driven by the
+		// description and every plan row (MPZP, POG, plan in progress).
+		plotBuildability: text("plot_buildability").$type<PlotBuildability>(),
+
 		// Parcel enrichment (EGiB land class + local plan), refreshed in postprocess.
 		parcelId: text("parcel_id"),
 		parcelRegion: text("parcel_region"),
@@ -430,6 +435,10 @@ export const listing = sqliteTable(
 		index("listing_geo_idx").on(table.lat, table.lng),
 		index("listing_facts_idx").on(table.propertyType, table.factsAt),
 		index("listing_first_seen_idx").on(table.firstSeenAt),
+		index("listing_plot_buildability_idx").on(
+			table.propertyType,
+			table.plotBuildability,
+		),
 		index("listing_parcel_land_idx").on(
 			table.propertyType,
 			table.parcelLandCategory,

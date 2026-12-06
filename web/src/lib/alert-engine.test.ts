@@ -658,6 +658,13 @@ describe("alert matching semantics", () => {
 		expect(listingFieldValue(listing(), "largeWindows")).toBe(true);
 		expect(listingFieldValue(listing(), "featureInsulation")).toBe(true);
 		expect(listingFieldValue(listing(), "featureCharm")).toBe(false);
+		expect(
+			listingFieldValue(
+				listing({ plotBuildability: "yes" }),
+				"plotBuildability",
+			),
+		).toBe("yes");
+		expect(listingFieldValue(listing(), "plotBuildability")).toBeNull();
 		expect(listingFieldValue(listing(), "geoRailStationKm")).toBe(1.2);
 		expect(listingFieldValue(listing(), "geoForestKm")).toBe(2.2);
 		expect(listingFieldValue(listing(), "priceBenchmark")).toBe(850_000);

@@ -5,6 +5,7 @@ import {
 	between,
 	eq,
 	gte,
+	inArray,
 	isNotNull,
 	lte,
 	type SQL,
@@ -16,6 +17,7 @@ import type {
 	ListingFilters,
 	PostedWithin,
 } from "./listing-filter-types";
+import { buildingTypeAliases } from "./listing-labels";
 import {
 	escapeLikePattern,
 	foldSearchText,
@@ -83,11 +85,12 @@ export function buildListingConditions(
 	if (filters.landCategory && !skip.has("landCategory")) {
 		conditions.push(eq(listing.parcelLandCategory, filters.landCategory));
 	}
-	if (filters.mpzpStatus && !skip.has("mpzpStatus")) {
-		conditions.push(eq(listing.parcelMpzpStatus, filters.mpzpStatus));
+	if (filters.plotBuildability && !skip.has("plotBuildability")) {
+		conditions.push(eq(listing.plotBuildability, filters.plotBuildability));
 	}
-	if (filters.pogStatus && !skip.has("pogStatus")) {
-		conditions.push(eq(listing.parcelPogStatus, filters.pogStatus));
+	if (filters.buildingType && !skip.has("buildingType")) {
+		const aliases = buildingTypeAliases(filters.buildingType);
+		if (aliases) conditions.push(inArray(listing.buildingType, [...aliases]));
 	}
 	if (filters.minPrice !== undefined && !skip.has("minPrice")) {
 		conditions.push(gte(listing.pricePln, filters.minPrice));

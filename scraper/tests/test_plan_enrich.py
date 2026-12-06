@@ -1088,6 +1088,8 @@ CREATE TABLE listing (
     parcel_id TEXT,
     lat REAL,
     lng REAL,
+    listing_facts TEXT,
+    plot_buildability TEXT,
     parcel_facts TEXT
 );
 CREATE TABLE listing_plan (

@@ -515,6 +515,10 @@ def _parser() -> argparse.ArgumentParser:
         help="show plan source counts and service coverage",
     )
     plans_status.add_argument("--config", type=Path, help="path to plans.json")
+    plans_sub.add_parser(
+        "buildability",
+        help="recompute the plot building-land verdict for every plot",
+    )
     plans_coverage = plans_sub.add_parser(
         "coverage",
         help="show plan sources and read-only DB plan coverage",
@@ -1627,6 +1631,16 @@ def _cmd_plans(args: argparse.Namespace) -> int:
                 indent=2,
             )
         )
+        return 0
+
+    if args.plans_command == "buildability":
+        db = Database(default_database_path())
+        try:
+            db.verify_schema()
+            updated = db.refresh_all_plot_buildability()
+        finally:
+            db.close()
+        print(json.dumps({"updated": updated}, ensure_ascii=False, indent=2))
         return 0
 
     if args.plans_command == "refresh":

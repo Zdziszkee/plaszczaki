@@ -83,6 +83,13 @@ export type ParcelPlanStatus =
 	| "none"
 	| "unknown";
 
+/**
+ * Whether a plot is building land according to at least one source
+ * (description, MPZP, POG or a plan in progress). `no` means no source
+ * confirmed it and at least one source explicitly excluded it.
+ */
+export type PlotBuildability = "yes" | "no" | "unknown";
+
 export type ListingParcelPlan = {
 	id: string;
 	title: string;
@@ -262,6 +269,7 @@ export type ListingRecord = {
 	extractionModel: string | null;
 	extra: Record<string, unknown>;
 	facts: ListingFacts | null;
+	plotBuildability?: PlotBuildability | null;
 	parcelId?: string | null;
 	parcelLandUse?: string | null;
 	parcelLandCategory?: ParcelLandCategory | null;

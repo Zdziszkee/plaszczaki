@@ -84,6 +84,7 @@ type ListingRow = {
 	extractionModel: string | null;
 	extra: Record<string, unknown>;
 	facts: ListingRecord["facts"];
+	plotBuildability: ListingRecord["plotBuildability"];
 	parcelId: string | null;
 	parcelLandUse: string | null;
 	parcelLandCategory: string | null;

@@ -9,6 +9,7 @@ import {
 	MARKET_LABELS,
 	OWNERSHIP_LABELS,
 	PARKING_LABELS,
+	PLOT_BUILDABILITY_LABELS,
 	SECURITY_LABELS,
 	SELLER_TYPE_LABELS,
 	stringValue,
@@ -135,6 +136,27 @@ function formatEnergyCertificate(value: string | null): string | null {
 	return text.toUpperCase() === "EXEMPT" ? "zwolniony" : text.toUpperCase();
 }
 
+/** Which sources contributed to the single building-land verdict. */
+function plotBuildabilityDetail(details: ListingDetails): string | null {
+	const sources = new Set<string>();
+	if (details.facts?.features?.building_plot === true) {
+		sources.add("opis ogłoszenia");
+	}
+	for (const plan of details.plans ?? []) {
+		if (plan.details?.category !== "building") continue;
+		if (plan.kind === "mpzp") sources.add("MPZP");
+		else if (plan.kind === "pog") sources.add("plan ogólny");
+		else sources.add("studium");
+	}
+	if (details.plotBuildability === "yes") {
+		return sources.size > 0 ? `źródło: ${[...sources].join(", ")}` : null;
+	}
+	if (details.plotBuildability === "no") {
+		return "brak potwierdzenia w źródłach";
+	}
+	return null;
+}
+
 /**
  * Every attribute group worth showing for this listing.
  *
@@ -243,14 +265,15 @@ export function listingAttributeGroups(
 						.join(" · ")
 				: null,
 		);
-		if (details.facts?.features?.building_plot === true) {
-			add(
-				basics,
-				"Typ działki (ogłoszenie)",
-				"budowlana",
-				"na podstawie opisu ogłoszenia, nie z EGiB",
-			);
-		}
+		add(
+			basics,
+			"Możliwość zabudowy",
+			isPlot
+				? (PLOT_BUILDABILITY_LABELS[details.plotBuildability ?? ""] ??
+						"brak danych")
+				: null,
+			isPlot ? plotBuildabilityDetail(details) : null,
+		);
 		add(basics, "Dane z", formatParcelDate(details.parcelCheckedAt));
 	}
 	addRequired(
@@ -360,9 +383,6 @@ export function listingAttributeGroups(
 		if (details.facts?.features?.utilities === true) {
 			add(amenities, "Media", "wzmianka w opisie");
 		}
-		if (details.facts?.features?.building_plot === true) {
-			add(amenities, "Możliwość zabudowy", "potwierdzona w opisie");
-		}
 	}
 
 	const neighbourhood = push("Okolica");
@@ -445,6 +465,13 @@ export function quickListingAttributes(
 			formatAreaValue(
 				numberValue(properties.landAreaM2) ?? numberValue(properties.areaM2),
 			),
+		);
+		const buildability = stringValue(properties.plotBuildability);
+		add(
+			"Możliwość zabudowy",
+			buildability
+				? (PLOT_BUILDABILITY_LABELS[buildability] ?? buildability)
+				: null,
 		);
 	} else {
 		add(

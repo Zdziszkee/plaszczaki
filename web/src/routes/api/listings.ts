@@ -78,6 +78,7 @@ export const Route = createFileRoute("/api/listings")({
 						publishedAt: listing.publishedAt,
 						firstSeenAt: listing.firstSeenAt,
 						facts: listing.facts,
+						plotBuildability: listing.plotBuildability,
 						buildingType: listing.buildingType,
 						buildYear: listing.buildYear,
 						heating: listing.heating,
@@ -154,6 +155,7 @@ export const Route = createFileRoute("/api/listings")({
 								publishedAt:
 									row.publishedAt?.getTime() ?? row.firstSeenAt.getTime(),
 								facts: row.facts,
+								plotBuildability: row.plotBuildability,
 								buildingType: row.buildingType,
 								buildYear: row.buildYear,
 								heating: row.heating,

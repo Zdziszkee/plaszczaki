@@ -28,6 +28,7 @@ from plaszczaki_scraper.attributes import (
 from plaszczaki_scraper.canonical import canonical_key
 from plaszczaki_scraper.config import SourceConfig, SourcesConfig, repo_root
 from plaszczaki_scraper.models import Listing
+from plaszczaki_scraper.plans.buildability import plot_buildability
 
 LISTING_COLUMNS = (
     "source_id",
@@ -234,6 +235,7 @@ EXPECTED_SCHEMA: dict[str, set[str]] = {
         "listing_facts",
         "listing_facts_version",
         "listing_facts_at",
+        "plot_buildability",
         *PARCEL_COLUMNS,
     },
     "listing_snapshot": {
@@ -2285,6 +2287,7 @@ class Database:
                 """,
                 updates,
             )
+        self.refresh_plot_buildability(int(update[3]) for update in updates)
         return len(updates)
 
     def invalidate_facts(self, listing_ids: list[int]) -> int:
@@ -2298,6 +2301,67 @@ class Database:
                 listing_ids,
             )
         return cursor.rowcount
+
+    def refresh_plot_buildability(self, listing_ids: Iterable[int]) -> int:
+        """Recompute the single plot building-land verdict.
+
+        The description flag and every current plan row (MPZP, POG, project)
+        feed one value, so the map filter, the popup and the alert rules all
+        read the same answer. Non-plot listings are cleared instead of keeping
+        a stale verdict from an earlier classification.
+        """
+        ids = sorted({int(value) for value in listing_ids})
+        if not ids:
+            return 0
+        updates: list[tuple[str | None, int]] = []
+        for start in range(0, len(ids), 400):
+            chunk = ids[start : start + 400]
+            placeholders = ", ".join("?" for _ in chunk)
+            rows = self.conn.execute(
+                f"""
+                SELECT l.id, l.property_type, l.listing_facts, p.role, p.details
+                FROM listing AS l
+                LEFT JOIN listing_plan AS p ON p.listing_id = l.id
+                WHERE l.id IN ({placeholders})
+                """,
+                chunk,
+            ).fetchall()
+            grouped: dict[int, tuple[str, Any, list[dict[str, Any]]]] = {}
+            for row in rows:
+                listing_id = int(row["id"])
+                current = grouped.get(listing_id)
+                if current is None:
+                    current = (str(row["property_type"] or ""), row["listing_facts"], [])
+                    grouped[listing_id] = current
+                if row["role"] is not None:
+                    current[2].append({"role": row["role"], "details": row["details"]})
+            for listing_id, (property_type, raw_facts, plans) in grouped.items():
+                if property_type != "plot":
+                    updates.append((None, listing_id))
+                    continue
+                facts: Any = raw_facts
+                if isinstance(raw_facts, str):
+                    try:
+                        facts = json.loads(raw_facts)
+                    except json.JSONDecodeError:
+                        facts = None
+                updates.append((plot_buildability(facts, plans), listing_id))
+        with self.conn:
+            self.conn.executemany(
+                "UPDATE listing SET plot_buildability = ? WHERE id = ?",
+                updates,
+            )
+        return len(updates)
+
+    def refresh_all_plot_buildability(self) -> int:
+        """Backfill the verdict for every plot listing."""
+        ids = [
+            int(row["id"])
+            for row in self.conn.execute(
+                "SELECT id FROM listing WHERE property_type = 'plot' ORDER BY id"
+            ).fetchall()
+        ]
+        return self.refresh_plot_buildability(ids)
 
     # -- parcel enrichment -------------------------------------------------
 
@@ -2648,6 +2712,7 @@ class Database:
                     """,
                     list(prepared.values()),
                 )
+        self.refresh_plot_buildability([listing_id])
         return len(prepared)
 
     def plan_coverage(self) -> dict[str, Any]:
@@ -2691,6 +2756,14 @@ class Database:
             ).fetchall()
         }
 
+        by_buildability = {
+            str(row["value"] or "unset"): int(row["n"])
+            for row in self.conn.execute(
+                "SELECT plot_buildability AS value, count(*) AS n FROM listing "
+                "WHERE property_type = 'plot' GROUP BY value ORDER BY n DESC"
+            ).fetchall()
+        }
+
         return {
             "plot_listings": plot_listings,
             "plot_listings_with_parcel": plot_with_parcel,
@@ -2703,6 +2776,7 @@ class Database:
                 kind: dict(sorted(roles.items())) for kind, roles in sorted(by_kind_role.items())
             },
             "plan_rows_by_source": by_source,
+            "plot_buildability": by_buildability,
         }
 
     def price_history_stats(self) -> dict[int, dict[str, Any]]:
