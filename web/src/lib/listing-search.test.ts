@@ -4,6 +4,7 @@ import {
 	foldSearchText,
 	listingSearchQuery,
 	parseListingSearch,
+	SEARCH_FOLD_PAIRS,
 } from "./listing-search";
 
 describe("listing search", () => {
@@ -11,6 +12,32 @@ describe("listing search", () => {
 		expect(foldSearchText("Łódź")).toBe("lodz");
 		expect(foldSearchText("Kraków")).toBe("krakow");
 		expect(foldSearchText("ŻÓŁĆ")).toBe("zolc");
+	});
+
+	it("folds superscripts so copied offer titles match", () => {
+		expect(foldSearchText("47,21 m²")).toBe("47,21 m2");
+		expect(parseListingSearch("3 pokoje 47,21 m² Balkon").tokens).toEqual([
+			"3",
+			"pokoje",
+			"47,21",
+			"m2",
+			"balkon",
+		]);
+	});
+
+	it("keeps every SQL fold pair in sync with the JS folding", () => {
+		for (const [from, to] of SEARCH_FOLD_PAIRS) {
+			expect(foldSearchText(from)).toBe(to);
+		}
+	});
+
+	it("drops ellipses from truncated titles", () => {
+		expect(foldSearchText("Mieszkanie z ogrodem…")).toBe(
+			"mieszkanie z ogrodem",
+		);
+		expect(foldSearchText("Mieszkanie z ogrodem...")).toBe(
+			"mieszkanie z ogrodem",
+		);
 	});
 
 	it("collapses whitespace and caps tokens", () => {

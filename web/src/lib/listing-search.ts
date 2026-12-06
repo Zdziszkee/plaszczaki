@@ -30,9 +30,44 @@ export type ListingSearchResult = {
 };
 
 /**
+ * Characters SQLite's ASCII-only `lower()` leaves untouched, each mapped to
+ * what `foldSearchText` produces for it. The server-side search builds its SQL
+ * fold chain from this list, so the two sides cannot drift apart: Polish
+ * letters (both cases), superscripts such as the `m²` in offer titles, and the
+ * `ﬁ`/`ﬂ` ligatures.
+ */
+export const SEARCH_FOLD_PAIRS = [
+	["Ą", "a"],
+	["ą", "a"],
+	["Ć", "c"],
+	["ć", "c"],
+	["Ę", "e"],
+	["ę", "e"],
+	["Ł", "l"],
+	["ł", "l"],
+	["Ń", "n"],
+	["ń", "n"],
+	["Ó", "o"],
+	["ó", "o"],
+	["Ś", "s"],
+	["ś", "s"],
+	["Ź", "z"],
+	["ź", "z"],
+	["Ż", "z"],
+	["ż", "z"],
+	["¹", "1"],
+	["²", "2"],
+	["³", "3"],
+	["ﬁ", "fi"],
+	["ﬂ", "fl"],
+] as const;
+
+/**
  * Lowercase and strip diacritics so `lodz` matches `Łódź` and `krakow`
  * matches `Kraków`. NFKD handles most Polish marks; `ł` has no decomposition
- * and is mapped explicitly. The SQL side mirrors this for Polish letters.
+ * and is mapped explicitly. Trailing ellipses from truncated offer titles are
+ * dropped so the remaining prefix still matches. The SQL side mirrors the
+ * results through `SEARCH_FOLD_PAIRS`.
  */
 export function foldSearchText(value: string): string {
 	return value
@@ -40,6 +75,8 @@ export function foldSearchText(value: string): string {
 		.normalize("NFKD")
 		.replace(/[\u0300-\u036f]/g, "")
 		.replace(/ł/g, "l")
+		.replace(/…/g, "")
+		.replace(/\.{3,}/g, "")
 		.replace(/\s+/g, " ")
 		.trim();
 }

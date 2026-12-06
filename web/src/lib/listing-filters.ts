@@ -16,7 +16,11 @@ import type {
 	ListingFilters,
 	PostedWithin,
 } from "./listing-filter-types";
-import { escapeLikePattern, foldSearchText } from "./listing-search";
+import {
+	escapeLikePattern,
+	foldSearchText,
+	SEARCH_FOLD_PAIRS,
+} from "./listing-search";
 
 type FilterKey = keyof ListingFilters;
 
@@ -100,31 +104,10 @@ export function combineConditions(conditions: SQL[]): SQL | undefined {
 }
 
 /**
- * Polish letters SQLite's ASCII-only lower() leaves untouched. Both cases are
- * replaced explicitly, mirroring `foldSearchText` in `listing-search.ts`.
+ * Case-, diacritic- and superscript-insensitive version of a text column.
+ * Applies the same replacements as `foldSearchText`, built from the shared
+ * `SEARCH_FOLD_PAIRS` list so the two sides stay in sync.
  */
-const SEARCH_FOLD_PAIRS = [
-	["Ą", "a"],
-	["ą", "a"],
-	["Ć", "c"],
-	["ć", "c"],
-	["Ę", "e"],
-	["ę", "e"],
-	["Ł", "l"],
-	["ł", "l"],
-	["Ń", "n"],
-	["ń", "n"],
-	["Ó", "o"],
-	["ó", "o"],
-	["Ś", "s"],
-	["ś", "s"],
-	["Ź", "z"],
-	["ź", "z"],
-	["Ż", "z"],
-	["ż", "z"],
-] as const;
-
-/** Case- and Polish-diacritic-insensitive version of a text column. */
 function foldedColumn(column: SQL): SQL<string> {
 	let expression = sql<string>`lower(coalesce(${column}, ''))`;
 	for (const [from, to] of SEARCH_FOLD_PAIRS) {
