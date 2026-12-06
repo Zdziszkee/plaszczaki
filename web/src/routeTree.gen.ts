@@ -25,6 +25,7 @@ import { Route as ApiRcnRouteImport } from './routes/api/rcn'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiListingsIdRouteImport } from './routes/api/listings/$id'
 import { Route as ApiListingsClustersRouteImport } from './routes/api/listings/clusters'
+import { Route as ApiListingsSearchRouteImport } from './routes/api/listings/search'
 import { Route as ApiListingsStatsRouteImport } from './routes/api/listings/stats'
 import { Route as ApiListingsIdRcnRouteImport } from './routes/api/listings/$id.rcn'
 
@@ -108,6 +109,11 @@ const ApiListingsClustersRoute = ApiListingsClustersRouteImport.update({
   path: '/clusters',
   getParentRoute: () => ApiListingsRoute,
 } as any)
+const ApiListingsSearchRoute = ApiListingsSearchRouteImport.update({
+  id: '/search',
+  path: '/search',
+  getParentRoute: () => ApiListingsRoute,
+} as any)
 const ApiListingsStatsRoute = ApiListingsStatsRouteImport.update({
   id: '/stats',
   path: '/stats',
@@ -136,6 +142,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/listings/$id': typeof ApiListingsIdRouteWithChildren
   '/api/listings/clusters': typeof ApiListingsClustersRoute
+  '/api/listings/search': typeof ApiListingsSearchRoute
   '/api/listings/stats': typeof ApiListingsStatsRoute
   '/api/listings/$id/rcn': typeof ApiListingsIdRcnRoute
 }
@@ -156,6 +163,7 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/listings/$id': typeof ApiListingsIdRouteWithChildren
   '/api/listings/clusters': typeof ApiListingsClustersRoute
+  '/api/listings/search': typeof ApiListingsSearchRoute
   '/api/listings/stats': typeof ApiListingsStatsRoute
   '/api/listings/$id/rcn': typeof ApiListingsIdRcnRoute
 }
@@ -177,6 +185,7 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/listings/$id': typeof ApiListingsIdRouteWithChildren
   '/api/listings/clusters': typeof ApiListingsClustersRoute
+  '/api/listings/search': typeof ApiListingsSearchRoute
   '/api/listings/stats': typeof ApiListingsStatsRoute
   '/api/listings/$id/rcn': typeof ApiListingsIdRcnRoute
 }
@@ -199,6 +208,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/listings/$id'
     | '/api/listings/clusters'
+    | '/api/listings/search'
     | '/api/listings/stats'
     | '/api/listings/$id/rcn'
   fileRoutesByTo: FileRoutesByTo
@@ -219,6 +229,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/listings/$id'
     | '/api/listings/clusters'
+    | '/api/listings/search'
     | '/api/listings/stats'
     | '/api/listings/$id/rcn'
   id:
@@ -239,6 +250,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/listings/$id'
     | '/api/listings/clusters'
+    | '/api/listings/search'
     | '/api/listings/stats'
     | '/api/listings/$id/rcn'
   fileRoutesById: FileRoutesById
@@ -372,6 +384,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiListingsClustersRouteImport
       parentRoute: typeof ApiListingsRoute
     }
+    '/api/listings/search': {
+      id: '/api/listings/search'
+      path: '/search'
+      fullPath: '/api/listings/search'
+      preLoaderRoute: typeof ApiListingsSearchRouteImport
+      parentRoute: typeof ApiListingsRoute
+    }
     '/api/listings/stats': {
       id: '/api/listings/stats'
       path: '/stats'
@@ -416,12 +435,14 @@ const ApiListingsIdRouteWithChildren = ApiListingsIdRoute._addFileChildren(
 interface ApiListingsRouteChildren {
   ApiListingsIdRoute: typeof ApiListingsIdRouteWithChildren
   ApiListingsClustersRoute: typeof ApiListingsClustersRoute
+  ApiListingsSearchRoute: typeof ApiListingsSearchRoute
   ApiListingsStatsRoute: typeof ApiListingsStatsRoute
 }
 
 const ApiListingsRouteChildren: ApiListingsRouteChildren = {
   ApiListingsIdRoute: ApiListingsIdRouteWithChildren,
   ApiListingsClustersRoute: ApiListingsClustersRoute,
+  ApiListingsSearchRoute: ApiListingsSearchRoute,
   ApiListingsStatsRoute: ApiListingsStatsRoute,
 }
 

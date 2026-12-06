@@ -13,6 +13,7 @@ import {
 	RCN_FILTERS_STORAGE_KEY,
 	TOGGLES_STORAGE_KEY,
 } from "#/components/map/constants";
+import ListingSearch from "#/components/map/ListingSearch";
 import MapControls from "#/components/map/MapControls";
 import { useListingsStats } from "#/components/map/useListingsStats";
 import { Badge } from "#/components/ui/badge";
@@ -232,6 +233,7 @@ function MapPage() {
 						)}
 					</Button>
 				</div>
+				<ListingSearch />
 				{mounted && (
 					<MapControls
 						open={controlsOpen}
