@@ -144,6 +144,7 @@ export default function MapControls({
 	statsLoading: boolean;
 }) {
 	const [isMobile, setIsMobile] = useState(false);
+	const [layersOpen, setLayersOpen] = useState(false);
 	const selectClass =
 		"h-10 w-full rounded-md border border-input bg-transparent px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-9 md:text-sm dark:bg-input/30";
 
@@ -248,39 +249,58 @@ export default function MapControls({
 					</CardHeader>
 					<CollapsibleContent className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain">
 						<CardContent className="min-h-0 shrink-0">
-							<FieldSet>
-								<FieldLegend variant="label" className="sr-only">
-									Warstwy mapy
-								</FieldLegend>
-								<FieldGroup className="grid grid-cols-2 gap-1.5 md:flex md:flex-col">
-									{OPTIONS.map((option) => (
-										<Field
-											key={option.key}
-											orientation="horizontal"
-											className="items-start gap-2 md:gap-3"
+							<Collapsible open={layersOpen} onOpenChange={setLayersOpen}>
+								<FieldSet className="gap-2">
+									<FieldLegend variant="label" className="sr-only">
+										Warstwy mapy
+									</FieldLegend>
+									<CollapsibleTrigger asChild>
+										<Button
+											variant="ghost"
+											size="xs"
+											className="-ml-1.5 w-fit text-xs font-medium text-muted-foreground"
 										>
-											<Checkbox
-												id={`layer-${option.key}`}
-												checked={toggles[option.key]}
-												onCheckedChange={(checked) =>
-													onChange(option.key, checked === true)
-												}
+											<ChevronDownIcon
+												className={cn(
+													"transition-transform duration-200",
+													!layersOpen && "-rotate-90",
+												)}
 											/>
-											<FieldContent>
-												<FieldLabel
-													htmlFor={`layer-${option.key}`}
-													className="min-w-0 flex-1 py-1 text-sm font-normal"
+											Warstwy mapy
+										</Button>
+									</CollapsibleTrigger>
+									<CollapsibleContent>
+										<FieldGroup className="grid grid-cols-2 gap-1.5 md:flex md:flex-col">
+											{OPTIONS.map((option) => (
+												<Field
+													key={option.key}
+													orientation="horizontal"
+													className="items-start gap-2 md:gap-3"
 												>
-													{option.label}
-												</FieldLabel>
-												<FieldDescription className="text-[10px] leading-tight md:text-xs">
-													{option.hint}
-												</FieldDescription>
-											</FieldContent>
-										</Field>
-									))}
-								</FieldGroup>
-							</FieldSet>
+													<Checkbox
+														id={`layer-${option.key}`}
+														checked={toggles[option.key]}
+														onCheckedChange={(checked) =>
+															onChange(option.key, checked === true)
+														}
+													/>
+													<FieldContent>
+														<FieldLabel
+															htmlFor={`layer-${option.key}`}
+															className="min-w-0 flex-1 py-1 text-sm font-normal"
+														>
+															{option.label}
+														</FieldLabel>
+														<FieldDescription className="text-[10px] leading-tight md:text-xs">
+															{option.hint}
+														</FieldDescription>
+													</FieldContent>
+												</Field>
+											))}
+										</FieldGroup>
+									</CollapsibleContent>
+								</FieldSet>
+							</Collapsible>
 						</CardContent>
 						{toggles.listings && (
 							<CardContent className="flex shrink-0 flex-col gap-3 border-t pt-4">
