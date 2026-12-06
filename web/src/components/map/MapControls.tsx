@@ -35,6 +35,7 @@ import type {
 } from "#/lib/listing-filter-types";
 import {
 	BUILDING_TYPE_FILTER_OPTIONS,
+	HEATING_FILTER_OPTIONS,
 	PLOT_BUILDABILITY_LABELS,
 } from "#/lib/listing-labels";
 import { LAND_CATEGORY_LABELS } from "#/lib/parcel-labels";
@@ -505,6 +506,26 @@ export default function MapControls({
 										>
 											<option value="">Wszystkie typy</option>
 											{BUILDING_TYPE_FILTER_OPTIONS.map((option) => (
+												<option key={option.value} value={option.value}>
+													{option.label}
+												</option>
+											))}
+										</select>
+									</label>
+									<label className="flex flex-col gap-1 text-xs">
+										<span className="text-muted-foreground">Ogrzewanie</span>
+										<select
+											id="listing-heating"
+											className={selectClass}
+											value={filters.heating ?? ""}
+											onChange={(event) =>
+												onFiltersChange({
+													heating: event.target.value || undefined,
+												})
+											}
+										>
+											<option value="">Wszystkie rodzaje</option>
+											{HEATING_FILTER_OPTIONS.map((option) => (
 												<option key={option.value} value={option.value}>
 													{option.label}
 												</option>

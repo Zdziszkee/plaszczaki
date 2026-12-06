@@ -17,7 +17,7 @@ import type {
 	ListingFilters,
 	PostedWithin,
 } from "./listing-filter-types";
-import { buildingTypeAliases } from "./listing-labels";
+import { buildingTypeAliases, heatingAliases } from "./listing-labels";
 import {
 	escapeLikePattern,
 	foldSearchText,
@@ -91,6 +91,10 @@ export function buildListingConditions(
 	if (filters.buildingType && !skip.has("buildingType")) {
 		const aliases = buildingTypeAliases(filters.buildingType);
 		if (aliases) conditions.push(inArray(listing.buildingType, [...aliases]));
+	}
+	if (filters.heating && !skip.has("heating")) {
+		const aliases = heatingAliases(filters.heating);
+		if (aliases) conditions.push(inArray(listing.heating, [...aliases]));
 	}
 	if (filters.minPrice !== undefined && !skip.has("minPrice")) {
 		conditions.push(gte(listing.pricePln, filters.minPrice));

@@ -206,8 +206,8 @@ export const BUILDING_MATERIAL_LABELS: Record<string, string> = {
 };
 
 export const HEATING_LABELS: Record<string, string> = {
-	district: "sieciowe",
-	centralne_miejskie: "miejskie",
+	district: "miejskie (sieciowe)",
+	centralne_miejskie: "miejskie (sieciowe)",
 	gas: "gazowe",
 	own_boiler_room: "własna kotłownia",
 	wlasne_dla_budynku: "własne dla budynku",
@@ -233,6 +233,79 @@ export const HEATING_LABELS: Record<string, string> = {
 	other: "inne",
 	brak: "brak",
 };
+
+export type HeatingFilterOption = {
+	value: string;
+	label: string;
+	aliases: readonly string[];
+};
+
+/**
+ * Heating systems offered by the map filter, grouped so one option covers
+ * every spelling a source stores (`district` and `centralne_miejskie`, ...).
+ */
+export const HEATING_FILTER_OPTIONS: readonly HeatingFilterOption[] = [
+	{
+		value: "district",
+		label: "miejskie (sieciowe)",
+		aliases: ["district", "centralne_miejskie"],
+	},
+	{
+		value: "gas",
+		label: "gazowe",
+		aliases: ["gas", "gaz_miejski"],
+	},
+	{
+		value: "electric",
+		label: "elektryczne",
+		aliases: ["electric", "co_elektryczne"],
+	},
+	{
+		value: "heat_pump",
+		label: "pompa ciepła",
+		aliases: ["heat_pump"],
+	},
+	{
+		value: "coal",
+		label: "węglowe",
+		aliases: [
+			"coal",
+			"co_weglowe",
+			"ekogroszek",
+			"na_ekogroszek",
+			"piec_weglowy",
+		],
+	},
+	{
+		value: "stove",
+		label: "kominkowe / piec",
+		aliases: [
+			"solid_fuel_stove",
+			"kominkowe",
+			"kominek",
+			"piec_kaflowy",
+			"piec",
+		],
+	},
+	{
+		value: "none",
+		label: "brak",
+		aliases: ["brak_ogrzewania", "brak", "n"],
+	},
+	{
+		value: "other",
+		label: "inne",
+		aliases: ["other", "inne", "centralne", "c_o"],
+	},
+];
+
+/** Aliases stored for a filter option, or null for an unknown option. */
+export function heatingAliases(value: string): readonly string[] | null {
+	return (
+		HEATING_FILTER_OPTIONS.find((option) => option.value === value)?.aliases ??
+		null
+	);
+}
 
 export const WINDOWS_LABELS: Record<string, string> = {
 	plastic: "plastikowe",

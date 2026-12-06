@@ -1,6 +1,6 @@
 /** Client-safe listing filter types and validation. */
 
-import { buildingTypeAliases } from "./listing-labels";
+import { buildingTypeAliases, heatingAliases } from "./listing-labels";
 import type { ParcelLandCategory, PlotBuildability } from "./listing-types";
 
 export const OFFER_TYPES = [
@@ -55,6 +55,7 @@ export type ListingFilters = {
 	landCategory?: ParcelLandCategory;
 	plotBuildability?: PlotBuildability;
 	buildingType?: string;
+	heating?: string;
 	minPrice?: number;
 	maxPrice?: number;
 	sort?: ListingSort;
@@ -131,6 +132,11 @@ export function sanitizeListingFilters(value: unknown): ListingFilters {
 		filters.buildingType = buildingType;
 	}
 
+	const heating = nonEmptyString(input.heating);
+	if (heating && heatingAliases(heating)) {
+		filters.heating = heating;
+	}
+
 	filters.minPrice = positiveInt(input.minPrice);
 	filters.maxPrice = positiveInt(input.maxPrice);
 	const sort = nonEmptyString(input.sort);
@@ -160,6 +166,7 @@ export function parseListingFilters(search: URLSearchParams): ListingFilters {
 		landCategory: search.get("landCategory"),
 		plotBuildability: search.get("plotBuildability"),
 		buildingType: search.get("buildingType"),
+		heating: search.get("heating"),
 		minPrice: search.get("minPrice"),
 		maxPrice: search.get("maxPrice"),
 		sort: search.get("sort"),
@@ -212,6 +219,7 @@ export function filtersToSearchParams(
 		params.set("plotBuildability", filters.plotBuildability);
 	}
 	if (filters.buildingType) params.set("buildingType", filters.buildingType);
+	if (filters.heating) params.set("heating", filters.heating);
 	if (filters.minPrice !== undefined) {
 		params.set("minPrice", String(filters.minPrice));
 	}
