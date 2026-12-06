@@ -1211,8 +1211,104 @@ function ensureListingPinIcon(map: MapboxMap): void {
 }
 
 function removeListingPoints(map: MapboxMap): void {
+	removeLayer(map, LAYER_IDS.listingStackBadgeCount);
+	removeLayer(map, LAYER_IDS.listingStackBadge);
 	removeLayer(map, LAYER_IDS.listingPoint);
 	removeSource(map, LISTINGS_SOURCE);
+}
+
+/**
+ * Offers geocoded to the exact same point are drawn on top of each other, so
+ * only the topmost pin is visible. Tag every feature of such a stack with the
+ * stack size so the badge layers can advertise the hidden offers.
+ */
+function withStackCounts(
+	data: ListingFeatureCollection,
+): ListingFeatureCollection {
+	const counts = new Map<string, number>();
+	for (const feature of data.features) {
+		const [lng, lat] = feature.geometry.coordinates;
+		const key = `${lng.toFixed(6)}|${lat.toFixed(6)}`;
+		counts.set(key, (counts.get(key) ?? 0) + 1);
+	}
+	let hasStack = false;
+	const features = data.features.map((feature) => {
+		const [lng, lat] = feature.geometry.coordinates;
+		const count = counts.get(`${lng.toFixed(6)}|${lat.toFixed(6)}`) ?? 1;
+		if (count < 2) return feature;
+		hasStack = true;
+		return {
+			...feature,
+			properties: { ...feature.properties, stackCount: count },
+		};
+	});
+	return hasStack ? { ...data, features } : data;
+}
+
+/**
+ * Badge offset in pixels above the pin tip, following the zoom-dependent pin
+ * size so the count stays on the pin head at every zoom.
+ */
+const STACK_BADGE_OFFSET: ExpressionSpecification = [
+	"step",
+	["zoom"],
+	["literal", [0, -19]],
+	12,
+	["literal", [0, -24]],
+	16,
+	["literal", [0, -31]],
+];
+
+function addStackBadgeLayers(map: MapboxMap): void {
+	if (!map.getLayer(LAYER_IDS.listingStackBadge)) {
+		map.addLayer({
+			id: LAYER_IDS.listingStackBadge,
+			type: "circle",
+			source: LISTINGS_SOURCE,
+			filter: ["has", "stackCount"],
+			paint: {
+				"circle-color": COLORS.labelHalo,
+				"circle-radius": [
+					"step",
+					["get", "stackCount"],
+					6.5,
+					10,
+					7.5,
+					100,
+					8.5,
+				],
+				"circle-stroke-color": COLORS.listingAggregateLabel,
+				"circle-stroke-width": 1.1,
+				"circle-translate": STACK_BADGE_OFFSET,
+				"circle-translate-anchor": "viewport",
+				"circle-pitch-alignment": "viewport",
+			},
+		});
+	}
+
+	if (!map.getLayer(LAYER_IDS.listingStackBadgeCount)) {
+		map.addLayer({
+			id: LAYER_IDS.listingStackBadgeCount,
+			type: "symbol",
+			source: LISTINGS_SOURCE,
+			filter: ["has", "stackCount"],
+			layout: {
+				"text-field": [
+					"case",
+					[">", ["get", "stackCount"], 9],
+					"9+",
+					["to-string", ["get", "stackCount"]],
+				],
+				"text-size": 9,
+				"text-allow-overlap": true,
+				"text-ignore-placement": true,
+			},
+			paint: {
+				"text-color": COLORS.listingAggregateLabel,
+				"text-translate": STACK_BADGE_OFFSET,
+			},
+		});
+	}
 }
 
 function removeListingAggregate(map: MapboxMap): void {
@@ -1227,14 +1323,15 @@ export function syncListingPoints(
 	map: MapboxMap,
 	data?: ListingFeatureCollection,
 ): void {
+	const sourceData = data ? withStackCounts(data) : undefined;
 	const existing = map.getSource(LISTINGS_SOURCE) as GeoJSONSource | undefined;
 	if (!existing) {
 		map.addSource(LISTINGS_SOURCE, {
 			type: "geojson",
-			data: data ?? emptyListings(),
+			data: sourceData ?? emptyListings(),
 		});
-	} else if (data) {
-		existing.setData(data);
+	} else if (sourceData) {
+		existing.setData(sourceData);
 	}
 
 	ensureListingPinIcon(map);
@@ -1270,6 +1367,8 @@ export function syncListingPoints(
 			},
 		});
 	}
+
+	addStackBadgeLayers(map);
 }
 
 /** Low-zoom hexagonal aggregates returned by `/api/listings/clusters`. */
@@ -1480,6 +1579,8 @@ export function applyToggles(map: MapboxMap, toggles: LayerToggles): void {
 	setVisibility(map, LAYER_IDS.poiHeat, toggles.heatmap);
 
 	setVisibility(map, LAYER_IDS.listingPoint, toggles.listings);
+	setVisibility(map, LAYER_IDS.listingStackBadge, toggles.listings);
+	setVisibility(map, LAYER_IDS.listingStackBadgeCount, toggles.listings);
 	setVisibility(map, LAYER_IDS.listingAggregateShadow, toggles.listings);
 	setVisibility(map, LAYER_IDS.listingAggregate, toggles.listings);
 	setVisibility(map, LAYER_IDS.listingAggregateCount, toggles.listings);

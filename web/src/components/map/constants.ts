@@ -158,6 +158,8 @@ export const LAYER_IDS = {
 	parcels: "parcel-boundaries",
 	poiHeat: "poi-heat",
 	listingPoint: "listing-point",
+	listingStackBadge: "listing-stack-badge",
+	listingStackBadgeCount: "listing-stack-badge-count",
 	listingAggregateShadow: "listing-aggregate-shadow",
 	listingAggregate: "listing-aggregate",
 	listingAggregateCount: "listing-aggregate-count",

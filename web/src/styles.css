@@ -663,6 +663,91 @@ body {
   text-decoration: underline;
 }
 
+.listing-stack-popup {
+  min-width: 240px;
+}
+
+.listing-stack-header {
+  margin-bottom: 6px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.listing-stack-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.listing-stack-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 7px;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.listing-stack-row:hover,
+.listing-stack-row:focus-visible {
+  background: var(--secondary);
+}
+
+.listing-stack-row .listing-popup-source-dot {
+  margin-top: 4px;
+}
+
+.listing-stack-main {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.listing-stack-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.listing-stack-price {
+  font-weight: 700;
+}
+
+.listing-stack-meta,
+.listing-stack-source {
+  color: var(--muted-foreground);
+  font-size: 10px;
+}
+
+.listing-stack-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.listing-stack-back {
+  margin-bottom: 8px;
+  padding: 0;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 @keyframes listing-popup-spin {
   to {
     transform: rotate(360deg);

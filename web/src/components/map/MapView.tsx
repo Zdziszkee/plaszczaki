@@ -54,6 +54,10 @@ import {
 	formatPln,
 	type ListingDetailsState,
 	listingPopupHtml,
+	listingSortPrice,
+	listingStackPopupHtml,
+	offerCountLabel,
+	stackBackButtonHtml,
 } from "./listing-popup";
 import type { ListingFeatureCollection, ListingsMode } from "./listings-types";
 import { rcnPopupHtml } from "./rcn-popup";
@@ -167,18 +171,6 @@ function plannedRailPopupHtml(properties: Record<string, unknown>): string {
 		${detailsHtml}
 		<div style="margin-top:6px;font-size:10px;color:var(--muted-foreground)">${source}</div>
 	</div>`;
-}
-
-function offerCountLabel(count: number): string {
-	if (count === 1) return "oferta";
-	if (
-		count % 10 >= 2 &&
-		count % 10 <= 4 &&
-		(count % 100 < 12 || count % 100 > 14)
-	) {
-		return "oferty";
-	}
-	return "ofert";
 }
 
 /** Popup for a low-zoom aggregate cell. */
@@ -481,9 +473,12 @@ export default function MapView({
 			popup?.remove();
 		};
 
+		type PopupEntry = { properties: Record<string, unknown> };
+
 		const showListingPopup = (
 			properties: Record<string, unknown>,
 			center: [number, number],
+			stack?: PopupEntry[],
 		) => {
 			closePopup();
 			const popup = new mapboxgl.Popup({
@@ -492,24 +487,47 @@ export default function MapView({
 				maxWidth: "360px",
 				className: "listing-popup-container",
 			});
-			let requestController: AbortController | null = null;
+			const entries = stack && stack.length > 1 ? stack : null;
+			/** Offer whose details are open; null while the stack list is shown. */
+			let active: PopupEntry | null = null;
+			let detailsController: AbortController | null = null;
 			let rcnController: AbortController | null = null;
 
-			const render = (state: ListingDetailsState) => {
-				if (popupRef.current !== popup) return;
-				popup.setHTML(listingPopupHtml(properties, state));
+			function abortDetails() {
+				detailsController?.abort();
+				detailsController = null;
+				rcnController?.abort();
+				rcnController = null;
+			}
+
+			function renderDetails(
+				entry: PopupEntry,
+				state: ListingDetailsState,
+			): void {
+				if (popupRef.current !== popup || active !== entry) return;
+				popup.setHTML(
+					(entries ? stackBackButtonHtml(entries.length) : "") +
+						listingPopupHtml(entry.properties, state),
+				);
 				const element = popup.getElement();
+				element
+					?.querySelector<HTMLButtonElement>("[data-stack-back]")
+					?.addEventListener("click", () => {
+						abortDetails();
+						active = null;
+						renderList();
+					});
 				if (state.status === "error") {
 					element
 						?.querySelector<HTMLButtonElement>("[data-listing-retry]")
-						?.addEventListener("click", loadDetails);
+						?.addEventListener("click", () => loadDetails(entry));
 				}
 				if (state.status === "ready") {
 					if (!state.rcn) {
 						element
 							?.querySelector<HTMLButtonElement>("[data-listing-rcn]")
 							?.addEventListener("click", () => {
-								loadRcn(state.details.id, state.details);
+								loadRcn(entry, state.details);
 							});
 					}
 					const description = element?.querySelector<HTMLElement>(
@@ -527,11 +545,11 @@ export default function MapView({
 							: "Pokaż więcej";
 					});
 				}
-			};
+			}
 
-			function loadRcn(id: number, details: ListingDetails) {
+			function loadRcn(entry: PopupEntry, details: ListingDetails): void {
 				rcnController?.abort();
-				render({
+				renderDetails(entry, {
 					status: "ready",
 					details,
 					rcn: { status: "loading" },
@@ -539,7 +557,7 @@ export default function MapView({
 				const controller = new AbortController();
 				rcnController = controller;
 				rcnRequestRef.current = controller;
-				fetch(`/api/listings/${id}/rcn`, {
+				fetch(`/api/listings/${details.id}/rcn`, {
 					signal: controller.signal,
 					headers: { Accept: "application/json" },
 				})
@@ -548,29 +566,49 @@ export default function MapView({
 						return (await response.json()) as RcnComparables;
 					})
 					.then((data) => {
-						if (controller.signal.aborted || popupRef.current !== popup) return;
-						rcnController = null;
-						rcnRequestRef.current = null;
-						render({
+						if (
+							controller.signal.aborted ||
+							popupRef.current !== popup ||
+							active !== entry
+						) {
+							return;
+						}
+						if (rcnController === controller) rcnController = null;
+						if (rcnRequestRef.current === controller) {
+							rcnRequestRef.current = null;
+						}
+						renderDetails(entry, {
 							status: "ready",
 							details,
 							rcn: { status: "ready", data },
 						});
 					})
 					.catch(() => {
-						if (controller.signal.aborted || popupRef.current !== popup) return;
-						rcnController = null;
-						rcnRequestRef.current = null;
-						render({ status: "ready", details, rcn: { status: "error" } });
+						if (
+							controller.signal.aborted ||
+							popupRef.current !== popup ||
+							active !== entry
+						) {
+							return;
+						}
+						if (rcnController === controller) rcnController = null;
+						if (rcnRequestRef.current === controller) {
+							rcnRequestRef.current = null;
+						}
+						renderDetails(entry, {
+							status: "ready",
+							details,
+							rcn: { status: "error" },
+						});
 					});
 			}
 
-			function loadDetails() {
-				requestController?.abort();
-				const rawId = properties.id;
+			function loadDetails(entry: PopupEntry): void {
+				detailsController?.abort();
+				const rawId = entry.properties.id;
 				const id = typeof rawId === "number" ? rawId : Number(rawId);
 				if (!Number.isSafeInteger(id) || id <= 0) {
-					render({ status: "error" });
+					renderDetails(entry, { status: "error" });
 					return;
 				}
 
@@ -579,14 +617,14 @@ export default function MapView({
 					cached &&
 					Date.now() - cached.cachedAt < LISTING_DETAILS_CACHE_TTL_MS
 				) {
-					render({ status: "ready", details: cached.details });
+					renderDetails(entry, { status: "ready", details: cached.details });
 					return;
 				}
 				detailsCacheRef.current.delete(id);
 
-				render({ status: "loading" });
+				renderDetails(entry, { status: "loading" });
 				const controller = new AbortController();
-				requestController = controller;
+				detailsController = controller;
 				detailsRequestRef.current = controller;
 				fetch(`/api/listings/${id}`, {
 					signal: controller.signal,
@@ -597,43 +635,73 @@ export default function MapView({
 						return (await response.json()) as ListingDetails;
 					})
 					.then((details) => {
-						if (controller.signal.aborted || popupRef.current !== popup) {
+						if (
+							controller.signal.aborted ||
+							popupRef.current !== popup ||
+							active !== entry
+						) {
 							return;
 						}
 						detailsCacheRef.current.set(id, {
 							details,
 							cachedAt: Date.now(),
 						});
-						requestController = null;
-						detailsRequestRef.current = null;
-						render({ status: "ready", details });
+						if (detailsController === controller) detailsController = null;
+						if (detailsRequestRef.current === controller) {
+							detailsRequestRef.current = null;
+						}
+						renderDetails(entry, { status: "ready", details });
 					})
 					.catch(() => {
-						if (controller.signal.aborted || popupRef.current !== popup) {
+						if (
+							controller.signal.aborted ||
+							popupRef.current !== popup ||
+							active !== entry
+						) {
 							return;
 						}
-						requestController = null;
-						detailsRequestRef.current = null;
-						render({ status: "error" });
+						if (detailsController === controller) detailsController = null;
+						if (detailsRequestRef.current === controller) {
+							detailsRequestRef.current = null;
+						}
+						renderDetails(entry, { status: "error" });
 					});
 			}
 
-			popup.on("close", () => {
-				const controller = requestController;
-				controller?.abort();
-				requestController = null;
-				if (detailsRequestRef.current === controller) {
-					detailsRequestRef.current = null;
+			function openEntry(entry: PopupEntry): void {
+				abortDetails();
+				active = entry;
+				loadDetails(entry);
+			}
+
+			function renderList(): void {
+				const list = entries;
+				if (!list || popupRef.current !== popup) return;
+				popup.setHTML(
+					listingStackPopupHtml(list.map((entry) => entry.properties)),
+				);
+				const element = popup.getElement();
+				for (const button of element?.querySelectorAll<HTMLButtonElement>(
+					"[data-stack-listing]",
+				) ?? []) {
+					button.addEventListener("click", () => {
+						const entry = list[Number(button.dataset.stackListing)];
+						if (entry) openEntry(entry);
+					});
 				}
-				rcnController?.abort();
-				rcnController = null;
-				rcnRequestRef.current = null;
+			}
+
+			popup.on("close", () => {
+				abortDetails();
 				if (popupRef.current === popup) popupRef.current = null;
 			});
 			popupRef.current = popup;
-			render({ status: "loading" });
 			popup.setLngLat(center).addTo(map);
-			loadDetails();
+			if (entries) {
+				renderList();
+			} else {
+				openEntry({ properties });
+			}
 		};
 		showListingPopupRef.current = showListingPopup;
 
@@ -659,7 +727,11 @@ export default function MapView({
 								.length > 0
 						: false;
 				const listingLayers = togglesRef.current.listings
-					? [LAYER_IDS.listingPoint].filter((id) => map.getLayer(id))
+					? [
+							LAYER_IDS.listingPoint,
+							LAYER_IDS.listingStackBadge,
+							LAYER_IDS.listingStackBadgeCount,
+						].filter((id) => map.getLayer(id))
 					: [];
 				const hoveringListing =
 					point && listingLayers.length > 0
@@ -766,24 +838,57 @@ export default function MapView({
 			}
 
 			const listingLayers = togglesRef.current.listings
-				? [LAYER_IDS.listingPoint].filter((id) => map.getLayer(id))
+				? [
+						LAYER_IDS.listingPoint,
+						LAYER_IDS.listingStackBadge,
+						LAYER_IDS.listingStackBadgeCount,
+					].filter((id) => map.getLayer(id))
 				: [];
-			const listingFeature =
+			const clickPadding = 6;
+			const listingFeatures =
 				listingLayers.length > 0
-					? map.queryRenderedFeatures(event.point, { layers: listingLayers })[0]
-					: undefined;
-			const listingProperties = featureProperties(listingFeature);
-			if (listingProperties) {
+					? map.queryRenderedFeatures(
+							[
+								[event.point.x - clickPadding, event.point.y - clickPadding],
+								[event.point.x + clickPadding, event.point.y + clickPadding],
+							],
+							{ layers: listingLayers },
+						)
+					: [];
+			const stack: Array<{
+				properties: Record<string, unknown>;
+				center: [number, number];
+			}> = [];
+			const seenIds = new Set<string>();
+			for (const feature of listingFeatures) {
+				const properties = featureProperties(feature);
+				if (!properties) continue;
+				if (properties.id !== undefined) {
+					const key = String(properties.id);
+					if (seenIds.has(key)) continue;
+					seenIds.add(key);
+				}
 				const geometry = (
-					listingFeature as unknown as {
+					feature as unknown as {
 						geometry?: { type: string; coordinates: [number, number] };
 					}
-				)?.geometry;
-				const center: [number, number] =
-					geometry?.type === "Point"
-						? geometry.coordinates
-						: [event.lngLat.lng, event.lngLat.lat];
-				showListingPopup(listingProperties, center);
+				).geometry;
+				stack.push({
+					properties,
+					center:
+						geometry?.type === "Point"
+							? geometry.coordinates
+							: [event.lngLat.lng, event.lngLat.lat],
+				});
+			}
+			if (stack.length > 0) {
+				// The topmost feature anchors the popup; the list is price-ordered.
+				const anchor = stack[0];
+				stack.sort(
+					(a, b) =>
+						listingSortPrice(a.properties) - listingSortPrice(b.properties),
+				);
+				showListingPopup(anchor.properties, anchor.center, stack);
 				return;
 			}
 

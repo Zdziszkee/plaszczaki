@@ -66,6 +66,19 @@ export function formatPln(value: number): string {
 	return currencyFormatter.format(value);
 }
 
+/** Polish plural form for a number of offers ("1 oferta", "2 oferty", "5 ofert"). */
+export function offerCountLabel(count: number): string {
+	if (count === 1) return "oferta";
+	if (
+		count % 10 >= 2 &&
+		count % 10 <= 4 &&
+		(count % 100 < 12 || count % 100 > 14)
+	) {
+		return "oferty";
+	}
+	return "ofert";
+}
+
 function numberValue(value: unknown): number | null {
 	return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
@@ -543,4 +556,75 @@ export function listingPopupHtml(
 		${rcnContent}
 		${link}
 	</div>`;
+}
+
+/** Price used for ordering stacked offers; unknown prices sort last. */
+export function listingSortPrice(properties: Record<string, unknown>): number {
+	const value =
+		numberValue(properties.pricePln) ?? numberValue(properties.rentPln);
+	return value ?? Number.POSITIVE_INFINITY;
+}
+
+function stackRowHtml(
+	properties: Record<string, unknown>,
+	index: number,
+): string {
+	const title =
+		typeof properties.title === "string" ? properties.title : "Oferta";
+	const source = typeof properties.source === "string" ? properties.source : "";
+	const sourceLabel =
+		typeof properties.sourceLabel === "string"
+			? properties.sourceLabel
+			: source;
+	const color = safeColor(properties.color, sourceColor(source || "unknown"));
+	const priceValue = listingSortPrice(properties);
+	const price = Number.isFinite(priceValue)
+		? formatPln(priceValue)
+		: properties.priceKind === "call"
+			? "Cena do uzgodnienia"
+			: "Cena nieznana";
+	const meta: string[] = [];
+	if (typeof properties.offerType === "string") {
+		meta.push(OFFER_LABELS[properties.offerType] ?? properties.offerType);
+	}
+	if (typeof properties.propertyType === "string") {
+		meta.push(
+			PROPERTY_LABELS[properties.propertyType] ?? properties.propertyType,
+		);
+	}
+	const rooms = numberValue(properties.rooms);
+	if (rooms !== null) meta.push(`${rooms} pok.`);
+	const area = numberValue(properties.areaM2);
+	if (area !== null) meta.push(`${numberFormatter.format(area)} m²`);
+
+	return `<li class="listing-stack-item">
+		<button type="button" class="listing-stack-row" data-stack-listing="${index}">
+			<span class="listing-popup-source-dot" style="background:${escapeHtml(color)}"></span>
+			<span class="listing-stack-main">
+				<span class="listing-stack-line">
+					<span class="listing-stack-price">${escapeHtml(price)}</span>
+					${meta.length > 0 ? `<span class="listing-stack-meta">${escapeHtml(meta.join(" · "))}</span>` : ""}
+				</span>
+				<span class="listing-stack-title">${escapeHtml(title)}</span>
+				${sourceLabel ? `<span class="listing-stack-source">${escapeHtml(sourceLabel)}</span>` : ""}
+			</span>
+		</button>
+	</li>`;
+}
+
+/** Popup listing every offer drawn at one map point. */
+export function listingStackPopupHtml(
+	features: Record<string, unknown>[],
+): string {
+	return `<div class="listing-popup listing-stack-popup">
+		<div class="listing-stack-header">${features.length} ${offerCountLabel(features.length)} w tym punkcie</div>
+		<ul class="listing-stack-list">${features
+			.map((properties, index) => stackRowHtml(properties, index))
+			.join("")}</ul>
+	</div>`;
+}
+
+/** Back control prepended to a stacked offer's full details popup. */
+export function stackBackButtonHtml(count: number): string {
+	return `<button type="button" class="listing-stack-back" data-stack-back>← Wróć do listy (${count})</button>`;
 }
