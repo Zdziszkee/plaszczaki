@@ -20,9 +20,13 @@ import type {
 } from "#/lib/rcn-types";
 import { sourceColor } from "#/lib/source-colors";
 import {
+	BASEMAP_CONFIG,
+	BASEMAP_SATELLITE_CONFIG,
 	LAYER_IDS,
 	type LayerToggles,
 	LISTINGS_POINTS_MIN_ZOOM,
+	MAP_SATELLITE_STYLE_URL,
+	MAP_STYLE_URL,
 	MAPBOX_TOKEN,
 	POLAND_BOUNDS,
 	POLAND_CENTER,
@@ -237,6 +241,7 @@ export default function MapView({
 }) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const mapRef = useRef<mapboxgl.Map | null>(null);
+	const styleRef = useRef<"standard" | "satellite">("standard");
 	const initialLoadRef = useRef(false);
 	const popupRef = useRef<mapboxgl.Popup | null>(null);
 	const showListingPopupRef = useRef<
@@ -274,6 +279,28 @@ export default function MapView({
 		clearAggregateHover(map, aggregateHoverRef);
 		applyToggles(map, toggles);
 	}, [map, toggles]);
+
+	// Basemap switching: Standard and Standard Satellite are separate styles,
+	// so the swap goes through setStyle. The `style.load` handler in the map
+	// setup effect re-adds every custom source and layer afterwards.
+	useEffect(() => {
+		if (!map) return;
+		const target = toggles.satellite ? "satellite" : "standard";
+		if (styleRef.current === target) return;
+		styleRef.current = target;
+		popupRef.current?.remove();
+		popupRef.current = null;
+		map.setStyle(
+			target === "satellite" ? MAP_SATELLITE_STYLE_URL : MAP_STYLE_URL,
+			{
+				config:
+					target === "satellite" ? BASEMAP_SATELLITE_CONFIG : BASEMAP_CONFIG,
+				// Keep Mapbox's defaults; the type requires the keys to be present.
+				localFontFamily: undefined,
+				localIdeographFontFamily: undefined,
+			},
+		);
+	}, [map, toggles.satellite]);
 
 	useEffect(() => {
 		if (!map) return;
@@ -317,10 +344,12 @@ export default function MapView({
 	useEffect(() => {
 		if (!MAPBOX_TOKEN || !containerRef.current || mapRef.current) return;
 
+		const satellite = togglesRef.current.satellite;
+		styleRef.current = satellite ? "satellite" : "standard";
 		const map = new mapboxgl.Map({
 			container: containerRef.current,
 			accessToken: MAPBOX_TOKEN,
-			style: "mapbox://styles/mapbox/standard",
+			style: satellite ? MAP_SATELLITE_STYLE_URL : MAP_STYLE_URL,
 			projection: "mercator",
 			center: POLAND_CENTER,
 			zoom: 5.9,
@@ -331,17 +360,7 @@ export default function MapView({
 			maxBounds: POLAND_MAX_BOUNDS,
 			touchPitch: false,
 			attributionControl: true,
-			config: {
-				basemap: {
-					lightPreset: "night",
-					showPlaceLabels: true,
-					showRoadLabels: true,
-					showPointOfInterestLabels: true,
-					showTransitLabels: true,
-					showAdminBoundaries: true,
-					show3dObjects: false,
-				},
-			},
+			config: satellite ? BASEMAP_SATELLITE_CONFIG : BASEMAP_CONFIG,
 		});
 		mapRef.current = map;
 		setMap(map);
@@ -1109,7 +1128,7 @@ export default function MapView({
 				onRefresh={listings.refresh}
 			/>
 			{toggles.elevation && (
-				<Card className="pointer-events-none absolute right-4 bottom-16 z-20 hidden min-w-36 gap-0 bg-card/90 py-2 shadow-lg backdrop-blur md:flex">
+				<Card className="pointer-events-none absolute right-4 bottom-24 z-20 hidden min-w-36 gap-0 bg-card/90 py-2 shadow-lg backdrop-blur md:flex">
 					<CardContent className="px-3">
 						<div className="text-xs text-muted-foreground">
 							Wysokość (n.p.m.)

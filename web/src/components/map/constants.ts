@@ -48,6 +48,30 @@ export const MODELS_MINZOOM = 12.5;
 
 export const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN ?? "";
 
+/** Mapbox Standard basemap; satellite is the imagery variant of the same style. */
+export const MAP_STYLE_URL = "mapbox://styles/mapbox/standard";
+export const MAP_SATELLITE_STYLE_URL =
+	"mapbox://styles/mapbox/standard-satellite";
+
+const BASEMAP_SHARED_CONFIG = {
+	lightPreset: "night",
+	showPlaceLabels: true,
+	showRoadLabels: true,
+	showPointOfInterestLabels: true,
+	showTransitLabels: true,
+	showAdminBoundaries: true,
+};
+
+/** Fragment config for the vector basemap. */
+export const BASEMAP_CONFIG = {
+	basemap: { ...BASEMAP_SHARED_CONFIG, show3dObjects: false },
+};
+
+/** Standard Satellite supports the same config except 3D objects. */
+export const BASEMAP_SATELLITE_CONFIG = {
+	basemap: BASEMAP_SHARED_CONFIG,
+};
+
 export const COLORS = {
 	rail: "#fb923c",
 	railCasing: "#020617",
@@ -98,6 +122,7 @@ export type LayerToggles = {
 	terrain: boolean;
 	objects3d: boolean;
 	elevation: boolean;
+	satellite: boolean;
 };
 
 export const DEFAULT_TOGGLES: LayerToggles = {
@@ -119,6 +144,7 @@ export const DEFAULT_TOGGLES: LayerToggles = {
 	terrain: true,
 	objects3d: true,
 	elevation: true,
+	satellite: false,
 };
 
 export const TOGGLES_STORAGE_KEY = "plaszczaki:map:toggles";

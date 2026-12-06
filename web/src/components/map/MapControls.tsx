@@ -81,6 +81,11 @@ const OPTIONS: Array<{ key: keyof LayerToggles; label: string; hint: string }> =
 		{ key: "terrain", label: "Rzeźba 3D", hint: "Teren w skali 1:1" },
 		{ key: "objects3d", label: "Budynki 3D", hint: "Od zbliżenia 13" },
 		{ key: "elevation", label: "Wysokość", hint: "Odczyt n.p.m." },
+		{
+			key: "satellite",
+			label: "Zdjęcia satelitarne",
+			hint: "Widok satelitarny pod warstwami",
+		},
 	];
 
 const POSTED_WITHIN_OPTIONS: Array<{
@@ -209,7 +214,7 @@ export default function MapControls({
 							className={cn("flex items-center gap-1", open && "row-span-1")}
 						>
 							<Badge variant="secondary" className="max-md:hidden">
-								Noc
+								{toggles.satellite ? "Satelita" : "Noc"}
 							</Badge>
 							<CollapsibleTrigger asChild>
 								<Button

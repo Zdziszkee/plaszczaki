@@ -4,7 +4,12 @@ import {
 	useNavigate,
 	useRouter,
 } from "@tanstack/react-router";
-import { ArrowLeftIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+	ArrowLeftIcon,
+	MapIcon,
+	SatelliteIcon,
+	SlidersHorizontalIcon,
+} from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
 	DEFAULT_TOGGLES,
@@ -185,6 +190,22 @@ function MapPage() {
 			) : (
 				<MapFallback />
 			)}
+
+			<Button
+				type="button"
+				variant="secondary"
+				size="sm"
+				aria-pressed={toggles.satellite}
+				className="absolute right-3 bottom-[calc(8.5rem+env(safe-area-inset-bottom))] z-20 shadow-lg md:right-4 md:bottom-8"
+				onClick={() => onChange("satellite", !toggles.satellite)}
+			>
+				{toggles.satellite ? (
+					<MapIcon data-icon="inline-start" />
+				) : (
+					<SatelliteIcon data-icon="inline-start" />
+				)}
+				{toggles.satellite ? "Mapa" : "Satelita"}
+			</Button>
 
 			<div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-2 p-3 pt-[calc(0.75rem+env(safe-area-inset-top))] md:inset-x-auto md:top-[calc(1rem+env(safe-area-inset-top))] md:left-[calc(1rem+env(safe-area-inset-left))] md:gap-3 md:p-0">
 				<div className="pointer-events-auto flex items-center gap-2">
