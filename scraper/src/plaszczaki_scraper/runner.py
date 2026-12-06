@@ -27,6 +27,7 @@ DetailOutcome = Literal["ok", "failed", "blocked", "robots", "deferred", "remove
 
 MAX_ERROR_SAMPLES = 20
 MAX_ERROR_TEXT = 1_000
+MAX_SAMPLE_TRACE = 4_000
 MAX_TRACE_CHARS = 20_000
 # Run-ownership heartbeats are rate limited so a long discovery loop does not
 # commit a transaction per listing. Well under db.DEFAULT_STALE_RUN_MS (15 min).
@@ -42,6 +43,10 @@ def _bounded_text(value: object, limit: int = MAX_ERROR_TEXT) -> str:
 
 def _bounded_trace() -> str:
     return traceback.format_exc()[:MAX_TRACE_CHARS]
+
+
+def _bounded_exc_trace(exc: BaseException) -> str:
+    return "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[:MAX_SAMPLE_TRACE]
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,15 +120,39 @@ class RunStats:
         url: str | None = None,
         query_key: str | None = None,
     ) -> None:
+        stage_text = _bounded_text(stage, 40)
+        kind_text = _bounded_text(kind, 40)
+        error_text = _bounded_text(error)
+        if not error_text and isinstance(error, BaseException):
+            error_text = type(error).__name__
+        url_text = _bounded_text(url, 500) if url is not None else None
+        query_text = _bounded_text(query_key, 200) if query_key is not None else None
+
+        # The same page can fail several times in one run (retries, duplicate
+        # query URLs); keep one sample with a count instead of twenty copies.
+        for existing in self.error_samples:
+            if (
+                existing["stage"] == stage_text
+                and existing["kind"] == kind_text
+                and existing["error"] == error_text
+                and existing.get("url") == url_text
+                and existing.get("query_key") == query_text
+            ):
+                existing["count"] = int(existing.get("count", 1)) + 1
+                return
+
         sample: dict[str, Any] = {
-            "stage": _bounded_text(stage, 40),
-            "kind": _bounded_text(kind, 40),
-            "error": _bounded_text(error),
+            "stage": stage_text,
+            "kind": kind_text,
+            "error": error_text,
+            "count": 1,
         }
-        if url is not None:
-            sample["url"] = _bounded_text(url, 500)
-        if query_key is not None:
-            sample["query_key"] = _bounded_text(query_key, 200)
+        if url_text is not None:
+            sample["url"] = url_text
+        if query_text is not None:
+            sample["query_key"] = query_text
+        if isinstance(error, BaseException):
+            sample["trace"] = _bounded_exc_trace(error)
         if len(self.error_samples) >= MAX_ERROR_SAMPLES:
             self.error_samples_dropped += 1
             return

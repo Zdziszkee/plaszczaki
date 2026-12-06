@@ -17,7 +17,14 @@ from plaszczaki_scraper.db import Database
 from plaszczaki_scraper.http import CrawlDeferred, HttpBlocked, HttpClient, RobotsDenied
 from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.regions import RegionRegistry
-from plaszczaki_scraper.runner import MAX_ERROR_SAMPLES, MAX_ERROR_TEXT, Runner, RunOptions
+from plaszczaki_scraper.runner import (
+    MAX_ERROR_SAMPLES,
+    MAX_ERROR_TEXT,
+    MAX_SAMPLE_TRACE,
+    Runner,
+    RunOptions,
+    RunStats,
+)
 
 
 @dataclass(slots=True)
@@ -360,13 +367,46 @@ def test_error_samples_are_bounded_structured_and_persisted(tmp_path: Path) -> N
         assert len(result["error_samples"]) == MAX_ERROR_SAMPLES
         assert result["error_samples_dropped"] == 5
         assert all(
-            set(sample) == {"stage", "kind", "error", "url"}
+            {"stage", "kind", "error", "count"} <= set(sample)
+            and set(sample) <= {"stage", "kind", "error", "url", "query_key", "count", "trace"}
             and len(sample["error"]) <= MAX_ERROR_TEXT
             for sample in result["error_samples"]
         )
         stored_stats = _stored_run(db, result)["stats"]
         assert len(stored_stats["error_samples"]) == MAX_ERROR_SAMPLES
         assert stored_stats["error_samples_dropped"] == 5
+
+
+def test_error_samples_dedupe_and_capture_exception_trace() -> None:
+    stats = RunStats()
+    try:
+        raise ValueError("boom")
+    except ValueError as exc:
+        stats.record_error(
+            stage="detail",
+            kind="exception",
+            error=exc,
+            url="https://example.test/listing/1",
+        )
+        stats.record_error(
+            stage="detail",
+            kind="exception",
+            error=exc,
+            url="https://example.test/listing/1",
+        )
+    stats.record_error(
+        stage="detail",
+        kind="http",
+        error="HTTP 500",
+        url="https://example.test/listing/1",
+    )
+
+    assert len(stats.error_samples) == 2
+    deduped = stats.error_samples[0]
+    assert deduped["count"] == 2
+    assert "ValueError: boom" in deduped["trace"]
+    assert len(deduped["trace"]) <= MAX_SAMPLE_TRACE
+    assert "trace" not in stats.error_samples[1]
 
 
 def test_runner_defers_an_already_claimed_exact_scope(tmp_path: Path) -> None:
