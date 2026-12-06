@@ -1,12 +1,14 @@
 """Otoprzetargi adapter (search pages + notice detail pages).
 
 Otoprzetargi publishes municipal, powiat and syndyk property notices.  The
-search page exposes one card per notice; the detail page contains the full
-notice body, the advertised price/area and a Google Maps centre point
+search page exposes one card per notice; the detail page normally contains the
+full notice body, the advertised price/area and a Google Maps centre point
 (``defaultLat``/``defaultLng``) for the advertised location.
 
-Listings without both coordinates and a description are treated as unparseable:
-the source is only useful when the detail page carries those two fields.
+Some notices now render their body only as a scanned image (a JS shell with an
+empty "Szczegóły" block), so the text is not reachable from the HTML.  When the
+description or coordinates are missing the adapter keeps the search summary
+instead of dropping the listing.
 """
 
 from __future__ import annotations
@@ -328,17 +330,22 @@ class OtoprzetargiAdapter(BaseAdapter):
             raise ParseError("Otoprzetargi detail page has no title")
 
         coordinates = self._coordinates(html)
-        if coordinates is None:
-            raise ParseError("Otoprzetargi detail page has no location coordinates")
-        lat, lng = coordinates
+        if coordinates is not None:
+            lat, lng = coordinates
+        else:
+            lat, lng = summary.lat, summary.lng
 
-        description = self._description(tree)
-        if description is None:
-            raise ParseError("Otoprzetargi detail page has no description")
+        # The notice body can be an image-only JS shell; keep the summary text
+        # rather than failing the whole detail page.
+        description = self._description(tree) or summary.description
 
         full_text = " ".join(tree.text_content().split())
-        cutoff = full_text.find(description[:80])
-        content_text = full_text[: cutoff + len(description)] if cutoff >= 0 else full_text
+        cutoff = full_text.find(description[:80]) if description else -1
+        content_text = (
+            full_text[: cutoff + len(description)]
+            if cutoff >= 0 and description is not None
+            else full_text
+        )
 
         transaction = _field(
             content_text,
@@ -357,15 +364,32 @@ class OtoprzetargiAdapter(BaseAdapter):
         )
         province = _field(content_text, "Województwo", "Drukuj|Wydanie")
 
-        offer_type = _offer_type(f"{title} {description}", transaction)
-        property_type = _property_type(subject, f"{title} {description}")
+        description_text = description or ""
+        offer_type = _offer_type(f"{title} {description_text}", transaction)
+        if offer_type == "other":
+            offer_type = summary.offer_type
+        property_type = _property_type(subject, f"{title} {description_text}")
+        if property_type == "other":
+            property_type = summary.property_type
 
+        summary_price = summary.price_pln if summary.price_pln is not None else summary.rent_pln
         price = self._price(content_text)
-        price_kind: PriceKind = "starting" if offer_type == "auction" else "asking"
+        if price is None:
+            price = summary_price
+        if offer_type == "auction":
+            price_kind: PriceKind = "starting"
+        elif price is not None:
+            price_kind = "asking"
+        else:
+            price_kind = summary.price_kind
 
         area_m2, land_area_m2 = self._areas(content_text, property_type)
-        rooms = self._rooms(content_text)
+        if area_m2 is None and land_area_m2 is None:
+            area_m2, land_area_m2 = summary.area_m2, summary.land_area_m2
+        rooms = self._rooms(content_text) or summary.rooms
         floor, floor_label = self._floor(content_text)
+        if floor is None:
+            floor, floor_label = summary.floor, summary.floor_label
 
         voivodeship = self.regions.canonical_voivodeship(province)
         city = city or summary.city
@@ -415,14 +439,14 @@ class OtoprzetargiAdapter(BaseAdapter):
             address_text=address_text,
             lat=lat,
             lng=lng,
-            geo_source="source",
+            geo_source="source" if coordinates is not None else summary.geo_source,
             images=images or summary.images,
             seller_type=self._seller_type(content_text),
             seller_name=self._seller_name(title),
             published_at=published_at,
-            auction_date=_auction_date_ms(description),
-            auction_round=self._round(title, description),
-            case_number=self._case_number(title, description),
+            auction_date=_auction_date_ms(description_text),
+            auction_round=self._round(title, description_text),
+            case_number=self._case_number(title, description_text),
             extra=extra,
         )
 

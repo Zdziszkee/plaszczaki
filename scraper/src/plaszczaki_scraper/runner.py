@@ -102,6 +102,11 @@ class RunStats:
     search_parse_errors: int = 0
     error_samples: list[dict[str, Any]] = field(default_factory=list)
     error_samples_dropped: int = 0
+    # Pages the source reported for the queries scanned in this run, and how
+    # many incremental queries stopped before that end because no newest sort
+    # was available. A non-zero coverage_truncated means unseen listings exist.
+    pages_available: int = 0
+    coverage_truncated: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -199,6 +204,9 @@ class Runner:
         self._interrupted = False
         self._last_heartbeat_monotonic: float | None = None
         self._listings_total_cache: int | None = None
+        # Whether the current incremental query could actually be reordered
+        # newest-first; without a sort the crawl stops at a fixed page window.
+        self._newest_sort_applied = False
 
     def run(self) -> dict[str, Any]:
         self.started_at = int(time.time() * 1000)
@@ -437,6 +445,7 @@ class Runner:
 
     def _newest_query(self, query: Query) -> Query:
         """Apply the adapter's newest-first URL, or the generic config parameter."""
+        self._newest_sort_applied = True
         transform = getattr(self.adapter, "newest", None)
         if callable(transform):
             transformed = transform(query)
@@ -447,6 +456,7 @@ class Runner:
         if config is not None and config.newest_param and config.newest_value:
             return query.with_param(config.newest_param, config.newest_value)
 
+        self._newest_sort_applied = False
         logger.warning(
             "source %s has no newest sort available; scanning up to %s page(s) as-is",
             self.options.source_id,
@@ -527,6 +537,15 @@ class Runner:
 
             self._ensure_active()
             status = int(getattr(response, "status", 0) or 0)
+            if status in {404, 410} and page > 1:
+                # A missing page past the first one is how most sites signal
+                # the end of pagination; it is not a source failure.
+                logger.info(
+                    "search returned HTTP %s past the last page for %s; stopping",
+                    status,
+                    page_query.url,
+                )
+                return
             if status >= 400:
                 self.stats.http_errors += 1
                 self.stats.search_http_errors += 1
@@ -555,6 +574,8 @@ class Runner:
 
             self.stats.pages_scanned += 1
             total_pages = parsed.total_pages or page
+            if page == 1:
+                self.stats.pages_available += total_pages
             known_ids = (
                 self.db.existing_external_ids(
                     self.options.source_id,
@@ -641,6 +662,20 @@ class Runner:
             page += 1
             if stop_for_deferral:
                 break
+
+        if self.options.newest_only and not self._newest_sort_applied and total_pages > page - 1:
+            self.stats.coverage_truncated += 1
+            message = (
+                f"incremental crawl stopped at page {page - 1} of {total_pages}: "
+                "no newest sort available"
+            )
+            self.stats.record_error(
+                stage="search",
+                kind="coverage",
+                error=message,
+                query_key=query.key,
+            )
+            logger.warning("%s (%s)", message, query.key)
 
     def _resolve_summary(self, item: Listing) -> bool:
         match = self._resolve(item)

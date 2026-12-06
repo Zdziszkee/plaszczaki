@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from plaszczaki_scraper.adapters.html_source import HtmlSourceAdapter, QuerySpec
 
@@ -20,3 +21,12 @@ class PortalUrzedowyAdapter(HtmlSourceAdapter):
         "//article",
         "//main",
     )
+    # kategoria_id=1 is the property category. The shared movable-property
+    # guard treats the plural "nieruchomości" as containing "ruchomości", so it
+    # would drop every announcement here.
+    require_property = False
+
+    def _card(self, anchor: Any) -> Any:
+        # The anchor wraps the whole announcement article; the shared
+        # heuristic otherwise walks up to the grid that holds every card.
+        return anchor

@@ -102,6 +102,44 @@ def test_parse_detail_fixture() -> None:
     assert len(detail.images) == 7
 
 
+def test_parse_detail_accepts_studio_json_ld() -> None:
+    search_html = (FIXTURES / "rentumo" / "search.html").read_text(encoding="utf-8")
+    detail_html = (FIXTURES / "rentumo" / "detail_studio.html").read_text(encoding="utf-8")
+    query = _adapter().queries(("malopolskie",))[0]
+    summary = _adapter().parse_search(search_html, query).items[0]
+
+    detail = _adapter().parse_detail(detail_html, summary)
+
+    # "Studio" is a schema.org residential type and must map to a flat.
+    assert detail.property_type == "flat"
+    assert detail.city == "Gliwice"
+    assert detail.area_m2 == 23
+    assert detail.rooms == 1
+    assert detail.price_pln == 1600
+    assert detail.deposit_pln == 2500
+    assert detail.description is not None
+    assert detail.description.startswith("Wynajmiesz umeblowane")
+
+
+def test_parse_detail_falls_back_to_html_without_json_ld() -> None:
+    search_html = (FIXTURES / "rentumo" / "search.html").read_text(encoding="utf-8")
+    detail_html = (FIXTURES / "rentumo" / "detail_html_only.html").read_text(encoding="utf-8")
+    query = _adapter().queries(("malopolskie",))[0]
+    summary = _adapter().parse_search(search_html, query).items[0]
+
+    detail = _adapter().parse_detail(detail_html, summary)
+
+    assert detail.title == "Kawalerka Gliwice centrum 23m2"
+    assert detail.description is not None
+    assert detail.description.startswith("Wynajmiesz umeblowane")
+    assert detail.price_pln == 1600
+    assert detail.deposit_pln == 2500
+    # Missing structured data keeps the search summary instead of dropping it.
+    assert detail.area_m2 == summary.area_m2
+    assert detail.rooms == summary.rooms
+    assert detail.city == summary.city
+
+
 def test_newest_keeps_the_robots_allowed_city_url() -> None:
     adapter = _adapter()
     query = adapter.queries(("malopolskie",))[0]

@@ -48,6 +48,9 @@ export type ScraperRunSummary = {
 	skippedRobots: number;
 	blockedRequests: number;
 	listingsTotal: number | null;
+	pagesScanned: number;
+	pagesAvailable: number;
+	coverageTruncated: number;
 };
 
 export type ScraperSourceMonitor = {

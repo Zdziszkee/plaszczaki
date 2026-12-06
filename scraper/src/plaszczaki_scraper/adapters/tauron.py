@@ -139,7 +139,7 @@ class TauronAdapter(BaseAdapter):
 
     def newest(self, query: Query) -> Query:
         """Tauron defaults to newest-first but the sort is also explicit."""
-        return query.with_param("sort", "publicationdate").with_param("asc", "true")
+        return query.with_param("sort", "publicationdate").with_param("asc", "false")
 
     def with_page(self, query: Query, page: int) -> Query:
         if page <= 1:

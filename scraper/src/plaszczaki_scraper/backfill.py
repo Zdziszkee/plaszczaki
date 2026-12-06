@@ -95,7 +95,7 @@ def rehydrate_missing_districts(
         adapter = build_adapter(source, regions=regions)
         client = HttpClient(
             rps=rps if rps is not None else source.rps,
-            ua=user_agent(),
+            ua=source.user_agent or user_agent(),
             fetch_mode=source.fetch_mode,
             browser_headless=source.browser_headless,
             browser_solve_cloudflare=source.browser_solve_cloudflare,

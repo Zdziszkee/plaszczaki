@@ -441,6 +441,7 @@
 			"newest_value": "desc",
 			"hydrate_details": true,
 			"fetch_mode": "http",
+			"user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 			"crawl_delay_mode": "sleep"
 		},
 		{
@@ -962,8 +963,8 @@
 			"rps": 0.5,
 			"incremental": true,
 			"incremental_pages": 2,
-			"newest_param": null,
-			"newest_value": null,
+			"newest_param": "sort",
+			"newest_value": "dateCreated%DESC",
 			"hydrate_details": false,
 			"fetch_mode": "http",
 			"crawl_delay_mode": "sleep"
@@ -983,8 +984,8 @@
 			"rps": 0.5,
 			"incremental": true,
 			"incremental_pages": 2,
-			"newest_param": null,
-			"newest_value": null,
+			"newest_param": "sortowanie",
+			"newest_value": "data-malejaco",
 			"hydrate_details": true,
 			"fetch_mode": "http",
 			"crawl_delay_mode": "sleep"
@@ -1050,8 +1051,8 @@
 			"rps": 0.5,
 			"incremental": true,
 			"incremental_pages": 2,
-			"newest_param": null,
-			"newest_value": null,
+			"newest_param": "sort",
+			"newest_value": "nowe",
 			"hydrate_details": true,
 			"fetch_mode": "http",
 			"crawl_delay_mode": "sleep"

@@ -73,6 +73,8 @@ type RunStats = {
 	error_samples_dropped?: number;
 	duration_seconds?: number;
 	listings_total?: number;
+	pages_available?: number;
+	coverage_truncated?: number;
 };
 
 function toIso(value: Date | number | null | undefined): string | null {
@@ -182,6 +184,10 @@ function runReason(run: LatestRunRow): string | null {
 		parts.push(`${stats.skipped_robots} adresów pominiętych przez robots.txt`);
 	if (stats.blocked_requests)
 		parts.push(`${stats.blocked_requests} zablokowanych żądań`);
+	if (stats.coverage_truncated)
+		parts.push(
+			`${stats.coverage_truncated} zapytań przerwano przed końcem stron (brak sortowania „najnowsze")`,
+		);
 	return parts.length > 0 ? parts.join("; ") : null;
 }
 
@@ -208,6 +214,9 @@ function runSummary(run: LatestRunRow, stats: RunStats): ScraperRunSummary {
 		blockedRequests: asNumber(stats.blocked_requests),
 		listingsTotal:
 			stats.listings_total == null ? null : asNumber(stats.listings_total),
+		pagesScanned: asNumber(stats.pages_scanned),
+		pagesAvailable: asNumber(stats.pages_available),
+		coverageTruncated: asNumber(stats.coverage_truncated),
 	};
 }
 

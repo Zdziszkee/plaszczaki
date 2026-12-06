@@ -723,7 +723,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     client = HttpClient(
         rps=rps,
         robots=None,
-        ua=user_agent(),
+        ua=source.user_agent or user_agent(),
         fetch_mode=source.fetch_mode,
         browser_headless=source.browser_headless,
         browser_solve_cloudflare=source.browser_solve_cloudflare,
@@ -999,7 +999,7 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
                     client = HttpClient(
                         rps=source.rps,
                         robots=None,
-                        ua=user_agent(),
+                        ua=source.user_agent or user_agent(),
                         fetch_mode=source.fetch_mode,
                         browser_headless=source.browser_headless,
                         browser_solve_cloudflare=source.browser_solve_cloudflare,

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from plaszczaki_scraper.adapters.sprzedambiznes import SprzedambiznesAdapter
 from plaszczaki_scraper.config import load_regions_config
+from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.regions import RegionRegistry
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -97,3 +98,37 @@ def test_parse_detail_fixture() -> None:
     assert detail.lng == 20.0064846
     assert detail.geo_source == "source"
     assert detail.extra["sprzedambiznes"]["category"] == "Hale przemysłowe, magazyny"
+
+
+def test_parse_detail_html_fallback_without_json_ld() -> None:
+    detail_html = (FIXTURES / "sprzedambiznes" / "detail_html_fallback.html").read_text(
+        encoding="utf-8",
+    )
+    summary = Listing(
+        source_id="sprzedambiznes",
+        external_id="21295",
+        url="https://sprzedambiznes.pl/nieruchomosci-komercyjne/hala-6000-mkw-slaskie-21295",
+        title="Hala 6000 mkw. - Śląskie",
+        offer_type="rent",
+        property_type="commercial",
+        voivodeship="slaskie",
+        city="Zawiercie",
+    )
+
+    detail = _adapter().parse_detail(detail_html, summary)
+
+    assert detail.title == "Hala 6000 mkw. - Śląskie"
+    assert detail.description is not None
+    assert "Wynajmę hale" in detail.description
+    assert detail.price_pln == 26
+    assert detail.price_unit == "monthly"
+    assert detail.area_m2 == 6000
+    assert detail.rooms == 10
+    assert detail.extra["sprzedambiznes"]["floors"] == 1
+    assert detail.extra["sprzedambiznes"]["category"] == "Hale przemysłowe, magazyny"
+    assert detail.city == "Zawiercie"
+    assert detail.voivodeship == "slaskie"
+    assert detail.address_text == "ok.zawiercie, Śląskie"
+    assert detail.lat == 50.48762
+    assert detail.lng == 19.42722
+    assert detail.geo_source == "source"

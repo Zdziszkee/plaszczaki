@@ -109,6 +109,13 @@ export default function SourceCard({
 					{run.outOfScope > 0 && (
 						<Counter label="poza zakresem" value={run.outOfScope} />
 					)}
+					{run.coverageTruncated > 0 && (
+						<Counter
+							label={`pokrycie ${run.pagesScanned}/${run.pagesAvailable}`}
+							value={run.coverageTruncated}
+							tone="warning"
+						/>
+					)}
 					{run.listingsTotal !== null && (
 						<span className="rounded-md border border-border bg-muted/40 px-1.5 py-0.5 text-muted-foreground">
 							łącznie {formatNumber(run.listingsTotal)}

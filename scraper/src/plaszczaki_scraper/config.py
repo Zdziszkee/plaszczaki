@@ -50,6 +50,7 @@ ADAPTER_FIELDS = {
     "browser_solve_cloudflare",
     "browser_wait_ms",
     "crawl_delay_mode",
+    "user_agent",
 }
 
 
@@ -91,6 +92,9 @@ class SourceConfig:
     # "defer" makes a run stop when robots.txt crawl delay has not elapsed
     # instead of sleeping inside the process (used by the gdom slow lane).
     crawl_delay_mode: Literal["sleep", "defer"] = "sleep"
+    # Some sites reject the project's honest bot user agent with a 403 but
+    # serve a normal browser agent; the override stays explicit per source.
+    user_agent: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -392,6 +396,10 @@ def load_sources_config(path: Path | None = None) -> SourcesConfig:
             crawl_delay_mode = raw.get("crawl_delay_mode", "sleep")
             if crawl_delay_mode not in {"sleep", "defer"}:
                 raise ConfigError(f"{context}.crawl_delay_mode must be 'sleep' or 'defer'")
+
+            user_agent = raw.get("user_agent")
+            if user_agent is not None and (not isinstance(user_agent, str) or not user_agent):
+                raise ConfigError(f"{context}.user_agent must be a non-empty string")
         else:
             if adapter_fields_present:
                 raise ConfigError(
@@ -410,6 +418,7 @@ def load_sources_config(path: Path | None = None) -> SourcesConfig:
             browser_solve_cloudflare = False
             browser_wait_ms = 0
             crawl_delay_mode = "sleep"
+            user_agent = None
 
         refresh_minutes = raw.get("refresh_minutes")
         if refresh_minutes is None:
@@ -467,6 +476,7 @@ def load_sources_config(path: Path | None = None) -> SourcesConfig:
             browser_solve_cloudflare=browser_solve_cloudflare,
             browser_wait_ms=browser_wait_ms,
             crawl_delay_mode=crawl_delay_mode,
+            user_agent=user_agent,
         )
 
     return SourcesConfig(defaults_rps=float(defaults_rps), sources=sources)

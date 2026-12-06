@@ -72,6 +72,15 @@ class LuxuryEstateAdapter(HtmlSourceAdapter):
     )
     hydrate_details = True
 
+    def newest(self, query: Query) -> Query:
+        """The search page's newest-first sort (``?sort=creation-time-desc``).
+
+        The hydration payload exposes the same enum (``relevance`` by default,
+        ``creation-time-desc`` for publication date descending); the page keeps
+        the parameter when ``?page=N`` is appended.
+        """
+        return query.with_param("sort", "creation-time-desc")
+
     def parse_search(self, html: str, query: Query) -> SearchPage:
         document = tree(html)
         properties = self._properties(document)

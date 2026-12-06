@@ -29,13 +29,48 @@ _PROPERTY_TYPES: dict[str, PropertyType] = {
     "mieszkanie": "flat",
     "apartment": "flat",
     "kawalerka": "flat",
+    "studio": "flat",
+    "residence": "flat",
+    "accommodation": "flat",
     "dom": "house",
     "house": "house",
+    "singlefamilyresidence": "house",
     "pokoj": "room",
     "room": "room",
     "lokal": "commercial",
     "biuro": "commercial",
 }
+
+# JSON-LD node types that are never a property listing even though they may
+# carry a name/description (breadcrumbs, the site itself, nested values, ...).
+_NON_LISTING_TYPES = frozenset(
+    {
+        "AggregateOffer",
+        "BreadcrumbList",
+        "ImageObject",
+        "ListItem",
+        "Offer",
+        "Organization",
+        "PostalAddress",
+        "QuantitativeValue",
+        "SearchAction",
+        "WebPage",
+        "WebSite",
+    },
+)
+
+_LISTING_TYPES = frozenset(
+    {
+        "Apartment",
+        "Accommodation",
+        "House",
+        "Product",
+        "RealEstateListing",
+        "Residence",
+        "SingleFamilyResidence",
+        "Studio",
+    },
+)
 
 _NEXT_LINK_RE = re.compile(r"<link[^>]+rel=['\"]next['\"]", re.IGNORECASE)
 _PRICE_RE = re.compile(
@@ -117,13 +152,13 @@ class RentumoAdapter(BaseAdapter):
 
     def parse_detail(self, html: str, summary: Listing) -> Listing:
         tree = _document(html)
-        ad = _listing_json_ld(html)
-        if ad is None:
-            raise ParseError("Rentumo detail page is missing JSON-LD listing data")
+        # The JSON-LD @type varies per offer (Studio, Apartment, House, ...), and
+        # some pages ship no usable JSON-LD at all, so fall back to the HTML.
+        ad = _listing_json_ld(html) or {}
 
         address = _dict(ad.get("address"))
         floor_size = _dict(ad.get("floorSize"))
-        description = strip_html(_text(ad.get("description")))
+        description = strip_html(_text(ad.get("description"))) or _meta(tree, "description")
         page_text = " ".join(tree.text_content().split())
 
         city = _text(address.get("addressLocality")) or summary.city
@@ -152,6 +187,7 @@ class RentumoAdapter(BaseAdapter):
         price = (
             _search_price(_PRICE_RE, page_text)
             or _search_price(_ALT_PRICE_RE, page_text)
+            or _offer_price(ad)
             or summary.price_pln
         )
         area = parse_area(floor_size.get("value")) or summary.area_m2
@@ -301,16 +337,54 @@ def _json_ld(html: str) -> list[dict[str, Any]]:
     return objects
 
 
+def _type_names(value: Any) -> set[str]:
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, list):
+        return {item for item in value if isinstance(item, str)}
+    return set()
+
+
 def _listing_json_ld(html: str) -> dict[str, Any] | None:
+    """Pick the most listing-like JSON-LD node, whatever its schema.org type.
+
+    Rentumo now emits ``Studio`` for studio flats instead of ``Apartment``;
+    schema.org has many residential types (House, SingleFamilyResidence,
+    Residence, ...), so accept any node that carries property data rather than
+    matching a fixed list of @type values.
+    """
+    best: dict[str, Any] | None = None
+    best_score = 0
     for item in _json_ld(html):
-        if item.get("@type") in {
-            "Apartment",
-            "House",
-            "RealEstateListing",
-            "Product",
-        } and (item.get("description") or item.get("name")):
-            return item
-    return None
+        types = _type_names(item.get("@type"))
+        if not types or types & _NON_LISTING_TYPES:
+            continue
+        if not (item.get("description") or item.get("name")):
+            continue
+        has_property_data = bool(
+            item.get("address") or item.get("offers") or item.get("floorSize"),
+        )
+        if not has_property_data and not types & _LISTING_TYPES:
+            continue
+        score = sum(
+            bool(item.get(key))
+            for key in (
+                "address",
+                "offers",
+                "description",
+                "floorSize",
+                "image",
+                "name",
+                "numberOfRooms",
+                "url",
+            )
+        )
+        if types & _LISTING_TYPES:
+            score += 2
+        if score > best_score:
+            best = item
+            best_score = score
+    return best
 
 
 def _card_href(card: Any) -> str | None:
@@ -406,6 +480,23 @@ def _heading(tree: Any) -> str | None:
     return _clean_text(headings[0]) or None
 
 
+def _meta(tree: Any, name: str) -> str | None:
+    for element in tree.cssselect(f"meta[name='{name}'], meta[property='og:{name}']"):
+        value = _text(element.get("content"))
+        if value:
+            return value
+    return None
+
+
+def _offer_price(ad: dict[str, Any]) -> int | None:
+    offers = ad.get("offers")
+    if isinstance(offers, list):
+        offers = next((item for item in offers if isinstance(item, dict)), None)
+    if not isinstance(offers, dict):
+        return None
+    return parse_price(offers.get("price") or offers.get("lowPrice"))
+
+
 def _map_value(tree: Any, name: str) -> str | None:
     elements = tree.cssselect(f"[data-listing-map-{name}-value]")
     if not elements:
@@ -426,6 +517,11 @@ def _search_group(pattern: re.Pattern[str], text: str) -> str | None:
 
 
 def _property_type(value: Any, fallback: PropertyType) -> PropertyType:
-    if not value:
-        return fallback
-    return _PROPERTY_TYPES.get(normalize_text(str(value)), fallback)
+    values = value if isinstance(value, list) else [value]
+    for item in values:
+        if not item:
+            continue
+        mapped = _PROPERTY_TYPES.get(normalize_text(str(item)))
+        if mapped is not None:
+            return mapped
+    return fallback

@@ -29,6 +29,20 @@ class FakeClient:
         return FakeResponse()
 
 
+class FakeNotFoundResponse(FakeResponse):
+    status = 404
+    html_content = ""
+
+
+class NotFoundPastFirstPageClient(FakeClient):
+    """Return 404 for page 2 and later, like a site at the end of pagination."""
+
+    def get(self, url: str, **_: Any) -> FakeResponse:
+        self.urls.append(url)
+        page = int(parse_qs(urlsplit(url).query).get("page", ["1"])[0])
+        return FakeResponse() if page == 1 else FakeNotFoundResponse()
+
+
 class FakeAdapter:
     id = "fake"
 
@@ -158,6 +172,8 @@ def test_incremental_reads_two_newest_pages_and_skips_known(tmp_path: Path) -> N
 
         assert result["status"] == "ok"
         assert result["pages_scanned"] == 2
+        assert result["pages_available"] == 5
+        assert result["coverage_truncated"] == 0
         assert result["known"] == 1
         assert adapter.detail_calls == ["1", "3", "4", "5"]
         search_urls = [url for url in client.urls if "/search" in url]
@@ -201,3 +217,67 @@ def test_hydrate_details_false_saves_search_cards(tmp_path: Path) -> None:
         assert result["details_skipped"] == 2
         assert result["details_ok"] == 0
         assert db.count_listings("fake") == 2
+
+
+def test_incremental_without_newest_sort_flags_truncated_coverage(tmp_path: Path) -> None:
+    adapter = FakeAdapter()
+    client = FakeClient()
+    config = replace(_source_config(), newest_param=None, newest_value=None)
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="fake",
+            label="Fake",
+            homepage_url="https://example.test",
+            adapter="fake",
+        )
+
+        result = Runner(
+            options=RunOptions(
+                source_id="fake",
+                mode="incremental",
+                newest_only=True,
+                incremental_pages=2,
+            ),
+            adapter=cast(Adapter, adapter),
+            db=db,
+            client=cast(HttpClient, client),
+            regions=RegionRegistry(load_regions_config()),
+            source_config=config,
+        ).run()
+
+        assert result["status"] == "ok"
+        assert result["pages_scanned"] == 2
+        assert result["pages_available"] == 5
+        assert result["coverage_truncated"] == 1
+        samples = [sample for sample in result["error_samples"] if sample["kind"] == "coverage"]
+        assert len(samples) == 1
+        assert "no newest sort available" in samples[0]["error"]
+
+
+def test_404_past_first_page_ends_pagination_without_an_error(tmp_path: Path) -> None:
+    adapter = FakeAdapter()
+    client = NotFoundPastFirstPageClient()
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="fake",
+            label="Fake",
+            homepage_url="https://example.test",
+            adapter="fake",
+        )
+
+        result = Runner(
+            options=RunOptions(source_id="fake", mode="run"),
+            adapter=cast(Adapter, adapter),
+            db=db,
+            client=cast(HttpClient, client),
+            regions=RegionRegistry(load_regions_config()),
+        ).run()
+
+        assert result["status"] == "ok"
+        assert result["search_http_errors"] == 0
+        assert result["pages_scanned"] == 1
+        assert result["details_ok"] == 3
+        # Page 1 was fetched, page 2 returned 404 and stopped the query.
+        search_urls = [url for url in client.urls if "/search" in url]
+        assert len(search_urls) == 2
+        assert "page=3" not in " ".join(search_urls)

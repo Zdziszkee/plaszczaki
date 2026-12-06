@@ -28,7 +28,7 @@ from plaszczaki_scraper.adapters.registry import build_adapter
 from plaszczaki_scraper.config import ConfigError, SourceConfig, SourcesConfig
 from plaszczaki_scraper.db import Database
 from plaszczaki_scraper.facts import extract_facts_database
-from plaszczaki_scraper.http import HostDelayStore, HttpClient
+from plaszczaki_scraper.http import HostDelayStore, HttpClient, user_agent
 from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.ratelimit import HostRateLimiter
 from plaszczaki_scraper.regions import RegionRegistry
@@ -591,6 +591,7 @@ def _execute_lane(
         query_offset = _query_offset(db, source.id, mode, query_count)
         client = HttpClient(
             rps=source.rps,
+            ua=source.user_agent or user_agent(),
             fetch_mode=source.fetch_mode,
             browser_headless=source.browser_headless,
             browser_solve_cloudflare=source.browser_solve_cloudflare,
@@ -876,6 +877,7 @@ def _perform_job(
         query_offset = _query_offset(db, source.id, mode, query_count)
         client = HttpClient(
             rps=source.rps,
+            ua=source.user_agent or user_agent(),
             fetch_mode=source.fetch_mode,
             browser_headless=source.browser_headless,
             browser_solve_cloudflare=source.browser_solve_cloudflare,

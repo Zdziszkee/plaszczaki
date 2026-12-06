@@ -6,9 +6,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from plaszczaki_scraper.adapters.base import ParseError
 from plaszczaki_scraper.adapters.otoprzetargi import OtoprzetargiAdapter
 from plaszczaki_scraper.config import load_regions_config
+from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.regions import RegionRegistry
 
 FIXTURES = Path(__file__).parent / "fixtures" / "otoprzetargi"
@@ -140,10 +140,57 @@ def test_parse_detail_case_number_and_lease_price() -> None:
     assert detail.lng == pytest.approx(20.41294)
 
 
-def test_parse_detail_rejects_missing_coordinates_or_description() -> None:
+def test_parse_detail_missing_coordinates_and_description_keeps_summary() -> None:
     page = _search_page()
     summary = page.items[0]
     html = (FIXTURES / "detail_missing_coords.html").read_text(encoding="utf-8")
 
-    with pytest.raises(ParseError):
-        _adapter().parse_detail(html, summary)
+    detail = _adapter().parse_detail(html, summary)
+
+    assert detail.title == "Wykaz"
+    assert detail.lat is None
+    assert detail.lng is None
+    assert detail.geo_source is None
+    assert detail.price_pln == summary.price_pln
+    assert detail.rent_pln == summary.rent_pln
+
+
+def test_parse_detail_image_only_notice_keeps_search_summary() -> None:
+    # The live notice renders its body as a scanned image inside an empty
+    # "Szczegóły" block, so only the search summary and the map point survive.
+    summary = Listing(
+        source_id="otoprzetargi",
+        external_id="burmistrz-miasta-ledziny-informuje-22",
+        url="https://www.otoprzetargi.pl/nieruchomosci/burmistrz-miasta-ledziny-informuje-22",
+        title="Burmistrz Miasta Lędziny informuje",
+        description="Wynajem mieszkania w Lędzinach",
+        offer_type="rent",
+        property_type="flat",
+        price_pln=1200,
+        rent_pln=1200,
+        price_unit="monthly",
+        area_m2=47.6,
+        rooms=2,
+        city="Lędziny",
+        voivodeship="slaskie",
+        published_at=1_764_000_000_000,
+    )
+    html = (FIXTURES / "detail_image_only.html").read_text(encoding="utf-8")
+
+    detail = _adapter().parse_detail(html, summary)
+
+    assert detail.title == "Burmistrz Miasta Lędziny informuje"
+    assert detail.description == summary.description
+    assert detail.offer_type == "rent"
+    assert detail.property_type == "flat"
+    assert detail.price_pln is None
+    assert detail.rent_pln == 1200
+    assert detail.price_unit == "monthly"
+    assert detail.area_m2 == 47.6
+    assert detail.rooms == 2
+    assert detail.city == "Lędziny"
+    assert detail.voivodeship == "slaskie"
+    assert detail.lat == pytest.approx(50.14254)
+    assert detail.lng == pytest.approx(19.13105)
+    assert detail.geo_source == "source"
+    assert detail.published_at == summary.published_at

@@ -79,6 +79,14 @@ def test_adapter_settings() -> None:
     assert gdom.refresh_minutes == 30
     assert sum(1 for source in config.sources.values() if source.incremental) >= 15
 
+    komornik = config.sources["komornik"]
+    assert komornik.newest_param == "sort"
+    assert komornik.newest_value == "dateCreated%DESC"
+
+    rentola = config.sources["rentola"]
+    assert rentola.user_agent is not None
+    assert "Chrome" in rentola.user_agent
+
 
 def test_enabled_adapters() -> None:
     config = load_sources_config()

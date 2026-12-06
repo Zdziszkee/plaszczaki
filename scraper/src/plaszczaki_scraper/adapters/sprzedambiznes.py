@@ -1,9 +1,12 @@
 """Sprzedam Biznes adapter (sprzedambiznes.pl).
 
 Region and transaction filters are plain query parameters (``w`` and ``rt``).
-Search cards are server-rendered.  Detail pages expose a Product JSON-LD block
-whose ``offers.areaServed.geo`` carries the source coordinates, and the full
-description sits in the article next to the "Opis oferty" heading.
+Search cards are server-rendered.  Older detail pages exposed a Product
+JSON-LD block whose ``offers.areaServed.geo`` carried the source coordinates;
+newer ones ship no JSON-LD at all and instead render the title, address,
+price/area figures and description as HTML, with coordinates in
+``data-map-lat``/``data-map-lng`` attributes.  Both layouts are supported, and
+a detail page without either falls back to the search summary.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from lxml import html as lxml_html
 
-from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, Query, SearchPage
 from plaszczaki_scraper.models import Listing, OfferType
 from plaszczaki_scraper.normalize import (
     parse_area,
@@ -39,7 +42,10 @@ CATEGORIES: tuple[tuple[str, OfferType], ...] = (
 _DETAIL_HREF_RE = re.compile(r"/nieruchomosci-komercyjne/[a-z0-9-]+-(\d+)$")
 _TOTAL_RE = re.compile(r'"Total"\s*:\s*(\d+)')
 _PAGE_SIZE_RE = re.compile(r"var\s+pageSize\s*=\s*(\d+)\s*;")
-_PRICE_RE = re.compile(r"Cena(?: sprzedaży)?\s*:\s*([\d\s\u00a0.,]+)\s*zł", re.IGNORECASE)
+_PRICE_RE = re.compile(
+    r"Cena(?: (?:sprzedaży|najmu))?\s*:\s*([\d\s\u00a0.,]+)\s*zł",
+    re.IGNORECASE,
+)
 _AREA_RE = re.compile(r"Powierzchnia\s*:\s*([\d\s\u00a0.,]+)\s*m", re.IGNORECASE)
 _ROOMS_RE = re.compile(r"Pomieszczenia\s*:\s*(\d+)", re.IGNORECASE)
 _FLOORS_RE = re.compile(r"Kondygnacje\s*:\s*(\d+)", re.IGNORECASE)
@@ -176,9 +182,6 @@ class SprzedambiznesAdapter(BaseAdapter):
     def parse_detail(self, html: str, summary: Listing) -> Listing:
         tree = lxml_html.fromstring(html)
         product = _find_product(_json_ld_nodes(tree))
-        if product is None:
-            raise ParseError("Sprzedam Biznes detail page is missing Product JSON-LD")
-
         offer = _offer(product)
         served = _area_served(offer)
         geo_value = served.get("geo")
@@ -191,39 +194,49 @@ class SprzedambiznesAdapter(BaseAdapter):
         lat = safe_float(geo.get("latitude"))
         lng = safe_float(geo.get("longitude"))
         if lat is None or lng is None:
-            raise ParseError("Sprzedam Biznes detail page is missing coordinates")
-        address = _text(geo.get("address")) or _text(served.get("address"))
+            lat, lng = self._map_coordinates(tree)
+        if lat is None or lng is None:
+            lat, lng = summary.lat, summary.lng
+
+        address = (
+            _text(geo.get("address")) or _text(served.get("address")) or self._map_address(tree)
+        )
 
         body = " ".join(tree.text_content().split())
         price = parse_price(offer.get("price"))
+        if price is None:
+            price = parse_price(self._figure(tree, "Cena"))
         if price is None:
             match = _PRICE_RE.search(body)
             if match:
                 price = parse_price(match.group(1))
 
-        area = self._area(body)
-        rooms = self._int_match(_ROOMS_RE, body)
-        floors = self._int_match(_FLOORS_RE, body)
+        area = parse_area(self._figure(tree, "Powierzchnia")) or self._area(body)
+        rooms = safe_int(self._figure(tree, "Pomieszczenia")) or self._int_match(_ROOMS_RE, body)
+        floors = safe_int(self._figure(tree, "Kondygnacje")) or self._int_match(_FLOORS_RE, body)
 
         street, city, province = self._split_address(address)
+        point_region = (
+            self.regions.region_for_point(lat, lng) if lat is not None and lng is not None else None
+        )
         voivodeship = self.regions.scoped_voivodeship(
             province,
-            self.regions.region_for_point(lat, lng) or summary.voivodeship,
+            point_region or summary.voivodeship,
         )
 
-        description = self._description(tree)
-        if description is None:
-            description = strip_html(_text(product.get("description")))
+        description = self._description(tree) or strip_html(
+            _text((product or {}).get("description")),
+        )
 
         offer_id_match = _OFFER_ID_RE.search(body)
         external_id = offer_id_match.group(1) if offer_id_match else summary.external_id
 
-        title = _text(tree.xpath("//h1/text()")) or _text(product.get("name")) or summary.title
+        title = _text(tree.xpath("//h1")) or _text((product or {}).get("name")) or summary.title
         offer_type = summary.offer_type
 
         extra = dict(summary.extra)
         extra["sprzedambiznes"] = {
-            "category": _text(offer.get("category")),
+            "category": _text(offer.get("category")) or self._category(tree),
             "business_function": _text(offer.get("businessFunction")),
             "floors": floors,
         }
@@ -236,11 +249,11 @@ class SprzedambiznesAdapter(BaseAdapter):
             summary,
             external_id=external_id,
             title=title,
-            description=description,
+            description=description or summary.description,
             offer_type=offer_type,
             property_type="commercial",
             market="unknown",
-            price_kind="asking" if price is not None else "call",
+            price_kind="asking" if price is not None else summary.price_kind,
             price_unit="monthly" if offer_type == "rent" else "total",
             price_pln=price,
             price_per_m2_pln=price_per_m2,
@@ -252,8 +265,8 @@ class SprzedambiznesAdapter(BaseAdapter):
             address_text=address or summary.address_text,
             lat=lat,
             lng=lng,
-            geo_source="source" if lat is not None and lng is not None else None,
-            images=self._images(product, tree) or summary.images,
+            geo_source="source" if lat is not None and lng is not None else summary.geo_source,
+            images=self._images(product or {}, tree) or summary.images,
             seller_type=summary.seller_type,
             seller_name=summary.seller_name,
             extra=extra,
@@ -339,8 +352,13 @@ class SprzedambiznesAdapter(BaseAdapter):
     def _clean_city(value: str | None) -> str | None:
         if value is None:
             return None
-        cleaned = re.sub(r"\s+\d{2}-\d{3}$", "", value).strip()
-        return cleaned or None
+        # Detail pages prefix the locality with "ok." (okolice) when the
+        # advertiser only gave a rough location.
+        cleaned = re.sub(r"^ok\.\s*", "", value, flags=re.IGNORECASE).strip()
+        cleaned = re.sub(r"\s+\d{2}-\d{3}$", "", cleaned).strip()
+        if not cleaned:
+            return None
+        return cleaned[:1].upper() + cleaned[1:]
 
     def _split_address(
         self,
@@ -358,7 +376,9 @@ class SprzedambiznesAdapter(BaseAdapter):
 
     @staticmethod
     def _description(tree: Any) -> str | None:
-        headings = tree.xpath('//h3[contains(normalize-space(.), "Opis oferty")]')
+        headings = tree.xpath(
+            '//*[self::h2 or self::h3][contains(normalize-space(.), "Opis oferty")]',
+        )
         for heading in headings:
             for sibling in heading.itersiblings():
                 if not isinstance(sibling.tag, str):
@@ -367,6 +387,44 @@ class SprzedambiznesAdapter(BaseAdapter):
                 if text:
                     return strip_html(text)
         return None
+
+    @staticmethod
+    def _figure(tree: Any, label: str) -> str | None:
+        """Read one of the detail page's ``lq-figure`` label/value pairs."""
+        wanted = label.lower()
+        for figure in tree.xpath('//div[contains(@class, "lq-figure")]'):
+            labels = figure.xpath('.//span[contains(@class, "lq-figure-label")]')
+            values = figure.xpath('.//span[contains(@class, "lq-figure-value")]')
+            if not labels or not values:
+                continue
+            if wanted in (_text(labels[0]) or "").lower():
+                return _text(values[0])
+        return None
+
+    @staticmethod
+    def _map_coordinates(tree: Any) -> tuple[float | None, float | None]:
+        for node in tree.xpath("//*[@data-map-lat or @data-map-lng]"):
+            lat = safe_float(node.get("data-map-lat"))
+            lng = safe_float(node.get("data-map-lng"))
+            if lat is not None and lng is not None:
+                return lat, lng
+        return None, None
+
+    @staticmethod
+    def _map_address(tree: Any) -> str | None:
+        for node in tree.xpath("//*[@data-map-label]"):
+            value = _text(node.get("data-map-label"))
+            if value:
+                return value
+        places = tree.xpath('//span[contains(@class, "lq-location-place")]')
+        if places:
+            return (_text(places[0]) or "").lstrip("\U0001f4cd ").strip() or None
+        return None
+
+    @staticmethod
+    def _category(tree: Any) -> str | None:
+        tags = tree.xpath('//a[contains(@class, "lq-tag")]')
+        return _text(tags[0]) if tags else None
 
     @staticmethod
     def _area(body: str) -> float | None:
@@ -397,9 +455,19 @@ class SprzedambiznesAdapter(BaseAdapter):
                 images.append(url)
 
         for node in tree.xpath(
-            '//img[contains(@src, "RenderImage") or contains(@src, "RenderThumbnail")]'
+            '//img[contains(@src, "RenderImage") or contains(@src, "RenderThumbnail")]',
         ):
             url = _text(node.get("src"))
             if url and not url.startswith("data:") and url not in images:
+                images.append(url)
+
+        for url in tree.xpath(
+            '//div[contains(@class, "lq-gallery")]//img/@src'
+            ' | //meta[@property="og:image"]/@content',
+        ):
+            url = _text(url)
+            if not url or url.startswith("data:") or "atlas.microsoft.com" in url:
+                continue
+            if url not in images:
                 images.append(url)
         return images[:20]

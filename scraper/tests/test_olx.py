@@ -68,6 +68,58 @@ def test_with_page_adds_page_parameter() -> None:
     assert paged.page == 3
 
 
+def test_newest_adds_order_parameter() -> None:
+    adapter = _adapter()
+    query = _query("malopolskie:sprzedaz:mieszkania")
+
+    newest = adapter.newest(query)
+
+    assert newest.url.endswith("?search%5Border%5D=created_at%3Adesc")
+    assert adapter.with_page(newest, 2).url.endswith("?search%5Border%5D=created_at%3Adesc&page=2")
+
+
+def test_parse_search_newest_sorts_by_creation_time() -> None:
+    html = (FIXTURES / "search_newest.html").read_text(encoding="utf-8")
+    adapter = _adapter()
+    query = adapter.newest(_query("malopolskie:sprzedaz:mieszkania"))
+
+    page = adapter.parse_search(html, query)
+
+    # OLX returns promoted ads pinned into a list ordered by refresh time, so
+    # the raw createdTime order is not monotonic; the adapter re-sorts it.
+    assert [item.external_id for item in page.items] == [
+        "900000013",
+        "900000011",
+        "900000010",
+        "900000014",
+        "900000012",
+        "900000015",
+    ]
+    published = [item.published_at for item in page.items if item.published_at is not None]
+    assert published == sorted(published, reverse=True)
+    assert page.items[-1].published_at is None
+
+
+def test_parse_search_without_newest_keeps_server_order() -> None:
+    html = (FIXTURES / "search_newest.html").read_text(encoding="utf-8")
+
+    page = _adapter().parse_search(html, _query("malopolskie:sprzedaz:mieszkania"))
+
+    assert [item.external_id for item in page.items] == [
+        "900000010",
+        "900000011",
+        "900000012",
+        "900000013",
+        "900000014",
+        "900000015",
+    ]
+    # The server's own order follows lastRefreshTime, not createdTime.
+    refreshed = [item.modified_at for item in page.items if item.modified_at is not None]
+    assert refreshed == sorted(refreshed, reverse=True)
+    created = [item.published_at for item in page.items if item.published_at is not None]
+    assert created != sorted(created, reverse=True)
+
+
 def test_parse_search_fixture() -> None:
     html = (FIXTURES / "search.html").read_text(encoding="utf-8")
     adapter = _adapter()

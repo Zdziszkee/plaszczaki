@@ -14,7 +14,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 from lxml import html as lxml_html
 
@@ -34,6 +34,12 @@ from plaszczaki_scraper.normalize import (
 
 BASE_URL = "https://www.olx.pl"
 STATE_MARKER = "window.__PRERENDERED_STATE__"
+# OLX's newest sort. Its "created_at" key is the ad's effective (displayed)
+# date, i.e. the last refresh, so the server list is ordered by
+# ``lastRefreshTime`` and promoted ads are pinned into it every 13 slots;
+# ``createdTime`` is therefore not monotonic even when the sort is honored.
+NEWEST_ORDER_PARAM = "search[order]"
+NEWEST_ORDER_VALUE = "created_at:desc"
 _JSON_DECODER = json.JSONDecoder()
 _ID_RE = re.compile(r"-ID([A-Za-z0-9]+)\.html")
 _BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
@@ -102,6 +108,16 @@ def _truthy(value: Any) -> bool:
 
 def _host(url: str) -> str:
     return (urlsplit(url).netloc or "").lower().removeprefix("www.")
+
+
+def _newest_requested(query: Query) -> bool:
+    params = dict(parse_qsl(urlsplit(query.url).query, keep_blank_values=True))
+    return params.get(NEWEST_ORDER_PARAM) == NEWEST_ORDER_VALUE
+
+
+def _newest_first(item: Listing) -> tuple[bool, int]:
+    # Undated items sort last in both directions.
+    return (item.published_at is not None, item.published_at or 0)
 
 
 def _prerendered_state(html: str) -> dict[str, Any]:
@@ -383,6 +399,10 @@ class OlxAdapter(BaseAdapter):
                 )
         return queries
 
+    def newest(self, query: Query) -> Query:
+        """OLX's newest-first sort (see ``NEWEST_ORDER_VALUE``)."""
+        return query.with_param(NEWEST_ORDER_PARAM, NEWEST_ORDER_VALUE)
+
     def with_page(self, query: Query, page: int) -> Query:
         # OLX canonicalises ?page=1 to the bare search URL with a 301.
         if page <= 1:
@@ -405,6 +425,11 @@ class OlxAdapter(BaseAdapter):
                     property_type=query.property_type,
                 ),
             )
+
+        if _newest_requested(query):
+            # The server's newest sort is by refresh date and mixes promoted
+            # ads in, so re-sort by creation time to keep published_at monotonic.
+            items.sort(key=_newest_first, reverse=True)
 
         page_number = safe_int(listing.get("pageNumber"))
         current_page = page_number + 1 if page_number is not None else query.page
