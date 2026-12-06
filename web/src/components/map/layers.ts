@@ -998,21 +998,43 @@ export function syncTraffic(map: MapboxMap, enabled: boolean): void {
 	}
 }
 
+/**
+ * `hasModel` reads the style's model registry, which mapbox-gl leaves
+ * undefined for a moment while a style swap settles. `isStyleLoaded` can
+ * already be true in that window, so read the state defensively and retry
+ * later instead of throwing an uncaught TypeError.
+ */
+function readModelState(map: MapboxMap, id: string): boolean | null {
+	try {
+		return map.hasModel(id);
+	} catch {
+		return null;
+	}
+}
+
+/** Bounds the idle retries if the registry never comes back. */
+const MODEL_SYNC_MAX_RETRIES = 5;
+
 /** 3D glTF turbines placed on a GeoJSON source. */
-export function syncModels(map: MapboxMap, enabled: boolean): void {
+export function syncModels(map: MapboxMap, enabled: boolean, retry = 0): void {
 	if (!enabled) {
 		removeLayer(map, LAYER_IDS.turbineModels);
 		removeSource(map, WIND_FARM_SOURCE);
-		if (map.hasModel(MODEL_ID)) map.removeModel(MODEL_ID);
+		if (readModelState(map, MODEL_ID)) map.removeModel(MODEL_ID);
 		return;
 	}
 
-	if (!map.isStyleLoaded()) {
-		map.once("idle", () => syncModels(map, true));
+	const hasModel = map.isStyleLoaded() ? readModelState(map, MODEL_ID) : null;
+	if (hasModel === null) {
+		if (retry < MODEL_SYNC_MAX_RETRIES) {
+			// The registry appears a few frames after `style.load`, so back
+			// off in time rather than chaining on the idle event.
+			setTimeout(() => syncModels(map, true, retry + 1), 250 * (retry + 1));
+		}
 		return;
 	}
 
-	if (!map.hasModel(MODEL_ID)) {
+	if (!hasModel) {
 		map.addModel(MODEL_ID, "/models/wind-turbine.glb");
 	}
 

@@ -277,6 +277,9 @@ export default function MapView({
 		togglesRef.current = toggles;
 		if (!map) return;
 		clearAggregateHover(map, aggregateHoverRef);
+		// addSource/addLayer throw while the style is loading; the
+		// `style.load` handler applies the current toggles once it is ready.
+		if (!map.isStyleLoaded()) return;
 		applyToggles(map, toggles);
 	}, [map, toggles]);
 
