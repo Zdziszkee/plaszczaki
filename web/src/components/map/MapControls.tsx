@@ -38,7 +38,6 @@ import {
 	HEATING_FILTER_OPTIONS,
 	PLOT_BUILDABILITY_LABELS,
 } from "#/lib/listing-labels";
-import { LAND_CATEGORY_LABELS } from "#/lib/parcel-labels";
 import type { RcnMapFilters } from "#/lib/rcn-types";
 import { sourceColor } from "#/lib/source-colors";
 import { cn } from "#/lib/utils";
@@ -104,16 +103,6 @@ const OFFER_TYPE_OPTIONS: Array<{
 	{ value: "auction", label: "Aukcje" },
 	{ value: undefined, label: "Wszystkie" },
 ];
-
-const LAND_CATEGORY_OPTIONS = [
-	{ value: "", label: "Wszystkie typy gruntu" },
-	{ value: "agricultural", label: LAND_CATEGORY_LABELS.agricultural },
-	{ value: "forest", label: LAND_CATEGORY_LABELS.forest },
-	{ value: "built_up", label: LAND_CATEGORY_LABELS.built_up },
-	{ value: "water", label: LAND_CATEGORY_LABELS.water },
-	{ value: "other", label: LAND_CATEGORY_LABELS.other },
-	{ value: "unknown", label: LAND_CATEGORY_LABELS.unknown },
-] as const;
 
 const PLOT_BUILDABILITY_OPTIONS = [
 	{ value: "", label: "Wszystkie" },
@@ -444,30 +433,6 @@ export default function MapControls({
 									</select>
 								</label>
 								<div className="grid grid-cols-1 gap-2">
-									<label className="flex flex-col gap-1 text-xs">
-										<span className="text-muted-foreground">
-											Typ gruntu (EGiB)
-										</span>
-										<select
-											id="listing-land-category"
-											className={selectClass}
-											value={filters.landCategory ?? ""}
-											onChange={(event) =>
-												onFiltersChange({
-													landCategory: event.target.value
-														? (event.target
-																.value as ListingFilters["landCategory"])
-														: undefined,
-												})
-											}
-										>
-											{LAND_CATEGORY_OPTIONS.map((option) => (
-												<option key={option.value} value={option.value}>
-													{option.label}
-												</option>
-											))}
-										</select>
-									</label>
 									<label className="flex flex-col gap-1 text-xs">
 										<span className="text-muted-foreground">
 											Możliwość zabudowy
