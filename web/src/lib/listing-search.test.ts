@@ -47,6 +47,12 @@ describe("listing search", () => {
 		expect(parseListingSearch("a b c d e f g").tokens).toHaveLength(5);
 	});
 
+	it("keeps a parcel id intact as a search token", () => {
+		expect(parseListingSearch("121105_2.0001.1").tokens).toEqual([
+			"121105_2.0001.1",
+		]);
+	});
+
 	it("ignores non-string input and too-short queries", () => {
 		expect(parseListingSearch(null)).toEqual({ text: "", tokens: [] });
 		expect(listingSearchQuery(" ")).toBeNull();

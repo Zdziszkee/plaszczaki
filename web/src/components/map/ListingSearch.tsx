@@ -33,8 +33,8 @@ function locationLabel(result: ListingSearchResult): string {
 
 /**
  * Offer search box for the map: finds listings anywhere in Poland by title,
- * id or address and navigates to `/map?listing=<id>`, which flies to the offer
- * and opens its popup.
+ * id, address or parcel id and navigates to `/map?listing=<id>`, which flies
+ * to the offer and opens its popup.
  */
 export default function ListingSearch() {
 	const navigate = useNavigate();
@@ -142,14 +142,14 @@ export default function ListingSearch() {
 				<Input
 					type="search"
 					role="combobox"
-					aria-label="Szukaj ofert po tytule, ID lub adresie"
+					aria-label="Szukaj ofert po tytule, ID, adresie lub działce"
 					aria-autocomplete="list"
 					aria-expanded={showPanel}
 					aria-controls={showPanel ? listId : undefined}
 					aria-activedescendant={activeId}
 					autoComplete="off"
 					spellCheck={false}
-					placeholder="Szukaj: tytuł, ID, adres…"
+					placeholder="Szukaj: tytuł, ID, adres, działka…"
 					value={query}
 					onChange={(event) => {
 						setQuery(event.target.value);
@@ -244,9 +244,14 @@ export default function ListingSearch() {
 									<span className="truncate">{result.externalId}</span>
 									<span className="ml-auto shrink-0">{result.sourceLabel}</span>
 								</span>
-								{(place || !located) && (
+								{(place || result.parcelId || !located) && (
 									<span className="flex items-center gap-2 pl-4 text-xs text-muted-foreground">
 										{place && <span className="truncate">{place}</span>}
+										{result.parcelId && (
+											<span className="shrink-0 font-mono text-[11px]">
+												działka {result.parcelId}
+											</span>
+										)}
 										{!located && (
 											<Badge variant="outline" className="ml-auto shrink-0">
 												brak lokalizacji

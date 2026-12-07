@@ -128,8 +128,9 @@ function likePattern(value: string): string {
 }
 
 /**
- * One condition per token: the token must appear in the title, either id, or
- * the address fields. Tokens are already folded by `parseListingSearch`.
+ * One condition per token: the token must appear in the title, either id, the
+ * address fields or the parcel id. Tokens are already folded by
+ * `parseListingSearch`.
  *
  * The columns are concatenated into a single haystack so the fold chain runs
  * once per row instead of once per column.
@@ -142,12 +143,19 @@ export function listingSearchConditions(tokens: string[]): SQL[] {
 		coalesce(${listing.addressText}, '') || ' ' ||
 		coalesce(${listing.city}, '') || ' ' ||
 		coalesce(${listing.street}, '') || ' ' ||
-		coalesce(${listing.district}, '')
+		coalesce(${listing.district}, '') || ' ' ||
+		coalesce(${listing.commune}, '') || ' ' ||
+		coalesce(${listing.county}, '') || ' ' ||
+		coalesce(${listing.voivodeship}, '') || ' ' ||
+		coalesce(${listing.parcelId}, '')
 	`);
 	return tokens.map((token) => sql`instr(${haystack}, ${token}) > 0`);
 }
 
-/** Rank exact id matches, then exact external ids, then title matches. */
+/**
+ * Rank exact id matches, then exact parcel ids, then exact external ids, then
+ * title matches.
+ */
 export function listingSearchRank(query: string): SQL<number> {
 	const folded = foldSearchText(query);
 	const parsedId = /^\d+$/.test(folded) ? Number(folded) : Number.NaN;
@@ -156,9 +164,10 @@ export function listingSearchRank(query: string): SQL<number> {
 	const title = foldedColumn(sql`${listing.title}`);
 	return sql<number>`case
 		when ${listing.id} = ${exactId} then 0
-		when lower(${listing.externalId}) = ${folded} then 1
-		when ${title} like ${`${escapeLikePattern(folded)}%`} escape '!' then 2
-		when ${title} like ${likePattern(folded)} escape '!' then 3
-		else 4
+		when lower(coalesce(${listing.parcelId}, '')) = ${folded} then 1
+		when lower(${listing.externalId}) = ${folded} then 2
+		when ${title} like ${`${escapeLikePattern(folded)}%`} escape '!' then 3
+		when ${title} like ${likePattern(folded)} escape '!' then 4
+		else 5
 	end`;
 }

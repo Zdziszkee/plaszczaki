@@ -22,6 +22,7 @@ export type ListingSearchResult = {
 	district: string | null;
 	street: string | null;
 	addressText: string | null;
+	parcelId: string | null;
 	pricePln: number | null;
 	propertyType: string;
 	offerType: string;

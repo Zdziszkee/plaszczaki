@@ -36,6 +36,7 @@ export const Route = createFileRoute("/api/listings/search")({
 						district: listing.district,
 						street: listing.street,
 						addressText: listing.addressText,
+						parcelId: listing.parcelId,
 						pricePln: listing.pricePln,
 						propertyType: listing.propertyType,
 						offerType: listing.offerType,
