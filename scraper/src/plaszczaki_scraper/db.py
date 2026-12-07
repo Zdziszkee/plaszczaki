@@ -2392,6 +2392,36 @@ class Database:
         ).fetchall()
         return [int(row["id"]) for row in rows]
 
+    def parcel_point_candidates(self, limit: int) -> list[sqlite3.Row]:
+        """Plot listings whose point may still be refined to their parcel.
+
+        A parcel id is authoritative; otherwise the parcel number from the
+        title can be resolved once the listing has any point to locate the
+        obręb. Points from the source, or already placed by the parcel, are
+        left alone.
+        """
+        if limit <= 0:
+            return []
+        return self.conn.execute(
+            """
+            SELECT id, source_id, external_id, title, parcel_id, lat, lng, geo_source
+            FROM listing
+            WHERE property_type = 'plot'
+              AND (
+                (parcel_id IS NOT NULL AND parcel_id != '')
+                OR lower(coalesce(title, '')) LIKE '%działka nr %'
+              )
+              AND (geo_source IS NULL OR geo_source NOT IN ('source', 'egib_parcel'))
+              AND (
+                (parcel_id IS NOT NULL AND parcel_id != '')
+                OR (lat IS NOT NULL AND lng IS NOT NULL)
+              )
+            ORDER BY id
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
     def parcel_rows(self, listing_ids: list[int]) -> list[sqlite3.Row]:
         if not listing_ids:
             return []

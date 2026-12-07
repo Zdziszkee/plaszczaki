@@ -18,7 +18,13 @@ from plaszczaki_scraper.parcels.codes import (
     plan_status,
 )
 from plaszczaki_scraper.parcels.config import ParcelConfig
-from plaszczaki_scraper.parcels.egib import LandObservation, resolve_land_use
+from plaszczaki_scraper.parcels.egib import (
+    LandObservation,
+    lookup_parcel_point,
+    lookup_parcel_point_by_number,
+    parcel_number_from_title,
+    resolve_land_use,
+)
 from plaszczaki_scraper.parcels.plans import (
     PlanGroupObservation,
     PlanRecord,
@@ -32,7 +38,68 @@ from plaszczaki_scraper.parcels.uldk import lookup_parcel
 logger = logging.getLogger(__name__)
 
 PARCELS_VERSION = "parcels-v1"
+PARCEL_POINT_SOURCE = "egib_parcel"
 _EPOCH = date(1970, 1, 1)
+
+
+def place_parcels(
+    db: Any,
+    client: ParcelClient,
+    config: ParcelConfig,
+    *,
+    limit: int | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Move plot listings from a coarse point to their exact parcel centroid.
+
+    A stored parcel id is authoritative; otherwise the number in a
+    ``Działka nr N`` title is resolved inside the obręb that contains the
+    listing's current point. Only unambiguous parcels are used.
+    """
+    rows = db.parcel_point_candidates(limit or config.per_run)
+    report: dict[str, Any] = {
+        "candidates": len(rows),
+        "placed": 0,
+        "skipped": 0,
+        "failed": 0,
+        "dry_run": dry_run,
+        "errors": {},
+    }
+    for row in rows:
+        parcel_id = str(row["parcel_id"] or "").strip() or None
+        try:
+            point = lookup_parcel_point(client, config, parcel_id) if parcel_id else None
+            if point is None and row["lat"] is not None and row["lng"] is not None:
+                number = parcel_number_from_title(row["title"])
+                if number:
+                    point = lookup_parcel_point_by_number(
+                        client,
+                        config,
+                        float(row["lat"]),
+                        float(row["lng"]),
+                        number,
+                    )
+        except Exception as exc:
+            report["failed"] += 1
+            report["errors"][type(exc).__name__] = str(exc)[:200]
+            logger.warning("parcel point lookup failed for listing %s", row["id"], exc_info=True)
+            continue
+
+        if point is None:
+            report["skipped"] += 1
+            continue
+
+        report["placed"] += 1
+        if dry_run:
+            continue
+        db.update_listing_geo(
+            source_id=str(row["source_id"]),
+            external_id=str(row["external_id"]),
+            lat=point[0],
+            lng=point[1],
+            geo_source=PARCEL_POINT_SOURCE,
+        )
+    return report
 
 
 @dataclass(slots=True)

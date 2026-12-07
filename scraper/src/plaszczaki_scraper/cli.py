@@ -41,7 +41,7 @@ from plaszczaki_scraper.geodata import fetch_elevation, fetch_gtfs_stations, fet
 from plaszczaki_scraper.http import FetchError, HttpClient, user_agent
 from plaszczaki_scraper.llm import LLMConfigError, check_models, models_report
 from plaszczaki_scraper.llm_features import enrich_listings
-from plaszczaki_scraper.parcels import refresh_parcels, watch_plans
+from plaszczaki_scraper.parcels import place_parcels, refresh_parcels, watch_plans
 from plaszczaki_scraper.parcels.client import ParcelClient
 from plaszczaki_scraper.parcels.config import load_parcels_config
 from plaszczaki_scraper.parcels.store import ParcelStore
@@ -449,6 +449,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parcels_watch.add_argument("--limit", type=int, default=None)
     parcels_watch.add_argument("--dry-run", action="store_true")
+    parcels_points = parcels_sub.add_parser(
+        "points",
+        help="place plot listings on their exact parcel centroid",
+    )
+    parcels_points.add_argument("--limit", type=int, default=None)
+    parcels_points.add_argument("--dry-run", action="store_true")
     parcels_sub.add_parser("status", help="show parcel queue and coverage statistics")
 
     rcn = subparsers.add_parser("rcn", help="import and inspect official RCN transactions")
@@ -1376,6 +1382,14 @@ def _cmd_parcels(args: argparse.Namespace) -> int:
                 report = watch_plans(
                     db,
                     store,
+                    client,
+                    config,
+                    limit=args.limit,
+                    dry_run=args.dry_run,
+                )
+            elif args.parcels_command == "points":
+                report = place_parcels(
+                    db,
                     client,
                     config,
                     limit=args.limit,

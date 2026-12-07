@@ -5,12 +5,15 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from typing import Any
 from xml.etree import ElementTree
+
+from pyproj import Transformer
 
 from plaszczaki_scraper.parcels.client import ParcelClient
 from plaszczaki_scraper.parcels.codes import normalize_land_use
 from plaszczaki_scraper.parcels.config import ParcelConfig
-from plaszczaki_scraper.parcels.uldk import point_to_2180
+from plaszczaki_scraper.parcels.uldk import lookup_parcel, point_to_2180
 
 logger = logging.getLogger(__name__)
 
@@ -70,25 +73,7 @@ def lookup_land_use_wfs(
     parcel_id: str,
 ) -> LandObservation | None:
     """Read ``KLASOUZYTKI_EGIB`` from the national EGiB WFS for one parcel."""
-    filter_xml = (
-        "<Filter><PropertyIsEqualTo>"
-        "<PropertyName>ID_DZIALKI</PropertyName>"
-        f"<Literal>{parcel_id}</Literal>"
-        "</PropertyIsEqualTo></Filter>"
-    )
-    data = client.get_json(
-        config.egib_url,
-        params={
-            "SERVICE": "WFS",
-            "VERSION": "2.0.0",
-            "REQUEST": "GetFeature",
-            "TYPENAMES": config.egib_type_name,
-            "COUNT": 1,
-            "OUTPUTFORMAT": "application/json",
-            "FILTER": filter_xml,
-        },
-    )
-    features = data.get("features") if isinstance(data, dict) else None
+    features = _wfs_features(client, config, _parcel_id_filter(parcel_id), count=1)
     if not features:
         return None
     properties = features[0].get("properties") or {}
@@ -110,6 +95,173 @@ def lookup_land_use_wfs(
         commune=str(properties.get("NAZWA_GMINY") or "") or None,
         raw={str(key): str(value) for key, value in properties.items()},
     )
+
+
+def _parcel_id_filter(parcel_id: str) -> str:
+    return (
+        "<Filter><PropertyIsEqualTo>"
+        "<PropertyName>ID_DZIALKI</PropertyName>"
+        f"<Literal>{parcel_id}</Literal>"
+        "</PropertyIsEqualTo></Filter>"
+    )
+
+
+def _wfs_features(
+    client: ParcelClient,
+    config: ParcelConfig,
+    filter_xml: str,
+    *,
+    count: int,
+) -> list[dict[str, Any]]:
+    """Query the national EGiB WFS, keeping only feature objects."""
+    data = client.get_json(
+        config.egib_url,
+        params={
+            "SERVICE": "WFS",
+            "VERSION": "2.0.0",
+            "REQUEST": "GetFeature",
+            "TYPENAMES": config.egib_type_name,
+            "COUNT": count,
+            "OUTPUTFORMAT": "application/json",
+            "FILTER": filter_xml,
+        },
+    )
+    features = data.get("features") if isinstance(data, dict) else None
+    if not isinstance(features, list):
+        return []
+    return [feature for feature in features if isinstance(feature, dict)]
+
+
+# --- exact parcel points --------------------------------------------------
+
+# The EGiB WFS answers in the Polish national grid (EPSG:2180).
+_FROM_2180 = Transformer.from_crs("EPSG:2180", "EPSG:4326", always_xy=True)
+_TITLE_PARCEL_NUMBER = re.compile(
+    r"dzia[łl]ka\s+(?:ewidencyjna\s+)?nr\.?\s*(\d+(?:/\d+)?)",
+    re.IGNORECASE,
+)
+
+
+def parcel_number_from_title(title: str | None) -> str | None:
+    """The EGiB number a title like ``Działka nr 90`` refers to."""
+    if not title:
+        return None
+    match = _TITLE_PARCEL_NUMBER.search(title)
+    return match.group(1) if match else None
+
+
+def _normalize_parcel_number(value: object) -> str:
+    text = "".join(str(value or "").split())
+    return "/".join(part.lstrip("0") or "0" for part in text.split("/"))
+
+
+def _ring_centroid(ring: list[Any]) -> tuple[float, float, float]:
+    """Absolute area and centroid of one ring in EPSG:2180."""
+    area = 0.0
+    cx = 0.0
+    cy = 0.0
+    count = len(ring)
+    for index in range(count):
+        x1, y1 = ring[index][:2]
+        x2, y2 = ring[(index + 1) % count][:2]
+        cross = x1 * y2 - x2 * y1
+        area += cross
+        cx += (x1 + x2) * cross
+        cy += (y1 + y2) * cross
+    area /= 2.0
+    if area == 0.0:
+        return 0.0, 0.0, 0.0
+    return abs(area), cx / (6.0 * area), cy / (6.0 * area)
+
+
+def _centroid(geometry: dict[str, Any]) -> tuple[float, float] | None:
+    """Area-weighted centroid of a GeoJSON Polygon/MultiPolygon in EPSG:2180."""
+    kind = str(geometry.get("type") or "")
+    coordinates = geometry.get("coordinates")
+    if not isinstance(coordinates, list):
+        return None
+    if kind == "Polygon":
+        polygons = [coordinates]
+    elif kind == "MultiPolygon":
+        polygons = coordinates
+    else:
+        return None
+
+    total = 0.0
+    cx = 0.0
+    cy = 0.0
+    for polygon in polygons:
+        if not isinstance(polygon, list) or not polygon or not isinstance(polygon[0], list):
+            continue
+        weight, x, y = _ring_centroid(polygon[0])
+        total += weight
+        cx += weight * x
+        cy += weight * y
+    if total <= 0.0:
+        return None
+    return cx / total, cy / total
+
+
+def _feature_point(feature: dict[str, Any]) -> tuple[float, float] | None:
+    geometry = feature.get("geometry")
+    if not isinstance(geometry, dict):
+        return None
+    point = _centroid(geometry)
+    if point is None:
+        return None
+    lng, lat = _FROM_2180.transform(*point)
+    return float(lat), float(lng)
+
+
+def lookup_parcel_point(
+    client: ParcelClient,
+    config: ParcelConfig,
+    parcel_id: str,
+) -> tuple[float, float] | None:
+    """Exact WGS84 point (parcel centroid) for one EGiB parcel id."""
+    for feature in _wfs_features(client, config, _parcel_id_filter(parcel_id), count=1):
+        point = _feature_point(feature)
+        if point is not None:
+            return point
+    return None
+
+
+def lookup_parcel_point_by_number(
+    client: ParcelClient,
+    config: ParcelConfig,
+    lat: float,
+    lng: float,
+    number: str,
+) -> tuple[float, float] | None:
+    """Exact WGS84 point of ``działka nr N`` near a known point.
+
+    The obręb comes from the parcel that contains the point (ULDK), then the
+    national EGiB WFS is asked for parcels of that obręb whose id starts with
+    N. Only one unambiguous exact number (``90``, not ``90/1``) is used.
+    """
+    identity = lookup_parcel(client, config, lat, lng)
+    if identity is None:
+        return None
+    parts = identity.parcel_id.split(".")
+    if len(parts) < 3:
+        return None
+    obreb = ".".join(parts[:2])
+    wanted = _normalize_parcel_number(number)
+    filter_xml = (
+        '<Filter><PropertyIsLike wildCard="*" singleChar="?" escapeChar="!">'
+        "<PropertyName>ID_DZIALKI</PropertyName>"
+        f"<Literal>{obreb}.{number}*</Literal>"
+        "</PropertyIsLike></Filter>"
+    )
+    matches = [
+        feature
+        for feature in _wfs_features(client, config, filter_xml, count=100)
+        if _normalize_parcel_number((feature.get("properties") or {}).get("NUMER_DZIALKI"))
+        == wanted
+    ]
+    if len(matches) != 1:
+        return None
+    return _feature_point(matches[0])
 
 
 def _layer_attributes(layer: ElementTree.Element) -> dict[str, str]:

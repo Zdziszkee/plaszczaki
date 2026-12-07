@@ -14,6 +14,7 @@ from plaszczaki_scraper.parcels.enrich import (
     PARCELS_VERSION,
     ParcelProfile,
     enrich_parcel,
+    place_parcels,
     refresh_parcels,
     watch_plans,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "PARCELS_VERSION",
     "ParcelProfile",
     "enrich_parcel",
+    "place_parcels",
     "refresh_parcels",
     "watch_plans",
 ]

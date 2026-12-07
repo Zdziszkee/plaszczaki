@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 
 import pytest
 
@@ -238,6 +239,45 @@ def test_rescrape_without_coordinates_keeps_geocoded_point(tmp_path: Path) -> No
         row = db.conn.execute("SELECT lat, lng FROM listing").fetchone()
         assert row is not None
         assert (row["lat"], row["lng"]) == (None, None)
+
+
+def test_parcel_point_candidates_select_unplaced_plots(tmp_path: Path) -> None:
+    def plot(external_id: str, **overrides: Any) -> Listing:
+        values: dict[str, Any] = {
+            "source_id": "otodom",
+            "external_id": external_id,
+            "url": f"https://example.test/{external_id}",
+            "title": "Działka nr 90",
+            "property_type": "plot",
+            "voivodeship": "malopolskie",
+            "city": "Kraków",
+            "lat": 50.06,
+            "lng": 19.94,
+        }
+        values.update(overrides)
+        return Listing(**values)
+
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="otodom",
+            label="Otodom",
+            homepage_url="https://www.otodom.pl",
+            adapter="otodom",
+        )
+        db.upsert_listing(plot("1"))
+        db.conn.execute(
+            "UPDATE listing SET parcel_id = ? WHERE external_id = ?",
+            ("120908_2.0002.90", "1"),
+        )
+        db.conn.commit()
+        db.upsert_listing(plot("2", geo_source="geocoded_address"))
+        db.upsert_listing(plot("3", geo_source="source"))
+        db.upsert_listing(plot("4", geo_source="egib_parcel"))
+        db.upsert_listing(plot("5", property_type="flat"))
+
+        candidates = db.parcel_point_candidates(10)
+
+    assert [row["external_id"] for row in candidates] == ["1", "2"]
 
 
 def test_start_run_recovers_only_stale_runs_in_the_same_scope(tmp_path: Path) -> None:
