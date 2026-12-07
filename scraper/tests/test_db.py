@@ -273,11 +273,13 @@ def test_parcel_point_candidates_select_unplaced_plots(tmp_path: Path) -> None:
         db.upsert_listing(plot("2", geo_source="geocoded_address"))
         db.upsert_listing(plot("3", geo_source="source"))
         db.upsert_listing(plot("4", geo_source="egib_parcel"))
-        db.upsert_listing(plot("5", property_type="flat"))
+        db.upsert_listing(plot("5", property_type="flat", title="Mieszkanie 2 pokoje"))
+        # The adapter may type an auction plot as 'other': the title still wins.
+        db.upsert_listing(plot("6", property_type="other"))
 
         candidates = db.parcel_point_candidates(10)
 
-    assert [row["external_id"] for row in candidates] == ["1", "2"]
+    assert [row["external_id"] for row in candidates] == ["1", "2", "6"]
 
 
 def test_start_run_recovers_only_stale_runs_in_the_same_scope(tmp_path: Path) -> None:

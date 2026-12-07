@@ -2406,7 +2406,7 @@ class Database:
             """
             SELECT id, source_id, external_id, title, parcel_id, lat, lng, geo_source
             FROM listing
-            WHERE property_type = 'plot'
+            WHERE (property_type = 'plot' OR lower(coalesce(title, '')) LIKE '%działka nr %')
               AND (
                 (parcel_id IS NOT NULL AND parcel_id != '')
                 OR lower(coalesce(title, '')) LIKE '%działka nr %'
