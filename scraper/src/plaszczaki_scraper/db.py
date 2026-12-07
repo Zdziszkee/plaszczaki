@@ -610,8 +610,22 @@ _ENRICHMENT_KEYS = (
 )
 
 
+_ADDRESS_COLUMNS = ("voivodeship", "city", "street", "address_text")
+
+
 def _preserve_enrichment(listing: Listing, row: sqlite3.Row) -> None:
-    """Keep cached LLM output when the offer text is unchanged."""
+    """Keep geocoded coordinates and cached LLM output across rescrapes."""
+    if (listing.lat is None or listing.lng is None) and (
+        row["lat"] is not None and row["lng"] is not None
+    ):
+        unchanged_address = all(
+            row[column] == getattr(listing, column) for column in _ADDRESS_COLUMNS
+        )
+        if unchanged_address:
+            listing.lat = row["lat"]
+            listing.lng = row["lng"]
+            listing.geo_source = listing.geo_source or row["geo_source"]
+
     if row["title"] != listing.title or row["description"] != listing.description:
         return
     raw = row["extra"]

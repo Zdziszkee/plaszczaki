@@ -68,6 +68,12 @@ REJECTED_ADDRESS_TYPES = frozenset(
 _STREET_TOKENS = frozenset(
     {"ul", "ulica", "al", "aleja", "aleje", "os", "osiedle", "pl", "plac", "rondo"},
 )
+# Abbreviations whose expansion is not a plain prefix (dr -> doktora, not "d...").
+_ROAD_ABBREVIATIONS = {
+    "dr": ("doktora",),
+    "bp": ("biskupa",),
+    "mb": ("matki", "bozej"),
+}
 _STREET_DESCRIPTION_PREFIXES = frozenset(
     {
         "mieszkanie",
@@ -84,7 +90,8 @@ _STREET_DESCRIPTION_PREFIXES = frozenset(
 _STREET_PREFIX_PATTERN = r"(?:(?:ul\.|ulica|al\.|aleja|aleje|os\.|osiedle|pl\.|plac|rondo)\s+)?"
 POSTAL_CODE_RE = re.compile(r"(?<![\d-])\d{2}-\d{3}(?![\d-])")
 _HOUSE_SUFFIX_RE = re.compile(r"\s+(\d+[A-Za-z]?)$")
-_FLAT_SUFFIX_RE = re.compile(r"(?<=\d)\s*/\s*\d+[A-Za-z]?$")
+_FLAT_SUFFIX_RE = re.compile(r"(?<=[0-9A-Za-z])\s*/\s*\d+[A-Za-z]?$|(?<=\d)\s*/\s*[A-Za-z]$")
+_SUPERSCRIPT_JUNK_RE = re.compile(r"[\u00b9\u00b2\u00b3\u2070-\u2079]+\s*$")
 _STREET_JUNK_RE = re.compile(
     r"(?:https?://|www\.|\bopis\b|\bdescription\b|\bcena\b|\bprice\b|\bpln\b|"
     r"\bpowierzchnia\b|\bm2\b|\btelefon\b|\btel\b|\bkontakt\b|\bsprzedam\b|"
@@ -394,6 +401,7 @@ def _without_flat(street: str) -> str:
 
 def _split_street(street: str) -> tuple[str, str | None]:
     """Split ``"Partyzantów 24"`` into ``("Partyzantów", "24")``."""
+    street = _SUPERSCRIPT_JUNK_RE.sub("", street).strip()
     match = _HOUSE_SUFFIX_RE.search(street)
     if match is None:
         return street.strip(), None
@@ -455,23 +463,47 @@ def _query_variants(
     postalcode = _clean(address.postalcode)
     state = _clean(address.state)
 
+    street_values: list[str] = []
+    for value in (street, road, *_road_query_variants(road)):
+        if value and value not in street_values:
+            street_values.append(value)
+
     variants: list[dict[str, Any]] = []
-    for street_value, variant_postalcode in (
-        (street, postalcode),
-        (street, None),
-        (road, postalcode),
-        (road, None),
-    ):
-        params = _nominatim_params(
-            street=street_value,
-            city=city,
-            postalcode=variant_postalcode,
-            state=state,
-            bbox=bbox,
-        )
-        if params not in variants:
-            variants.append(params)
+    for street_value in street_values:
+        for variant_postalcode in (postalcode, None):
+            params = _nominatim_params(
+                street=street_value,
+                city=city,
+                postalcode=variant_postalcode,
+                state=state,
+                bbox=bbox,
+            )
+            if params not in variants:
+                variants.append(params)
     return variants
+
+
+def _road_query_variants(road: str) -> list[str]:
+    """Alternative spellings of a road that Nominatim may index better."""
+    variants: list[str] = []
+    stripped = _strip_street_prefix(road)
+    if stripped and stripped != road:
+        variants.append(stripped)
+
+    parts = [part.strip() for part in (stripped or road).split("/") if part.strip()]
+    if len(parts) > 1:
+        for part in parts:
+            value = _strip_street_prefix(part)
+            if value:
+                variants.append(value)
+    return variants
+
+
+def _strip_street_prefix(value: str) -> str:
+    words = value.split()
+    while words and normalize_text(words[0]) in _STREET_TOKENS:
+        words.pop(0)
+    return " ".join(words)
 
 
 def _nominatim_params(
@@ -527,7 +559,7 @@ def _candidate_score(
         and normalize_text(house_number) == normalize_text(requested_number)
     ):
         score += 3
-    if road is not None and requested_road and _road_key(road) == _road_key(requested_road):
+    if road is not None and requested_road and _road_matches(road, requested_road):
         score += 3
     if address.city and _address_city(details) == normalize_text(address.city):
         score += 3
@@ -547,13 +579,96 @@ def _address_city(details: dict[str, Any]) -> str:
     return ""
 
 
-def _road_key(value: str | None) -> str:
+def _locality_matches(details: dict[str, Any], requested: str) -> bool:
+    """True when the requested name is one of the result's settlement fields.
+
+    Some listings put an estate or village name in the street field
+    (``os. Piastów``, ``Przydonica``); Nominatim then answers with a
+    neighbourhood or village and no road at all.
+    """
+    for key in (
+        "suburb",
+        "neighbourhood",
+        "village",
+        "town",
+        "hamlet",
+        "city",
+        "municipality",
+    ):
+        value = _clean(str(details.get(key) or ""))
+        if value is not None and _road_matches(value, requested):
+            return True
+    return False
+
+
+def _city_matches(result_city: str, requested_city: str) -> bool:
+    """Match a settlement name, tolerating truncated or composite names.
+
+    Listings often carry ``Bielsko-`` or ``Knurów - Szczygłowice`` while OSM
+    returns ``Bielsko-Biała`` or ``Knurów``, so one name may be a token prefix
+    of the other.
+    """
+    requested = normalize_text(requested_city).split()
+    result = result_city.split()
+    if not requested or not result:
+        return False
+    if requested == result:
+        return True
+    shorter, longer = (requested, result) if len(requested) <= len(result) else (result, requested)
+    return longer[: len(shorter)] == shorter
+
+
+def _road_tokens(value: str | None) -> list[tuple[str, bool]]:
+    """Normalized road tokens, flagged when the source token was an abbreviation."""
     if not value:
-        return ""
-    tokens = normalize_text(value).split()
-    while tokens and tokens[0] in _STREET_TOKENS:
+        return []
+    tokens: list[tuple[str, bool]] = []
+    for raw in str(value).split():
+        abbreviated = raw.endswith(".")
+        for normalized in normalize_text(raw).split():
+            for expanded in _ROAD_ABBREVIATIONS.get(normalized, (normalized,)):
+                tokens.append((expanded, abbreviated))
+    while tokens and tokens[0][0] in _STREET_TOKENS:
         tokens.pop(0)
-    return " ".join(tokens)
+    return tokens
+
+
+def _road_token_matches(
+    left: tuple[str, bool],
+    right: tuple[str, bool],
+) -> bool:
+    """One token matches exactly, or a dotted abbreviation matches a full word."""
+    (left_word, left_abbrev), (right_word, right_abbrev) = left, right
+    if left_word == right_word:
+        return True
+    if left_abbrev and right_word.startswith(left_word):
+        return True
+    return right_abbrev and left_word.startswith(right_word)
+
+
+def _road_matches(result_road: str | None, requested_road: str | None) -> bool:
+    """Compare road names, tolerating OSM's longer, more formal names.
+
+    OSM often stores a street's full patronymic name (``Józefa Ignacego
+    Kraszewskiego``) while a listing uses a shorter form (``Kraszewskiego``),
+    and either side may abbreviate (``Bł.``/``Błogosławionej``). Accept the
+    shorter token sequence when it appears in order inside the longer one.
+    """
+    result = _road_tokens(result_road)
+    requested = _road_tokens(requested_road)
+    if not result or not requested:
+        return False
+    if sorted(word for word, _ in result) == sorted(word for word, _ in requested):
+        return True
+    shorter, longer = (result, requested) if len(result) <= len(requested) else (requested, result)
+    index = 0
+    for token in shorter:
+        while index < len(longer) and not _road_token_matches(token, longer[index]):
+            index += 1
+        if index == len(longer):
+            return False
+        index += 1
+    return True
 
 
 def _try_next_variant(reason: str) -> bool:
@@ -1043,7 +1158,33 @@ class GeocodeResolver:
                 _, lat, lng, precision, item = winner
                 return lat, lng, precision, item
 
+        if self._same_road(winners):
+            _, lat, lng, precision, item = winners[0]
+            return lat, lng, precision, item
+
         return f"ambiguous: {len(winners)} similar results"
+
+    @staticmethod
+    def _same_road(winners: list[Candidate]) -> bool:
+        """True when every winner is the same named road in the same city.
+
+        Multiple OSM ways for one street are not a real ambiguity: any of the
+        returned points lies on the requested street, so the first
+        (relevance-ranked) one is safe to use.
+        """
+        roads: list[str] = []
+        cities: list[str] = []
+        for _, _, _, _, item in winners:
+            details = item.get("address") if isinstance(item, dict) else None
+            details = details if isinstance(details, dict) else {}
+            road = _clean(str(details.get("road") or ""))
+            if road is None:
+                return False
+            roads.append(road)
+            cities.append(_address_city(details))
+        return all(_road_matches(roads[0], road) for road in roads[1:]) and all(
+            _city_matches(cities[0], city) for city in cities[1:]
+        )
 
     def candidate(
         self,
@@ -1097,14 +1238,15 @@ class GeocodeResolver:
             requested_road, requested_number = _split_street(address.street or "")
             if requested_road:
                 if road is None:
-                    return "road missing"
-                if _road_key(road) != _road_key(requested_road):
+                    if not _locality_matches(details, requested_road):
+                        return "road missing"
+                elif not _road_matches(road, requested_road):
                     return f"road mismatch ({road} != {requested_road})"
             if address.city:
                 result_city = _address_city(details)
                 if not result_city:
                     return "city missing"
-                if result_city != normalize_text(address.city):
+                if not _city_matches(result_city, address.city):
                     return f"city mismatch ({result_city} != {normalize_text(address.city)})"
             if requested_number is not None:
                 if house_number is None:

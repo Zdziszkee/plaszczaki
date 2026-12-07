@@ -467,8 +467,9 @@ def test_rejects_city_level_result(tmp_path: Path) -> None:
 
         assert counts["rejected"] == 1
         assert counts["geocoded"] == 0
-        # House number, then road level: a non-street answer falls through.
-        assert counts["requests"] == 2
+        # House number, then road level, then the road without its prefix:
+        # a non-street answer falls through.
+        assert counts["requests"] == 3
 
         stored = db.get_listing("otodom", "123")
         assert stored is not None

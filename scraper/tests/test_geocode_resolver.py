@@ -4,7 +4,15 @@ from typing import Any
 
 import pytest
 
-from plaszczaki_scraper.geocode import GeocodeResolver, _query_variants, build_address_query
+from plaszczaki_scraper.geocode import (
+    AddressQuery,
+    GeocodeResolver,
+    _query_variants,
+    _road_matches,
+    _split_street,
+    _without_flat,
+    build_address_query,
+)
 from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.regions import RegionRegistry
 
@@ -85,6 +93,128 @@ def test_single_result_must_agree_on_requested_address(
     assert reason in result
 
 
+@pytest.mark.parametrize(
+    ("requested", "result"),
+    [
+        ("Kraszewskiego", "Józefa Ignacego Kraszewskiego"),
+        ("Kaspra del Bufalo", "Świętego Kaspra del Bufalo"),
+        ("Pułaskiego", "Generała Kazimierza Pułaskiego"),
+        ("Bł. Karoliny", "Błogosławionej Karoliny"),
+        ("Św. Wawrzyńca", "Świętego Wawrzyńca"),
+        ("Ks. Strzody", "Księdza Marcina Strzody"),
+        ("J. Piłsudskiego", "Marszałka Józefa Piłsudskiego"),
+        ("dr. Henryka Jordana", "Doktora Henryka Jordana"),
+        ("MB Fatimskiej", "Matki Bożej Fatimskiej"),
+        ("Długa", "Długa"),
+        ("ul. Długa", "Długa"),
+        ("Rynek", "Rynek Główny"),
+    ],
+)
+def test_road_names_match_on_patronymic_suffix(requested: str, result: str) -> None:
+    assert _road_matches(result, requested)
+
+
+def test_road_names_still_reject_different_roads() -> None:
+    assert not _road_matches("Inna", "Długa")
+    assert not _road_matches("Ogrodowa", "Zielona")
+    assert not _road_matches("Nowogrodzka", "Grodzka")
+
+
+def test_patronymic_road_name_is_accepted() -> None:
+    listing = _listing(street="Kraszewskiego 2/14")
+    address = build_address_query(listing, _registry())
+    assert address is not None
+
+    result = GeocodeResolver(_registry()).evaluate(
+        listing,
+        [_candidate(road="Józefa Ignacego Kraszewskiego", house_number="2")],
+        address,
+        require_house_number=True,
+    )
+
+    assert not isinstance(result, str)
+
+
+def test_abbreviated_road_name_is_accepted() -> None:
+    listing = _listing(street="Bł. Karoliny")
+    address = build_address_query(listing, _registry())
+    assert address is not None
+
+    result = GeocodeResolver(_registry()).evaluate(
+        listing,
+        [_candidate(road="Błogosławionej Karoliny", house_number=None, address_type="road")],
+        address,
+    )
+
+    assert not isinstance(result, str)
+
+
+def test_truncated_city_name_is_accepted() -> None:
+    listing = _listing(city="Bielsko-", voivodeship="slaskie")
+    address = build_address_query(listing, _registry())
+    assert address is not None
+
+    result = GeocodeResolver(_registry()).evaluate(
+        listing,
+        [
+            _candidate(
+                road="Długa",
+                house_number="5",
+                city="Bielsko-Biała",
+                lat=49.82,
+                lng=19.03,
+                state="województwo śląskie",
+            )
+        ],
+        address,
+    )
+
+    assert not isinstance(result, str)
+
+
+def test_settlement_name_in_street_field_is_accepted() -> None:
+    listing = _listing(street="2 Pułku Lotniczego")
+    address = build_address_query(listing, _registry())
+    assert address is not None
+    candidate = _candidate(house_number="2", address_type="place")
+    candidate["address"].pop("road")
+    candidate["address"]["neighbourhood"] = "Osiedle 2 Pułku Lotniczego"
+
+    result = GeocodeResolver(_registry()).evaluate(listing, [candidate], address)
+
+    assert not isinstance(result, str)
+
+
+def test_unrelated_settlement_does_not_excuse_a_missing_road() -> None:
+    listing = _listing(street="Długa")
+    address = build_address_query(listing, _registry())
+    assert address is not None
+    candidate = _candidate(house_number=None, address_type="residential")
+    candidate["address"].pop("road")
+    candidate["address"]["neighbourhood"] = "Osiedle Podwawelskie"
+
+    result = GeocodeResolver(_registry()).evaluate(listing, [candidate], address)
+
+    assert isinstance(result, str)
+    assert "road missing" in result
+
+
+def test_query_variants_strip_street_prefix_and_split_dual_names() -> None:
+    dual = AddressQuery(street="Powstańców/ os. Piastów", city="Kraków")
+    streets = [variant["street"] for variant in _query_variants(dual)]
+    assert "Powstańców" in streets
+    assert "Piastów" in streets
+
+    prefixed = AddressQuery(street="ulica Rynek 5", city="Tarnów")
+    streets = [variant["street"] for variant in _query_variants(prefixed)]
+    assert "Rynek" in streets
+
+
+def test_street_number_is_split_from_letter_flat_and_superscript() -> None:
+    assert _split_street(_without_flat("Rapackiego 22/A")) == ("Rapackiego", "22")
+    assert _split_street("Krakowska 19 ¹") == ("Krakowska", "19")
+
+
 def test_road_fallback_may_omit_but_never_mismatch_house_number() -> None:
     listing = _listing()
     address = build_address_query(listing, _registry())
@@ -141,7 +271,7 @@ def test_same_road_ambiguity_uses_unique_source_coordinates() -> None:
     assert result[3]["place_id"] == 10
 
 
-def test_same_road_ambiguity_without_close_unique_hint_is_rejected() -> None:
+def test_same_road_ambiguity_resolves_to_first_hint() -> None:
     listing = _listing(street="Partyzantów")
     address = build_address_query(listing, _registry())
     assert address is not None
@@ -170,8 +300,10 @@ def test_same_road_ambiguity_without_close_unique_hint_is_rejected() -> None:
         address,
     )
 
-    assert isinstance(result, str)
-    assert "ambiguous" in result
+    # Two segments of the same street are not ambiguous: any point is on the
+    # requested road, so the first (relevance-ranked) one is used.
+    assert not isinstance(result, str)
+    assert result[3]["place_id"] == 10
 
 
 def test_region_bbox_rejects_candidate_outside_listing_region() -> None:

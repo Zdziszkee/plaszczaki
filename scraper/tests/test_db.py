@@ -210,6 +210,36 @@ def test_batch_upsert(tmp_path: Path) -> None:
         assert counts == {"inserted": 1, "updated": 0, "unchanged": 1}
 
 
+def test_rescrape_without_coordinates_keeps_geocoded_point(tmp_path: Path) -> None:
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="otodom",
+            label="Otodom",
+            homepage_url="https://www.otodom.pl",
+            adapter="otodom",
+        )
+        assert db.upsert_listing(_listing()) is UpsertResult.INSERTED
+
+        # A later scrape of the same offer carries no coordinates.
+        without_geo = _listing()
+        without_geo.lat = None
+        without_geo.lng = None
+        db.upsert_listing(without_geo)
+        row = db.conn.execute("SELECT lat, lng FROM listing").fetchone()
+        assert row is not None
+        assert (row["lat"], row["lng"]) == (50.06, 19.94)
+
+        # A changed address invalidates the old point.
+        moved = _listing()
+        moved.lat = None
+        moved.lng = None
+        moved.street = "Nowa 1"
+        db.upsert_listing(moved)
+        row = db.conn.execute("SELECT lat, lng FROM listing").fetchone()
+        assert row is not None
+        assert (row["lat"], row["lng"]) == (None, None)
+
+
 def test_start_run_recovers_only_stale_runs_in_the_same_scope(tmp_path: Path) -> None:
     now = 1_700_000_000_000
     with _database(tmp_path) as db:
