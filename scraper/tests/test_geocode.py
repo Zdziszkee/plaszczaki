@@ -198,6 +198,31 @@ def _city_payload() -> list[dict[str, Any]]:
     ]
 
 
+def _village_payload() -> list[dict[str, Any]]:
+    return [
+        {
+            "place_id": 4,
+            "lat": "49.7373756",
+            "lon": "19.9324827",
+            "display_name": (
+                "Krzczonów, gmina Tokarnia, powiat myślenicki, "
+                "województwo małopolskie, 32-435, Polska"
+            ),
+            "addresstype": "village",
+            "type": "village",
+            "address": {
+                "village": "Krzczonów",
+                "municipality": "gmina Tokarnia",
+                "county": "powiat myślenicki",
+                "state": "województwo małopolskie",
+                "postcode": "32-435",
+                "country": "Polska",
+                "country_code": "pl",
+            },
+        },
+    ]
+
+
 def _warsaw_payload() -> list[dict[str, Any]]:
     return [
         {
@@ -289,15 +314,18 @@ def test_build_address_prefers_street() -> None:
     assert build_address(_listing()) == "ul. Długa 5, Kraków, malopolskie"
 
 
-def test_build_address_rejects_city_only() -> None:
-    assert build_address(_listing(street=None)) is None
-    assert build_address(_listing(street=None, address_text="Kraków")) is None
-    assert build_address(_listing(street=None, address_text="Kraków, małopolskie")) is None
+def test_build_address_falls_back_to_the_settlement() -> None:
+    assert build_address(_listing(street=None)) == "Kraków, malopolskie"
+    assert build_address(_listing(street=None, address_text="Kraków")) == "Kraków, malopolskie"
+    assert (
+        build_address(_listing(street=None, address_text="Kraków, małopolskie"))
+        == "Kraków, malopolskie"
+    )
     assert (
         build_address(
             _listing(street=None, city=None, voivodeship=None, address_text="Wieliczka"),
         )
-        is None
+        == "Wieliczka"
     )
 
 
@@ -309,11 +337,11 @@ def test_build_address_uses_street_like_address_text() -> None:
     assert build_address(_listing(street=None, address_text="Kraków, Długa 5")) == "Kraków, Długa 5"
 
 
-def test_build_address_rejects_postcode_only_address_text() -> None:
+def test_build_address_locality_ignores_postcode_only_address_text() -> None:
     assert build_address(_listing(street=None, city=None, address_text="32-800")) is None
     assert (
         build_address(_listing(street=None, city="Trzebinia", address_text="32-540 Trzebinia"))
-        is None
+        == "Trzebinia, 32-540, malopolskie"
     )
 
 
@@ -453,6 +481,57 @@ def test_accepts_house_result_and_updates_listing(tmp_path: Path) -> None:
         assert cached["lat"] == 50.0614
         assert cached["precision"] == "house"
         assert store.pending(10) == []
+
+
+def test_settlement_only_listing_is_geocoded_to_its_village(tmp_path: Path) -> None:
+    listing = _listing(street=None, city="Krzczowów", address_text="Krzczonów, 32-435")
+    fetcher = RecordingFetcher(_village_payload())
+
+    with _database(tmp_path) as db, GeocodeStore(tmp_path / "geocode.db") as store:
+        _seed(db, listing)
+        assert store.enqueue(listing)
+
+        counts = _worker(db, store, fetcher).run()
+
+        assert counts["geocoded"] == 1
+        stored = db.get_listing("otodom", "123")
+        assert stored is not None
+        assert (stored.lat, stored.lng) == (49.7373756, 19.9324827)
+        cached = store.cache_get(build_address(listing) or "")
+        assert cached is not None
+        assert cached["precision"] == "locality"
+
+
+def test_settlement_only_listing_accepts_its_city(tmp_path: Path) -> None:
+    listing = _listing(street=None, city="Kraków")
+    fetcher = RecordingFetcher(_city_payload())
+
+    with _database(tmp_path) as db, GeocodeStore(tmp_path / "geocode.db") as store:
+        _seed(db, listing)
+        assert store.enqueue(listing)
+
+        counts = _worker(db, store, fetcher).run()
+
+        assert counts["geocoded"] == 1
+        stored = db.get_listing("otodom", "123")
+        assert stored is not None
+        assert (stored.lat, stored.lng) == (50.0614, 19.9366)
+
+
+def test_misspelled_street_falls_back_to_the_settlement(tmp_path: Path) -> None:
+    listing = _listing(city="Krzczonów", street="Krzyczonów")
+    fetcher = RecordingFetcher(_village_payload())
+
+    with _database(tmp_path) as db, GeocodeStore(tmp_path / "geocode.db") as store:
+        _seed(db, listing)
+        assert store.enqueue(listing)
+
+        counts = _worker(db, store, fetcher).run()
+
+        assert counts["geocoded"] == 1
+        stored = db.get_listing("otodom", "123")
+        assert stored is not None
+        assert (stored.lat, stored.lng) == (49.7373756, 19.9324827)
 
 
 def test_rejects_city_level_result(tmp_path: Path) -> None:
@@ -989,7 +1068,6 @@ def test_transport_retry_backoff_is_exponential(
 @pytest.mark.parametrize(
     "street",
     [
-        "Kraków",
         "Kraków 50 m2",
         "Mieszkanie Długa 5",
         "ul. Długa 5, cena 500 000 PLN",
@@ -1011,7 +1089,10 @@ def test_address_text_extracts_one_street_line_and_rejects_junk() -> None:
         )
         == "ul. Długa 5"
     )
-    assert build_address(_listing(street=None, address_text="Kraków 50 m2")) is None
+    # The junk line is not a street, but the city is still a settlement.
+    assert build_address(_listing(street=None, address_text="Kraków 50 m2")) == (
+        "Kraków, malopolskie"
+    )
 
 
 def test_number_in_street_name_does_not_hide_house_number() -> None:

@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC
+from difflib import SequenceMatcher
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -45,6 +46,8 @@ GEO_SOURCE = "geocoded_address"
 PROVIDER = "nominatim"
 
 ACCEPTED_ADDRESS_TYPES = frozenset({"house", "building", "road", "street", "residential"})
+# Settlement-level answers are only used when the listing has no street at all.
+LOCALITY_ADDRESS_TYPES = frozenset({"city", "town", "village", "hamlet", "municipality"})
 REJECTED_ADDRESS_TYPES = frozenset(
     {
         "city",
@@ -292,7 +295,76 @@ def build_address(listing: Listing) -> str | None:
             parts.append(part)
         return ", ".join(parts)
 
-    return _street_from_address_text(raw_address_text, city, voivodeship)
+    street_line = _street_from_address_text(raw_address_text, city, voivodeship)
+    if street_line is not None:
+        return street_line
+    if not _locality_fallback_allowed(listing):
+        return None
+    return build_locality(listing)
+
+
+def _locality_fallback_allowed(listing: Listing) -> bool:
+    """Only a missing street, or the settlement itself in the street field.
+
+    A rejected street-like value (a description, a URL) must not silently
+    become a settlement-level query.
+    """
+    street = _clean(listing.street)
+    if street is None:
+        return True
+    city = _clean(listing.city)
+    return city is not None and normalize_text(street) == normalize_text(city)
+
+
+def _street_looks_like_locality(listing: Listing) -> bool:
+    """True when the street field is probably a misspelling of the settlement."""
+    street = normalize_text(listing.street or "")
+    if not street:
+        return False
+    return any(
+        SequenceMatcher(None, street, normalize_text(name)).ratio() >= 0.8
+        for name in _locality_names(listing)
+    )
+
+
+def build_locality(listing: Listing) -> str | None:
+    """A settlement-level query for a listing without a usable street."""
+    locality = build_locality_query(listing)
+    if locality is None or locality.city is None:
+        return None
+    parts = [locality.city]
+    if locality.postalcode:
+        parts.append(locality.postalcode)
+    voivodeship = _clean(listing.voivodeship)
+    if voivodeship:
+        parts.append(voivodeship)
+    return ", ".join(parts)
+
+
+def _locality_names(listing: Listing) -> list[str]:
+    """Settlement spellings a locality query may use, best first.
+
+    Sources disagree about a village's name (``Krzczonów`` vs ``Krzczowów``),
+    so the dedicated city, the first part of ``address_text`` and the street
+    field (often a locality for land auctions) are all worth trying.
+    """
+    head: str | None = None
+    if listing.address_text:
+        head = re.split(r"[,;]", str(listing.address_text), maxsplit=1)[0]
+
+    names: list[str] = []
+    voivodeship = normalize_text(listing.voivodeship or "")
+    for value in (listing.city, head, listing.street):
+        cleaned = _clean(value)
+        if cleaned is None or POSTAL_CODE_RE.fullmatch(cleaned):
+            continue
+        if re.search(r"\d", cleaned) or _STREET_JUNK_RE.search(cleaned):
+            continue
+        normalized = normalize_text(cleaned)
+        if not normalized or normalized == voivodeship or cleaned in names:
+            continue
+        names.append(cleaned)
+    return names[:3]
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +375,7 @@ class AddressQuery:
     city: str | None = None
     postalcode: str | None = None
     state: str | None = None
+    locality_aliases: tuple[str, ...] = ()
 
 
 def build_address_query(
@@ -313,7 +386,9 @@ def build_address_query(
 
     ``street`` keeps the building number from ``address_text`` (flats are
     dropped, they do not change the coordinates); the state is the human
-    readable region name when the registry knows the voivodeship.
+    readable region name when the registry knows the voivodeship. Listings
+    without a street fall back to their settlement, so a plot in a village
+    still gets a point on the map.
     """
     raw_address_text = str(listing.address_text) if listing.address_text else None
     address_text = _clean(listing.address_text)
@@ -325,14 +400,35 @@ def build_address_query(
         street_line = _without_flat(_with_house_number(street, address_text))
     else:
         street_line = _street_from_address_text(raw_address_text, city, voivodeship)
+
+    postalcode = _postal_code(address_text, listing.extra or {})
+    state = _state_name(voivodeship, regions)
     if street_line is None:
-        return None
+        if not _locality_fallback_allowed(listing):
+            return None
+        return build_locality_query(listing, regions)
 
     return AddressQuery(
         street=street_line,
         city=city,
-        postalcode=_postal_code(address_text, listing.extra),
-        state=_state_name(voivodeship, regions),
+        postalcode=postalcode,
+        state=state,
+    )
+
+
+def build_locality_query(
+    listing: Listing,
+    regions: RegionRegistry | None = None,
+) -> AddressQuery | None:
+    """Structured settlement-level parameters, or ``None`` without a name."""
+    names = _locality_names(listing)
+    if not names:
+        return None
+    return AddressQuery(
+        city=names[0],
+        postalcode=_postal_code(_clean(listing.address_text), listing.extra or {}),
+        state=_state_name(_clean(listing.voivodeship), regions),
+        locality_aliases=tuple(names[1:]),
     )
 
 
@@ -453,15 +549,30 @@ def _query_variants(
     bbox: tuple[float, float, float, float] | None = None,
 ) -> list[dict[str, Any]]:
     """Most specific first: house number + postcode, then road level."""
-    street = _clean(address.street)
-    if street is None:
-        return []
-
-    street = _without_flat(street)
-    road, _number = _split_street(street)
     city = _clean(address.city)
     postalcode = _clean(address.postalcode)
     state = _clean(address.state)
+
+    street = _clean(address.street)
+    if street is None:
+        variants: list[dict[str, Any]] = []
+        for name in (city, *address.locality_aliases):
+            if name is None:
+                continue
+            for variant_postalcode in (postalcode, None):
+                params = _nominatim_params(
+                    street=None,
+                    city=name,
+                    postalcode=variant_postalcode,
+                    state=state,
+                    bbox=bbox,
+                )
+                if params not in variants:
+                    variants.append(params)
+        return variants
+
+    street = _without_flat(street)
+    road, _number = _split_street(street)
 
     street_values: list[str] = []
     for value in (street, road, *_road_query_variants(road)):
@@ -599,6 +710,16 @@ def _locality_matches(details: dict[str, Any], requested: str) -> bool:
         if value is not None and _road_matches(value, requested):
             return True
     return False
+
+
+def _locality_address_matches(details: dict[str, Any], address: AddressQuery) -> bool:
+    """Accept a settlement alias or an exact postcode for a locality query."""
+    settlement = _address_city(details)
+    for name in address.locality_aliases:
+        if _city_matches(settlement, name):
+            return True
+    postcode = normalize_text(str(details.get("postcode") or ""))
+    return bool(postcode) and postcode == normalize_text(address.postalcode or "")
 
 
 def _city_matches(result_city: str, requested_city: str) -> bool:
@@ -1210,13 +1331,21 @@ class GeocodeResolver:
         if country_code and country_code != "pl":
             return f"outside Poland ({country_code})"
 
+        locality = address is not None and address.street is None
         address_type = str(item.get("addresstype") or item.get("type") or "").lower()
-        if address_type in REJECTED_ADDRESS_TYPES:
+        if address_type in REJECTED_ADDRESS_TYPES and not (
+            locality and address_type in LOCALITY_ADDRESS_TYPES
+        ):
             return f"not street-level ({address_type})"
 
         house_number = _clean(str(details.get("house_number") or ""))
         road = _clean(str(details.get("road") or ""))
-        if address_type not in ACCEPTED_ADDRESS_TYPES and house_number is None and road is None:
+        if (
+            address_type not in ACCEPTED_ADDRESS_TYPES
+            and house_number is None
+            and road is None
+            and not (locality and address_type in LOCALITY_ADDRESS_TYPES)
+        ):
             return f"not street-level ({address_type or 'unknown'})"
 
         containing = self._regions_for_point(lat, lng)
@@ -1246,7 +1375,9 @@ class GeocodeResolver:
                 result_city = _address_city(details)
                 if not result_city:
                     return "city missing"
-                if not _city_matches(result_city, address.city):
+                if not _city_matches(result_city, address.city) and not (
+                    locality and _locality_address_matches(details, address)
+                ):
                     return f"city mismatch ({result_city} != {normalize_text(address.city)})"
             if requested_number is not None:
                 if house_number is None:
@@ -1256,7 +1387,9 @@ class GeocodeResolver:
                     return f"house number mismatch ({house_number} != {requested_number})"
 
         score = _candidate_score(address_type, house_number, road, details, address)
-        precision = "house" if house_number else (address_type or "street")
+        precision = (
+            "locality" if locality else ("house" if house_number else (address_type or "street"))
+        )
         return score, lat, lng, precision, item
 
     def bbox_for(
@@ -1554,40 +1687,51 @@ class GeocodeWorker:
         *,
         attempt_offset: int = 0,
     ) -> GeocodeOutcome:
-        """Try the structured query variants until one yields a street point."""
+        """Try the structured query variants until one yields a point."""
         if address is None:
             address = build_address_query(listing, self.regions) or AddressQuery(street=query)
-        variants = _query_variants(address, self.resolver.bbox_for(listing, address))
-        if not variants:
-            return GeocodeOutcome(status="rejected", error="no street-level address")
+
+        queries = [address]
+        if address.street is not None and _street_looks_like_locality(listing):
+            locality = build_locality_query(listing, self.regions)
+            if locality is not None and locality != address:
+                queries.append(locality)
 
         requests = 0
         reasons: list[str] = []
-        for params in variants:
-            payload, failure, attempts = self._request(params, attempt_offset=attempt_offset)
-            requests += attempts
-            if failure is not None:
-                return replace(failure, requests=requests)
+        for current in queries:
+            variants = _query_variants(current, self.resolver.bbox_for(listing, current))
+            stop = False
+            for params in variants:
+                payload, failure, attempts = self._request(params, attempt_offset=attempt_offset)
+                requests += attempts
+                if failure is not None:
+                    return replace(failure, requests=requests)
 
-            evaluation = self._evaluate(
-                listing,
-                payload,
-                address,
-                require_house_number=_split_street(str(params.get("street") or ""))[1] is not None,
-            )
-            if not isinstance(evaluation, str):
-                lat, lng, precision, item = evaluation
-                return GeocodeOutcome(
-                    status="ok",
-                    lat=lat,
-                    lng=lng,
-                    precision=precision,
-                    item=item,
-                    requests=requests,
+                evaluation = self._evaluate(
+                    listing,
+                    payload,
+                    current,
+                    require_house_number=(
+                        _split_street(str(params.get("street") or ""))[1] is not None
+                    ),
                 )
+                if not isinstance(evaluation, str):
+                    lat, lng, precision, item = evaluation
+                    return GeocodeOutcome(
+                        status="ok",
+                        lat=lat,
+                        lng=lng,
+                        precision=precision,
+                        item=item,
+                        requests=requests,
+                    )
 
-            reasons.append(evaluation)
-            if not _try_next_variant(evaluation):
+                reasons.append(evaluation)
+                if not _try_next_variant(evaluation):
+                    stop = True
+                    break
+            if stop:
                 break
 
         reason = _summarise_reasons(reasons)

@@ -210,6 +210,20 @@ def test_query_variants_strip_street_prefix_and_split_dual_names() -> None:
     assert "Rynek" in streets
 
 
+def test_locality_query_is_built_without_a_street() -> None:
+    listing = _listing(street=None, city="Krzczowów", address_text="Krzczonów, 32-435")
+    address = build_address_query(listing, _registry())
+
+    assert address is not None
+    assert address.street is None
+    assert address.city == "Krzczowów"
+    assert address.locality_aliases == ("Krzczonów",)
+    assert address.postalcode == "32-435"
+
+    cities = [variant.get("city") for variant in _query_variants(address)]
+    assert "Krzczonów" in cities
+
+
 def test_street_number_is_split_from_letter_flat_and_superscript() -> None:
     assert _split_street(_without_flat("Rapackiego 22/A")) == ("Rapackiego", "22")
     assert _split_street("Krakowska 19 ¹") == ("Krakowska", "19")
