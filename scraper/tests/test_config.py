@@ -10,15 +10,15 @@ from plaszczaki_scraper.config import (
 
 def test_source_inventory() -> None:
     urls = load_source_urls()
-    assert len(urls) == 106
+    assert len(urls) == 107
     assert "https://www.otodom.pl" in urls
 
 
 def test_sources_catalog() -> None:
     catalog = load_sources_config()
     assert catalog.defaults_rps == 1.0
-    assert len(catalog.sources) == 99
-    assert len(catalog.urls()) == 106
+    assert len(catalog.sources) == 100
+    assert len(catalog.urls()) == 107
     assert "txo" not in catalog.sources
 
     otodom = catalog.sources["otodom"]
@@ -40,7 +40,7 @@ def test_implemented_sources_have_adapters() -> None:
     catalog = load_sources_config()
 
     implemented = catalog.implemented()
-    assert len(implemented) == 67
+    assert len(implemented) == 68
     for source in implemented:
         assert source.adapter is not None, f"{source.id} has no adapter"
         assert source.refresh_minutes == 30, f"{source.id} does not use the 30-minute default"

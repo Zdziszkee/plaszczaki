@@ -508,6 +508,28 @@
 			"crawl_delay_mode": "sleep"
 		},
 		{
+			"id": "investmap",
+			"label": "Investmap",
+			"kind": "primary",
+			"tier": 2,
+			"status": "implemented",
+			"enabled": true,
+			"urls": [
+				"https://investmap.pl"
+			],
+			"notes": "Next.js catalogue; the streamed payload repeats the list (take the last <ol>, page > 1 keeps page 1 first). Cards carry price/area/room ranges and /mapa.html#lat,lng coordinates; detail pages add address, district, stats, participants and description. /api/ is robots-disallowed, so HTML only.",
+			"last_verified": "2026-12-09",
+			"adapter": "investmap",
+			"rps": 0.5,
+			"incremental": false,
+			"incremental_pages": 2,
+			"newest_param": null,
+			"newest_value": null,
+			"hydrate_details": true,
+			"fetch_mode": "http",
+			"crawl_delay_mode": "sleep"
+		},
+		{
 			"id": "noweinwestycje",
 			"label": "Nowe Inwestycje",
 			"kind": "primary",

@@ -15,6 +15,7 @@ import {
 	LAYER_IDS,
 	type LayerToggles,
 	LISTING_PIN_ICON,
+	LISTING_PRIMARY_PIN_ICON,
 	MODELS_MINZOOM,
 	PARCELS_MIN_ZOOM,
 	POI_HEATMAP_MAXZOOM,
@@ -1278,13 +1279,19 @@ const LISTING_PIN_HEIGHT = 60;
 const LISTING_PIN_PIXEL_RATIO = 2;
 
 /**
- * Solid white SDF pin silhouette. The symbol layer tints it per feature with
- * `icon-color`, so one image serves every source. Mapbox keeps images when a
- * layer is removed, so the `hasImage` guard is all the lifetime management it
- * needs.
+ * White SDF silhouettes tinted per feature with `icon-color`, so one image
+ * serves every source. Primary-market offers get a diamond head instead of the
+ * teardrop; both share the head centre (24,21) and the tip (24,54) so the
+ * anchor and the stack-badge offsets stay valid. Mapbox keeps images when a
+ * layer is removed, so the `hasImage` guard is all the lifetime management
+ * they need.
  */
-function ensureListingPinIcon(map: MapboxMap): void {
-	if (map.hasImage(LISTING_PIN_ICON)) return;
+function addPinImage(
+	map: MapboxMap,
+	id: string,
+	draw: (ctx: CanvasRenderingContext2D) => void,
+): void {
+	if (map.hasImage(id)) return;
 
 	const canvas = document.createElement("canvas");
 	canvas.width = LISTING_PIN_WIDTH;
@@ -1293,23 +1300,50 @@ function ensureListingPinIcon(map: MapboxMap): void {
 	const ctx = canvas.getContext("2d");
 	if (!ctx) return;
 
-	// Teardrop: circular head centred at (24, 21) with r=13, then two bezier
-	// curves tapering down to the tip at (24, 54). Edges stay transparent.
+	draw(ctx);
+	ctx.fillStyle = "#fff";
+	ctx.fill();
+
+	map.addImage(
+		id,
+		ctx.getImageData(0, 0, LISTING_PIN_WIDTH, LISTING_PIN_HEIGHT),
+		{ sdf: true, pixelRatio: LISTING_PIN_PIXEL_RATIO },
+	);
+}
+
+/** Teardrop pin: circular head centred at (24,21), tapering to (24,54). */
+function drawTeardropPin(ctx: CanvasRenderingContext2D): void {
 	ctx.beginPath();
 	ctx.moveTo(24, 54);
 	ctx.bezierCurveTo(19, 42, 11, 33, 11, 21);
 	ctx.arc(24, 21, 13, Math.PI, 0, false);
 	ctx.bezierCurveTo(37, 33, 29, 42, 24, 54);
 	ctx.closePath();
-	ctx.fillStyle = "#fff";
-	ctx.fill();
-
-	map.addImage(
-		LISTING_PIN_ICON,
-		ctx.getImageData(0, 0, LISTING_PIN_WIDTH, LISTING_PIN_HEIGHT),
-		{ sdf: true, pixelRatio: LISTING_PIN_PIXEL_RATIO },
-	);
 }
+
+/** Diamond-headed pin for primary-market offers, same head centre and tip. */
+function drawDiamondPin(ctx: CanvasRenderingContext2D): void {
+	ctx.beginPath();
+	ctx.moveTo(24, 8);
+	ctx.lineTo(37, 21);
+	ctx.lineTo(28, 30);
+	ctx.lineTo(24, 54);
+	ctx.lineTo(20, 30);
+	ctx.lineTo(11, 21);
+	ctx.closePath();
+}
+
+function ensureListingPinIcons(map: MapboxMap): void {
+	addPinImage(map, LISTING_PIN_ICON, drawTeardropPin);
+	addPinImage(map, LISTING_PRIMARY_PIN_ICON, drawDiamondPin);
+}
+
+const LISTING_PIN_IMAGE: ExpressionSpecification = [
+	"case",
+	["==", ["get", "market"], "primary"],
+	LISTING_PRIMARY_PIN_ICON,
+	LISTING_PIN_ICON,
+];
 
 function removeListingPoints(map: MapboxMap): void {
 	removeLayer(map, LAYER_IDS.listingStackBadgeCount);
@@ -1435,7 +1469,7 @@ export function syncListingPoints(
 		existing.setData(sourceData);
 	}
 
-	ensureListingPinIcon(map);
+	ensureListingPinIcons(map);
 
 	if (!map.getLayer(LAYER_IDS.listingPoint)) {
 		map.addLayer({
@@ -1443,7 +1477,7 @@ export function syncListingPoints(
 			type: "symbol",
 			source: LISTINGS_SOURCE,
 			layout: {
-				"icon-image": LISTING_PIN_ICON,
+				"icon-image": LISTING_PIN_IMAGE,
 				"icon-anchor": "bottom",
 				"icon-allow-overlap": true,
 				"icon-ignore-placement": true,

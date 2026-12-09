@@ -18,6 +18,7 @@ export type ListingsStats = {
 	/** Offers matching the active filters. */
 	filteredTotal: number;
 	byOfferType: Record<string, number>;
+	byMarket: Record<string, number>;
 	byPeriod: { all: number; today: number; week: number; month: number };
 	bySource: SourceStat[];
 };

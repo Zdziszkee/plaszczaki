@@ -204,7 +204,9 @@ export const LAYER_IDS = {
 } as const;
 
 /**
- * Registered image id for the SDF pin drawn in `layers.ts`. Maps, not layer ids:
- * the same sprite is tinted per listing source through `icon-color`.
+ * Registered image ids for the SDF pins drawn in `layers.ts`. Maps, not layer
+ * ids: the sprites are tinted per listing source through `icon-color`, and the
+ * primary-market offer uses a different silhouette.
  */
 export const LISTING_PIN_ICON = "listing-pin";
+export const LISTING_PRIMARY_PIN_ICON = "listing-primary-pin";

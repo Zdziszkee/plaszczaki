@@ -26,6 +26,10 @@ export type PropertyType = (typeof PROPERTY_TYPES)[number];
 export const LISTING_SORTS = ["newest"] as const;
 export type ListingSort = (typeof LISTING_SORTS)[number];
 
+/** Market values stored on a listing; unknown is the dominant value today. */
+export const LISTING_MARKETS = ["primary", "secondary", "unknown"] as const;
+export type ListingMarket = (typeof LISTING_MARKETS)[number];
+
 /** Newest-publication windows for the offer filters. */
 export const POSTED_WITHIN_VALUES = ["today", "week", "month"] as const;
 export type PostedWithin = (typeof POSTED_WITHIN_VALUES)[number];
@@ -49,6 +53,7 @@ export const PLOT_BUILDABILITY_VALUES = [
 export type ListingFilters = {
 	offerType?: OfferType;
 	propertyType?: PropertyType;
+	market?: ListingMarket;
 	voivodeship?: string;
 	sourceId?: string;
 	postedWithin?: PostedWithin;
@@ -70,6 +75,7 @@ export type BBox = {
 
 const OFFER_TYPE_SET = new Set<string>(OFFER_TYPES);
 const PROPERTY_TYPE_SET = new Set<string>(PROPERTY_TYPES);
+const LISTING_MARKET_SET = new Set<string>(LISTING_MARKETS);
 const POSTED_WITHIN_SET = new Set<string>(POSTED_WITHIN_VALUES);
 const LAND_CATEGORY_SET = new Set<string>(PARCEL_LAND_CATEGORIES);
 const PLOT_BUILDABILITY_SET = new Set<string>(PLOT_BUILDABILITY_VALUES);
@@ -107,6 +113,11 @@ export function sanitizeListingFilters(value: unknown): ListingFilters {
 	const propertyType = nonEmptyString(input.propertyType);
 	if (propertyType && PROPERTY_TYPE_SET.has(propertyType)) {
 		filters.propertyType = propertyType as PropertyType;
+	}
+
+	const market = nonEmptyString(input.market);
+	if (market && LISTING_MARKET_SET.has(market)) {
+		filters.market = market as ListingMarket;
 	}
 
 	filters.voivodeship = nonEmptyString(input.voivodeship);
@@ -160,6 +171,7 @@ export function parseListingFilters(search: URLSearchParams): ListingFilters {
 	return sanitizeListingFilters({
 		offerType: search.get("offerType"),
 		propertyType: search.get("propertyType"),
+		market: search.get("market"),
 		voivodeship: search.get("voivodeship"),
 		sourceId: search.get("sourceId"),
 		postedWithin: search.get("postedWithin"),
@@ -207,6 +219,7 @@ export function filtersToSearchParams(
 	if (filters.propertyType) {
 		params.set("propertyType", filters.propertyType);
 	}
+	if (filters.market) params.set("market", filters.market);
 	if (filters.voivodeship) params.set("voivodeship", filters.voivodeship);
 	if (filters.sourceId) params.set("sourceId", filters.sourceId);
 	if (filters.postedWithin) {

@@ -30,6 +30,7 @@ import { Input } from "#/components/ui/input";
 import { Separator } from "#/components/ui/separator";
 import type {
 	ListingFilters,
+	ListingMarket,
 	OfferType,
 	PostedWithin,
 } from "#/lib/listing-filter-types";
@@ -112,6 +113,16 @@ const OFFER_TYPE_OPTIONS: Array<{
 	{ value: "rent", label: "Wynajem" },
 	{ value: "auction", label: "Aukcje" },
 	{ value: undefined, label: "Wszystkie" },
+];
+
+const MARKET_OPTIONS: Array<{
+	value: ListingMarket | undefined;
+	label: string;
+}> = [
+	{ value: undefined, label: "Wszystkie" },
+	{ value: "primary", label: "Pierwotny" },
+	{ value: "secondary", label: "Wtórny" },
+	{ value: "unknown", label: "Bez danych" },
 ];
 
 const PLOT_BUILDABILITY_OPTIONS = [
@@ -382,6 +393,44 @@ export default function MapControls({
 												</Button>
 											);
 										})}
+									</div>
+								</div>
+								<div className="flex flex-col gap-1.5">
+									<span className="text-xs text-muted-foreground">Rynek</span>
+									<div className="grid grid-cols-2 gap-2">
+										{MARKET_OPTIONS.map((option) => {
+											const count = option.value
+												? stats?.byMarket[option.value]
+												: undefined;
+											const active = filters.market === option.value;
+											return (
+												<Button
+													key={option.label}
+													variant={active ? "default" : "outline"}
+													size="xs"
+													className="h-9 w-full"
+													aria-pressed={active}
+													onClick={() =>
+														onFiltersChange({ market: option.value })
+													}
+												>
+													{option.label}
+													{count === undefined
+														? null
+														: ` · ${count.toLocaleString("pl-PL")}`}
+												</Button>
+											);
+										})}
+									</div>
+									<div className="flex items-center gap-3 text-[10px] text-muted-foreground">
+										<span className="flex items-center gap-1">
+											<span className="inline-block size-1.5 rotate-45 rounded-[1px] bg-muted-foreground" />
+											pierwotny
+										</span>
+										<span className="flex items-center gap-1">
+											<span className="inline-block size-1.5 rounded-full bg-muted-foreground" />
+											wtórny / bez danych
+										</span>
 									</div>
 								</div>
 								<label

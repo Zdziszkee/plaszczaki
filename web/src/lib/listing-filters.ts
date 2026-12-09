@@ -73,6 +73,12 @@ export function buildListingConditions(
 	if (filters.propertyType && !skip.has("propertyType")) {
 		conditions.push(eq(listing.propertyType, filters.propertyType));
 	}
+	if (filters.market && !skip.has("market")) {
+		// NULL and the literal "unknown" are the same bucket.
+		conditions.push(
+			sql`coalesce(${listing.market}, 'unknown') = ${filters.market}`,
+		);
+	}
 	if (filters.voivodeship && !skip.has("voivodeship")) {
 		conditions.push(eq(listing.voivodeship, filters.voivodeship));
 	}

@@ -75,6 +75,7 @@ _ADAPTERS: dict[str, tuple[str, str]] = {
     "gethome": ("plaszczaki_scraper.adapters.gethome", "GetHomeAdapter"),
     "gratka": ("plaszczaki_scraper.adapters.gratka", "GratkaAdapter"),
     "homeportal": ("plaszczaki_scraper.adapters.homeportal", "HomeportalAdapter"),
+    "investmap": ("plaszczaki_scraper.adapters.investmap", "InvestmapAdapter"),
     "kupbezposrednio": (
         "plaszczaki_scraper.adapters.kupbezposrednio",
         "KupbezposrednioAdapter",
