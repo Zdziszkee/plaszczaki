@@ -1,6 +1,6 @@
 /** Strict, pure validation for alert definitions received from clients or JSON. */
 
-import { getAlertField } from "#/lib/alert-fields";
+import { createNodeId, getAlertField } from "#/lib/alert-fields";
 import type {
 	AlertCondition,
 	AlertDefinition,
@@ -71,15 +71,11 @@ function boundedString(
 	return text;
 }
 
-let generatedIdSequence = 0;
-
 function normalizeNodeId(value: unknown, path: string): string {
 	if (value === undefined || value === null) {
-		generatedIdSequence += 1;
-		return `node-${generatedIdSequence.toString(36)}`;
+		return createNodeId("node");
 	}
-	const text = boundedString(value, path);
-	return text;
+	return boundedString(value, path);
 }
 
 function finiteNumber(value: unknown, path: string): number {
@@ -343,10 +339,17 @@ export function validateAlertDefinition(value: unknown): AlertDefinition {
 	if (!Array.isArray(value.conditions))
 		fail("definition.conditions", "oczekiwano tablicy");
 	const state = { conditions: 0 };
+	const seenIds = new Set<string>();
 	const conditions = value.conditions.map((condition, index) => {
 		const path = `definition.conditions[${index}]`;
 		if (!isRecord(condition)) fail(path, "oczekiwano obiektu warunku");
-		return validateCondition(condition, path, state);
+		const validated = validateCondition(condition, path, state);
+		// Definitions saved by older editors can repeat a condition id. Callers
+		// (the editor, the worker) treat ids as unique, so hand out fresh ones.
+		let id = validated.id;
+		while (seenIds.has(id)) id = createNodeId("condition");
+		seenIds.add(id);
+		return id === validated.id ? validated : { ...validated, id };
 	});
 	return { version: 1, conditions };
 }

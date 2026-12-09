@@ -112,6 +112,31 @@ describe("normalizeStoredAlertDefinition", () => {
 		});
 	});
 
+	it("repairs duplicate condition ids in a stored definition", () => {
+		const normalized = normalizeStoredAlertDefinition({
+			version: 1,
+			conditions: [
+				{
+					id: "condition-1",
+					type: "condition",
+					field: "city",
+					operator: "eq",
+					value: "Kraków",
+				},
+				{
+					id: "condition-1",
+					type: "condition",
+					field: "city",
+					operator: "eq",
+					value: "Kraków",
+				},
+			],
+		});
+		expect(normalized.conditions).toHaveLength(2);
+		expect(normalized.conditions[0].id).toBe("condition-1");
+		expect(normalized.conditions[1].id).not.toBe("condition-1");
+	});
+
 	it("returns an empty definition for unreadable or stale payloads", () => {
 		expect(normalizeStoredAlertDefinition(null)).toEqual({
 			version: 1,
@@ -191,6 +216,27 @@ describe("validateAlertDefinition", () => {
 		expect(validated.conditions[1].value).toBe(100_000);
 		expect(validated.conditions[1].valueTo).toBe(200_000);
 		expect(validated.conditions[2].value).toEqual(["garage", "street"]);
+	});
+
+	it("gives repeated condition ids a unique id", () => {
+		const validated = validateAlertDefinition(
+			rawDefinition(rawCondition(), rawCondition()),
+		);
+		expect(validated.conditions).toHaveLength(2);
+		expect(validated.conditions[0].id).toBe("condition-1");
+		expect(validated.conditions[1].id).not.toBe("condition-1");
+	});
+
+	it("generates an id for a condition stored without one", () => {
+		const validated = validateAlertDefinition(
+			rawDefinition({
+				type: "condition",
+				field: "city",
+				operator: "eq",
+				value: "Kraków",
+			}),
+		);
+		expect(validated.conditions[0].id.startsWith("node-")).toBe(true);
 	});
 
 	it("strips values from present/missing operators", () => {

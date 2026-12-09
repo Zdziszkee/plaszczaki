@@ -257,11 +257,14 @@ export function updateCondition(
 	id: string,
 	update: (condition: AlertCondition) => AlertCondition,
 ): AlertDefinition {
+	let updated = false;
 	return {
 		...definition,
-		conditions: definition.conditions.map((condition) =>
-			condition.id === id ? update(condition) : condition,
-		),
+		conditions: definition.conditions.map((condition) => {
+			if (updated || condition.id !== id) return condition;
+			updated = true;
+			return update(condition);
+		}),
 	};
 }
 
@@ -279,11 +282,14 @@ export function removeCondition(
 	definition: AlertDefinition,
 	conditionId: string,
 ): AlertDefinition {
+	let removed = false;
 	return {
 		...definition,
-		conditions: definition.conditions.filter(
-			(condition) => condition.id !== conditionId,
-		),
+		conditions: definition.conditions.filter((condition) => {
+			if (removed || condition.id !== conditionId) return true;
+			removed = true;
+			return false;
+		}),
 	};
 }
 

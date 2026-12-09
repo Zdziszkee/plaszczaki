@@ -692,11 +692,17 @@ export const ALERT_FIELD_GROUPS: readonly AlertFieldGroup[] =
 		),
 	}));
 
-let nodeSequence = 0;
-
-function nextNodeId(prefix: string): string {
-	nodeSequence += 1;
-	return `${prefix}-${nodeSequence.toString(36)}`;
+/**
+ * Node ids are persisted with the definition, so a counter that restarts with
+ * every page load would hand a new condition the id of an already stored one.
+ * Random ids stay unique across sessions.
+ */
+export function createNodeId(prefix: string): string {
+	const random =
+		typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+			? crypto.randomUUID()
+			: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+	return `${prefix}-${random}`;
 }
 
 /** Build a condition with a sensible default operator for the chosen field. */
@@ -705,7 +711,7 @@ export function createCondition(fieldId = "offerType"): AlertCondition {
 	const fieldName = definition?.id ?? fieldId;
 	const operator = definition?.operators[0] ?? "eq";
 	return {
-		id: nextNodeId("condition"),
+		id: createNodeId("condition"),
 		type: "condition",
 		field: fieldName,
 		operator,
