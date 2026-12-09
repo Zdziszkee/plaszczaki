@@ -5,6 +5,7 @@ import {
 	eq,
 	getTableColumns,
 	isNull,
+	lt,
 	sql,
 } from "drizzle-orm";
 import { db } from "#/db";
@@ -257,55 +258,74 @@ function preview(row: ListingPreview): ListingPreview {
 	return row;
 }
 
+const PREVIEW_PAGE_SIZE = 500;
+const PREVIEW_ITEM_LIMIT = 12;
+
 export async function previewAlertData(
 	definitionInput: unknown,
 ): Promise<AlertPreviewResult> {
 	const definition: AlertDefinition = validateAlertDefinition(definitionInput);
 	const usedFields = new Set(alertConditionFields(definition));
-	const rows = await db
-		.select({
-			...getTableColumns(listing),
-			description: usedFields.has("description")
-				? listing.description
-				: sql<string | null>`null`,
-			extra:
-				usedFields.has("extraJson") || usedFields.has("extra")
-					? listing.extra
-					: sql<Record<string, unknown>>`'{}'`,
-			sourceLabel: source.label,
-		})
-		.from(listing)
-		.innerJoin(source, eq(source.id, listing.sourceId))
-		.orderBy(desc(listing.firstSeenAt), desc(listing.id));
 	const now = new Date();
-	const matched = rows.flatMap((row) => {
-		const record = toListingRecord(row, row.sourceLabel);
-		if (!matchesAlert(definition, record, now)) return [];
-		return [
-			preview({
-				id: record.id,
-				title: record.title,
-				url: record.url,
-				image: record.images[0] ?? null,
-				sourceId: record.sourceId,
-				sourceLabel: record.sourceLabel,
-				offerType: record.offerType,
-				propertyType: record.propertyType,
-				pricePln: record.pricePln,
-				rentPln: record.rentPln,
-				areaM2: record.areaM2,
-				landAreaM2: record.landAreaM2,
-				rooms: record.rooms,
-				city: record.city,
-				district: record.district,
-				street: record.street,
-				publishedAt:
-					record.publishedAt === null
-						? null
-						: new Date(record.publishedAt).toISOString(),
-				firstSeenAt: new Date(record.firstSeenAt).toISOString(),
-			}),
-		];
-	});
-	return { total: matched.length, items: matched.slice(0, 12) };
+	const items: ListingPreview[] = [];
+	let total = 0;
+	// Scan newest first in bounded pages: a live preview runs against every
+	// listing, and loading the whole table at once exhausted the web container's
+	// memory on large databases (the request died and the proxy answered 502).
+	let cursor: number | null = null;
+	for (;;) {
+		const rows = await db
+			.select({
+				...getTableColumns(listing),
+				description: usedFields.has("description")
+					? listing.description
+					: sql<string | null>`null`,
+				extra:
+					usedFields.has("extraJson") || usedFields.has("extra")
+						? listing.extra
+						: sql<Record<string, unknown>>`'{}'`,
+				sourceLabel: source.label,
+			})
+			.from(listing)
+			.innerJoin(source, eq(source.id, listing.sourceId))
+			.where(cursor === null ? undefined : lt(listing.id, cursor))
+			.orderBy(desc(listing.id))
+			.limit(PREVIEW_PAGE_SIZE);
+		if (rows.length === 0) break;
+		for (const row of rows) {
+			const record = toListingRecord(row, row.sourceLabel);
+			if (!matchesAlert(definition, record, now)) continue;
+			total += 1;
+			if (items.length >= PREVIEW_ITEM_LIMIT) continue;
+			items.push(
+				preview({
+					id: record.id,
+					title: record.title,
+					url: record.url,
+					image: record.images[0] ?? null,
+					sourceId: record.sourceId,
+					sourceLabel: record.sourceLabel,
+					offerType: record.offerType,
+					propertyType: record.propertyType,
+					pricePln: record.pricePln,
+					rentPln: record.rentPln,
+					areaM2: record.areaM2,
+					landAreaM2: record.landAreaM2,
+					rooms: record.rooms,
+					city: record.city,
+					district: record.district,
+					street: record.street,
+					publishedAt:
+						record.publishedAt === null
+							? null
+							: new Date(record.publishedAt).toISOString(),
+					firstSeenAt: new Date(record.firstSeenAt).toISOString(),
+				}),
+			);
+		}
+		if (rows.length < PREVIEW_PAGE_SIZE) break;
+		cursor = rows[rows.length - 1]?.id ?? null;
+		if (cursor === null) break;
+	}
+	return { total, items };
 }
