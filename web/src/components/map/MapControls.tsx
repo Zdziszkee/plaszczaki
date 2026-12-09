@@ -122,7 +122,6 @@ const MARKET_OPTIONS: Array<{
 	{ value: undefined, label: "Wszystkie" },
 	{ value: "primary", label: "Pierwotny" },
 	{ value: "secondary", label: "Wtórny" },
-	{ value: "unknown", label: "Bez danych" },
 ];
 
 const PLOT_BUILDABILITY_OPTIONS = [
@@ -429,7 +428,7 @@ export default function MapControls({
 										</span>
 										<span className="flex items-center gap-1">
 											<span className="inline-block size-1.5 rounded-full bg-muted-foreground" />
-											wtórny / bez danych
+											wtórny / pozostałe
 										</span>
 									</div>
 								</div>

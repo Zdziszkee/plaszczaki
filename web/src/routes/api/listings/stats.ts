@@ -11,6 +11,7 @@ import {
 import {
 	buildListingConditions,
 	combineConditions,
+	effectiveMarketExpression,
 	postedAtExpression,
 	postedWithinCutoff,
 } from "#/lib/listing-filters";
@@ -78,18 +79,20 @@ export const Route = createFileRoute("/api/listings/stats")({
 						...buildListingConditions(filters, null, ["market"]),
 						...publicSourceConditions,
 					]);
+					const marketExpression = effectiveMarketExpression();
 					const marketRows = await db
-						.select({ market: listing.market, total: count() })
+						.select({ market: marketExpression, total: count() })
 						.from(listing)
 						.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
 						.where(marketWhere)
-						.groupBy(listing.market);
+						.groupBy(marketExpression);
 					const byMarket = Object.fromEntries(
 						LISTING_MARKETS.map((market) => [market, 0]),
 					) as Record<string, number>;
 					for (const row of marketRows) {
-						const key = row.market ?? "unknown";
-						byMarket[key] = (byMarket[key] ?? 0) + toNumber(row.total);
+						if (row.market in byMarket) {
+							byMarket[row.market] = toNumber(row.total);
+						}
 					}
 
 					const periodWhere = combineConditions([

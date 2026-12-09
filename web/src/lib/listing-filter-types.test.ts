@@ -6,13 +6,14 @@ import {
 } from "./listing-filter-types";
 
 describe("listing market filter", () => {
-	it("accepts the three stored market values", () => {
-		for (const market of ["primary", "secondary", "unknown"] as const) {
+	it("accepts the offered market values", () => {
+		for (const market of ["primary", "secondary"] as const) {
 			expect(sanitizeListingFilters({ market })).toEqual({ market });
 		}
 	});
 
-	it("drops unknown market values", () => {
+	it("drops the no-data market and unknown values", () => {
+		expect(sanitizeListingFilters({ market: "unknown" })).toEqual({});
 		expect(sanitizeListingFilters({ market: "primary_market" })).toEqual({});
 	});
 

@@ -12,10 +12,11 @@ import {
 	sql,
 } from "drizzle-orm";
 import { listing } from "#/db/schema";
-import type {
-	BBox,
-	ListingFilters,
-	PostedWithin,
+import {
+	type BBox,
+	type ListingFilters,
+	type PostedWithin,
+	PRIMARY_MARKET_SOURCE_IDS,
 } from "./listing-filter-types";
 import { buildingTypeAliases, heatingAliases } from "./listing-labels";
 import {
@@ -51,6 +52,18 @@ export function postedWithinCondition(window: PostedWithin, now?: Date): SQL {
 	return gte(postedAtExpression(), postedWithinCutoff(window, now));
 }
 
+/**
+ * Market as the offer filters see it: primary only for the dedicated new-home
+ * catalogues, secondary when the source says so, unknown otherwise.
+ */
+export function effectiveMarketExpression(): SQL<string> {
+	return sql<string>`case
+		when ${inArray(listing.sourceId, [...PRIMARY_MARKET_SOURCE_IDS])} then 'primary'
+		when coalesce(${listing.market}, 'unknown') = 'secondary' then 'secondary'
+		else 'unknown'
+	end`;
+}
+
 /** Listing filters applied directly in SQLite. */
 export function buildListingConditions(
 	filters: ListingFilters,
@@ -74,10 +87,7 @@ export function buildListingConditions(
 		conditions.push(eq(listing.propertyType, filters.propertyType));
 	}
 	if (filters.market && !skip.has("market")) {
-		// NULL and the literal "unknown" are the same bucket.
-		conditions.push(
-			sql`coalesce(${listing.market}, 'unknown') = ${filters.market}`,
-		);
+		conditions.push(sql`${effectiveMarketExpression()} = ${filters.market}`);
 	}
 	if (filters.voivodeship && !skip.has("voivodeship")) {
 		conditions.push(eq(listing.voivodeship, filters.voivodeship));

@@ -6,6 +6,7 @@ import type {
 	Map as MapboxMap,
 	SymbolLayerSpecification,
 } from "mapbox-gl";
+import { PRIMARY_MARKET_SOURCE_IDS } from "#/lib/listing-filter-types";
 import type { RcnFeatureCollection } from "#/lib/rcn-types";
 import {
 	COLORS,
@@ -1340,7 +1341,7 @@ function ensureListingPinIcons(map: MapboxMap): void {
 
 const LISTING_PIN_IMAGE: ExpressionSpecification = [
 	"case",
-	["==", ["get", "market"], "primary"],
+	["in", ["get", "source"], ["literal", [...PRIMARY_MARKET_SOURCE_IDS]]],
 	LISTING_PRIMARY_PIN_ICON,
 	LISTING_PIN_ICON,
 ];

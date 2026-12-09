@@ -26,9 +26,18 @@ export type PropertyType = (typeof PROPERTY_TYPES)[number];
 export const LISTING_SORTS = ["newest"] as const;
 export type ListingSort = (typeof LISTING_SORTS)[number];
 
-/** Market values stored on a listing; unknown is the dominant value today. */
-export const LISTING_MARKETS = ["primary", "secondary", "unknown"] as const;
+/** Market values offered by the filters. */
+export const LISTING_MARKETS = ["primary", "secondary"] as const;
 export type ListingMarket = (typeof LISTING_MARKETS)[number];
+
+/**
+ * Sources whose offers make up the primary market. Only the dedicated
+ * new-home catalogues count; everything else is secondary or unknown.
+ */
+export const PRIMARY_MARKET_SOURCE_IDS = [
+	"investmap",
+	"rynekpierwotny",
+] as const;
 
 /** Newest-publication windows for the offer filters. */
 export const POSTED_WITHIN_VALUES = ["today", "week", "month"] as const;
