@@ -81,6 +81,8 @@ function priceValue(column: SQL, real: boolean, snapshot: CpiSnapshot): SQL {
 type RcnScope = {
 	kind: "flat" | "plot";
 	months: number;
+	/** Calendar year of the document date; overrides `months` when set. */
+	year?: number;
 	market: "all" | "primary" | "secondary";
 	city?: string;
 	county?: string;
@@ -90,7 +92,9 @@ type RcnScope = {
 function scopeConditions(scope: RcnScope): SQL[] {
 	const conditions: SQL[] = [
 		eq(analyticsRcnPoint.objectKind, scope.kind),
-		gte(analyticsRcnPoint.documentDate, monthsCutoffIso(scope.months)),
+		scope.year !== undefined
+			? sql`${analyticsRcnPoint.documentDate} between ${`${scope.year}-01-01`} and ${`${scope.year}-12-31`}`
+			: gte(analyticsRcnPoint.documentDate, monthsCutoffIso(scope.months)),
 		isNotNull(analyticsRcnPoint.pricePerM2Pln),
 	];
 	if (scope.market !== "all") {
@@ -222,6 +226,7 @@ export async function rcnPayload(
 	const scope: RcnScope = {
 		kind: filters.rcnKind,
 		months: filters.months,
+		year: filters.year,
 		market: filters.rcnMarket,
 		city: filters.city,
 		rooms: filters.rooms,
@@ -247,6 +252,7 @@ export async function rcnPayload(
 		cities,
 		imports,
 		maxDateRows,
+		yearRows,
 	] = await Promise.all([
 		scalarCount(ROLLUP_FROM, where),
 		medianRows({
@@ -297,7 +303,11 @@ export async function rcnPayload(
 		db.all(sql`
 			select month, object_kind, total
 			from ${analyticsRcnVolume}
-			where month >= ${volumeCutoff}
+			where ${
+				filters.year !== undefined
+					? sql`month between ${`${filters.year}-01`} and ${`${filters.year}-12`}`
+					: sql`month >= ${volumeCutoff}`
+			}
 			order by month asc
 		`),
 		histogram({
@@ -373,6 +383,14 @@ export async function rcnPayload(
 			from ${analyticsRcnPoint}
 			group by object_kind
 		`),
+		// Years present in the rollup, newest first, for the cross-section
+		// year pickers: one distinct scan of the rollup, cheap next to the
+		// medians above.
+		db.all(sql`
+			select distinct cast(substr(document_month, 1, 4) as integer) as year
+			from ${analyticsRcnPoint}
+			order by year desc
+		`),
 	]);
 
 	const maxDateByKind = new Map<string, string>();
@@ -384,6 +402,9 @@ export async function rcnPayload(
 	const maxDate = [...maxDateByKind.values()].sort().at(-1) ?? "";
 	const scopeMaxDate = maxDateByKind.get(filters.rcnKind) ?? maxDate;
 	const plotMaxDate = maxDateByKind.get("plot") ?? maxDate;
+	const years = (yearRows as unknown as Record<string, unknown>[])
+		.map((row) => toNumber(row.year))
+		.filter((year) => year > 0);
 	const totalByQuarter = new Map(
 		plotQuarterlyTotal.map((row) => [row.key, row.median]),
 	);
@@ -424,6 +445,7 @@ export async function rcnPayload(
 		generatedAt: new Date().toISOString(),
 		prices: filters.prices,
 		total,
+		years,
 		monthly: monthly.filter((row) => isMonthComplete(row.key, scopeMaxDate)),
 		monthlyTotal: monthlyTotal.filter((row) =>
 			isMonthComplete(row.key, scopeMaxDate),

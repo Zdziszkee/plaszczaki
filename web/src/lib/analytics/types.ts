@@ -43,6 +43,8 @@ export type AnalyticsSearch = {
 	city?: string;
 	rooms?: AnalyticsRooms;
 	market?: AnalyticsMarket;
+	/** Calendar year filter (document date / publication); overrides `months`. */
+	year?: number;
 	rcnKind: AnalyticsRcnKind;
 	rcnMarket: AnalyticsRcnMarket;
 	months: AnalyticsMonths;
@@ -94,6 +96,7 @@ export type OffersPayload = {
 	offerType: AnalyticsOfferType;
 	prices: AnalyticsPriceMode;
 	total: number;
+	years: number[];
 	cities: { name: string; count: number }[];
 	cityMedians: MedianPoint[];
 	histogram: HistogramPayload;
@@ -151,6 +154,7 @@ export type RcnPayload = {
 	generatedAt: string;
 	prices: AnalyticsPriceMode;
 	total: number;
+	years: number[];
 	monthly: MedianPoint[];
 	monthlyTotal: MedianPoint[];
 	rooms: MedianPoint[];

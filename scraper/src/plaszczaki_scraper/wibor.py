@@ -1,31 +1,72 @@
-"""GPW Benchmark WIBOR delayed fixings for the web analytics page.
+"""GPW Benchmark WIBOR fixings for the web analytics page.
 
 GPW Benchmark resets plain HTTP clients on gpwbenchmark.pl from some egress
 paths, so this goes through the scraper's stealth browser client (Patchright
 Chromium via Scrapling), which the production container ships with browsers
-installed. The parsed WIBOR 3M fixings are written as JSON into the shared
-cache directory; the web macro payload merges them with Finwire's most
-recent fixings (GPW delayed data lags the fixing day by about five business
-days, Finwire carries the freshest ones).
+installed.
+
+Two sources feed the history:
+
+* the delayed-data HTML table (current year, about 240 fixings);
+* the yearly fixing PDFs listed on gpwbenchmark.pl/roczne -- daily fixings for
+  2000-2005 (``FIXINGI_YYYY.pdf``) and monthly averages from 2006 on
+  (``WIBID_WIBOR_Fixing_YYYY.pdf``). Chromium renders PDFs in its viewer, so
+  the documents are fetched through the stealth session's request context,
+  which shares the browser cookies and returns the raw bytes.
+
+The parsed WIBOR 3M values are written as JSON into the shared cache
+directory; the web macro payload merges them with Finwire's most recent
+fixings (GPW delayed data lags the fixing day by about five business days,
+Finwire carries the freshest ones).
 """
 
 from __future__ import annotations
 
+import calendar
+import io
 import json
 import logging
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+
+import pdfplumber
 
 from plaszczaki_scraper.http import HttpClient
 from plaszczaki_scraper.robots import default_cache_dir
 
 logger = logging.getLogger(__name__)
 
-GPW_WIBOR_URL = "https://gpwbenchmark.pl/dane-opoznione"
+GPW_WIBOR_BASE_URL = "https://gpwbenchmark.pl"
+GPW_WIBOR_URL = f"{GPW_WIBOR_BASE_URL}/dane-opoznione"
+GPW_WIBOR_YEARLY_DIR = "/pub/BENCHMARK/files/WIBID_WIBOR/roczne/Fixing"
 WIBOR_HISTORY_FILE = "wibor-history.json"
 
+# FIXINGI_YYYY.pdf carries daily fixings, WIBID_WIBOR_Fixing_YYYY.pdf monthly
+# averages; the split year is where GPW changed the archive format.
+FIRST_ARCHIVE_YEAR = 2000
+FIRST_MONTHLY_YEAR = 2006
+# Position of WIBOR 3M among the 18 tenor values (WIBID ON..1Y, then WIBOR).
+DEFAULT_WIBOR_3M_COLUMN = 11
+
+POLISH_MONTHS = {
+    "styczeń": 1,
+    "luty": 2,
+    "marzec": 3,
+    "kwiecień": 4,
+    "maj": 5,
+    "czerwiec": 6,
+    "lipiec": 7,
+    "sierpień": 8,
+    "wrzesień": 9,
+    "październik": 10,
+    "listopad": 11,
+    "grudzień": 12,
+}
+
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_YEAR_RE = re.compile(r"^\d{4}$")
 _ROW_RE = re.compile(r"<tr[^>]*>(.*?)</tr>", re.S | re.I)
 _CELL_RE = re.compile(r"<t[dh][^>]*>(.*?)</t[dh]>", re.S | re.I)
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -74,6 +115,97 @@ def parse_wibor_delayed(html: str) -> list[tuple[str, float]]:
     return sorted(by_date.items())
 
 
+def yearly_pdf_urls(now: datetime | None = None) -> list[str]:
+    """Yearly fixing PDF URLs, oldest first, skipping the current year.
+
+    The current year's archive is published after year end and the delayed
+    HTML table already covers it.
+    """
+    year = (now or datetime.now(UTC)).year
+    daily = [
+        f"{GPW_WIBOR_BASE_URL}{GPW_WIBOR_YEARLY_DIR}/FIXINGI_{archive_year}.pdf"
+        for archive_year in range(FIRST_ARCHIVE_YEAR, FIRST_MONTHLY_YEAR)
+    ]
+    monthly = [
+        f"{GPW_WIBOR_BASE_URL}{GPW_WIBOR_YEARLY_DIR}/WIBID_WIBOR_Fixing_{archive_year}.pdf"
+        for archive_year in range(FIRST_MONTHLY_YEAR, year)
+    ]
+    return daily + monthly
+
+
+def _wibor_3m_column(tokens: list[str]) -> int | None:
+    """Index of WIBOR 3M among the tenor tokens (the second ``3M``)."""
+    threes = [index for index, token in enumerate(tokens) if token == "3M"]
+    return threes[1] if len(threes) >= 2 else None
+
+
+def _row_period(tokens: list[str]) -> tuple[str, int] | None:
+    """Return (ISO period, first value index) for a daily or monthly PDF row."""
+    if tokens and _DATE_RE.match(tokens[0]):
+        return tokens[0], 1
+    if len(tokens) >= 2 and _YEAR_RE.match(tokens[1]):
+        month = POLISH_MONTHS.get(tokens[0].lower())
+        if month is not None:
+            year = int(tokens[1])
+            last_day = calendar.monthrange(year, month)[1]
+            return f"{year:04d}-{month:02d}-{last_day:02d}", 2
+    return None
+
+
+def parse_wibor_pdf_text(text: str) -> list[tuple[str, float]]:
+    """Parse WIBOR 3M values out of the text layer of a GPW fixing PDF.
+
+    Rows are ``YYYY-MM-DD value...`` in the daily archives or ``miesiąc rok
+    value...`` in the monthly ones; monthly averages are anchored to the last
+    day of their month so they can share the fixing series. The header repeats
+    the tenors for WIBID and WIBOR, so WIBOR 3M is the column of the second
+    ``3M`` token.
+    """
+    column: int | None = None
+    by_period: dict[str, float] = {}
+    for line in text.splitlines():
+        tokens = line.split()
+        if not tokens:
+            continue
+        header_column = _wibor_3m_column(tokens)
+        if header_column is not None:
+            column = header_column
+            continue
+        row = _row_period(tokens)
+        if row is None:
+            continue
+        period, offset = row
+        index = offset + (column if column is not None else DEFAULT_WIBOR_3M_COLUMN)
+        if index >= len(tokens):
+            continue
+        value = _parse_number(tokens[index])
+        if value is not None:
+            by_period[period] = value
+    return sorted(by_period.items())
+
+
+def parse_wibor_pdf(data: bytes) -> list[tuple[str, float]]:
+    """Extract WIBOR 3M points from a GPW yearly fixing PDF."""
+    if not data:
+        return []
+    try:
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
+            text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+    except Exception as exc:  # pdfminer raises several document-specific errors
+        raise ValueError(f"cannot decode PDF: {exc}") from exc
+    return parse_wibor_pdf_text(text)
+
+
+def merge_wibor_points(
+    html_points: list[tuple[str, float]],
+    pdf_points: list[tuple[str, float]],
+) -> list[tuple[str, float]]:
+    """Merge by date, letting the delayed HTML table win the recent overlap."""
+    by_date = dict(pdf_points)
+    by_date.update(html_points)
+    return sorted(by_date.items())
+
+
 def wibor_history_path() -> Path:
     return default_cache_dir() / WIBOR_HISTORY_FILE
 
@@ -88,6 +220,67 @@ def fetch_wibor_history(client: HttpClient) -> list[tuple[str, float]]:
     points = parse_wibor_delayed(html)
     if not points:
         raise ValueError("no WIBOR 3M fixings parsed from GPW delayed data page")
+    return points
+
+
+def _fetch_pdf_bytes(client: HttpClient, url: str) -> bytes:
+    """Download a PDF through the client's stealth browser session.
+
+    Chromium renders PDFs in a viewer, so ``HttpClient.get`` would return the
+    viewer HTML instead of the document. The browser context's request API
+    shares the session cookies (GPW resets clients without them) while handing
+    back the raw response body. The plain HTTP mode is kept for tests and
+    clients that return the document directly.
+    """
+    if not client.robots.can_fetch(url):
+        raise ValueError(f"robots.txt disallows {url}")
+
+    if client.fetch_mode == "stealth":
+        context = _stealth_context(client)
+        if context is not None:
+            client.limiter.wait(url, rps=client.rps)
+            response = context.request.get(url)
+            status = int(response.status or 0)
+            body = bytes(response.body())
+            if status != 200:
+                raise ValueError(f"HTTP {status} for {url}")
+            if not body.startswith(b"%PDF"):
+                raise ValueError(f"response for {url} is not a PDF")
+            return body
+
+    response = client.get(url)
+    status = int(getattr(response, "status", 0) or 0)
+    body = getattr(response, "body", b"")
+    if isinstance(body, str):
+        body = body.encode("latin-1")
+    body = bytes(body or b"")
+    if status != 200:
+        raise ValueError(f"HTTP {status} for {url}")
+    if not body.startswith(b"%PDF"):
+        raise ValueError(f"response for {url} is not a PDF")
+    return body
+
+
+def _stealth_context(client: HttpClient) -> Any:
+    session = client._stealth_session()
+    return session.context
+
+
+def fetch_wibor_pdf_history(client: HttpClient) -> list[tuple[str, float]]:
+    """Download and parse the yearly fixing PDFs; each document is best-effort."""
+    points: list[tuple[str, float]] = []
+    for url in yearly_pdf_urls():
+        try:
+            document = _fetch_pdf_bytes(client, url)
+            parsed = parse_wibor_pdf(document)
+        except Exception as exc:
+            logger.warning("cannot read WIBOR PDF %s: %s", url, exc)
+            continue
+        if not parsed:
+            logger.warning("no WIBOR 3M rows in %s", url)
+            continue
+        logger.info("WIBOR PDF %s: %d points", url.rsplit("/", 1)[-1], len(parsed))
+        points.extend(parsed)
     return points
 
 
@@ -109,7 +302,9 @@ def run_wibor_history(client: HttpClient | None = None) -> Path:
     own_client = client is None
     http = client or HttpClient(rps=0.5, fetch_mode="stealth", browser_wait_ms=3000)
     try:
-        points = fetch_wibor_history(http)
+        html_points = fetch_wibor_history(http)
+        pdf_points = fetch_wibor_pdf_history(http)
+        points = merge_wibor_points(html_points, pdf_points)
     finally:
         if own_client:
             http.close()

@@ -27,7 +27,13 @@ export const rcnQueryOptions = (filters: AnalyticsSearch) =>
 
 export const gapQueryOptions = (filters: AnalyticsSearch) =>
 	queryOptions({
-		queryKey: ["analytics", "gap", filters.months, filters.prices],
+		queryKey: [
+			"analytics",
+			"gap",
+			filters.months,
+			filters.prices,
+			filters.year,
+		],
 		queryFn: () => getGapAnalytics({ data: filters }),
 		staleTime: STALE_MS,
 		placeholderData: keepPreviousData,

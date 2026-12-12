@@ -32,6 +32,21 @@ function textValue(value: unknown): string | null {
 
 const WIBOR_HISTORY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * First comparable GUS CPI month. The pre-1995 series was collected with a
+ * different price basket and includes the 1989-90 hyperinflation, so mixing it
+ * with today's y/y readings stretched the chart's Y axis past 1000%. From
+ * 1995-01 the monthly y/y series is comparable with the current one.
+ */
+export const CPI_HISTORY_START = "1995-01";
+
+/** Drop pre-1995 GUS CPI readings (see CPI_HISTORY_START). */
+export function comparableCpiPoints(
+	points: MacroSeriesPoint[],
+): MacroSeriesPoint[] {
+	return points.filter((point) => point.period >= CPI_HISTORY_START);
+}
+
 /** Merge GPW delayed fixings with Finwire's freshest ones (Finwire wins ties). */
 export function mergeWiborPoints(
 	gpwPoints: MacroSeriesPoint[],
@@ -80,6 +95,56 @@ async function readGpwWiborPoints(): Promise<MacroSeriesPoint[]> {
 	} catch {
 		return [];
 	}
+}
+
+/**
+ * NBP reference-rate history from the scraper's shared cache
+ * (`data/cache/nbp-rates.json`). nbp.pl is behind Incapsula and answers plain
+ * HTTP clients with a JS challenge, so the archive cannot be fetched from the
+ * web runtime; the scraper writes it here instead. Optional by design: with no
+ * file the Finwire window (10 years) stays the whole series.
+ *
+ * Expected format:
+ * {
+ *   "updatedAt": "2026-12-12T09:00:00Z",
+ *   "source": "https://nbp.pl/podstawowe-stopy-procentowe-archiwum/",
+ *   "points": [{ "period": "1995-05-05", "value": 27.0 }, ...]
+ * }
+ * `period` is the date the rate took effect (YYYY-MM-DD), `value` the
+ * reference rate in percent. The history is accepted regardless of age (it is
+ * an archive); Finwire wins wherever the two overlap.
+ */
+async function readNbpRatePoints(): Promise<MacroSeriesPoint[]> {
+	try {
+		const path = join(dirname(resolveDatabaseUrl()), "cache", "nbp-rates.json");
+		const payload = JSON.parse(await readFile(path, "utf8")) as {
+			points?: unknown;
+		};
+		if (!Array.isArray(payload.points)) return [];
+		return payload.points.flatMap((row) => {
+			const item = record(row);
+			const period = String(item.period ?? "");
+			const value = numberValue(item.value);
+			return /^\d{4}-\d{2}-\d{2}$/.test(period) && value !== null
+				? [{ period, value }]
+				: [];
+		});
+	} catch {
+		return [];
+	}
+}
+
+/** Merge the NBP archive with Finwire's window (Finwire wins ties). */
+export function mergeReferenceRatePoints(
+	historyPoints: MacroSeriesPoint[],
+	finwirePoints: MacroSeriesPoint[],
+): MacroSeriesPoint[] {
+	const byPeriod = new Map<string, number>();
+	for (const point of historyPoints) byPeriod.set(point.period, point.value);
+	for (const point of finwirePoints) byPeriod.set(point.period, point.value);
+	return [...byPeriod.entries()]
+		.map(([period, value]) => ({ period, value }))
+		.sort((a, b) => a.period.localeCompare(b.period));
 }
 
 function numberValue(value: unknown): number | null {
@@ -384,23 +449,33 @@ async function buildPayload(): Promise<MacroPayload> {
 		optional(
 			"stopa NBP",
 			async () => {
-				const payload = await fetchJson(
-					`${FINWIRE}/v1/series/interest-rate/stopa-referencyjna?days=3650`,
-				);
-				const raw = dataOf(payload).points;
-				const list = Array.isArray(raw) ? raw : [];
-				return list
-					.map((row) => {
-						const item = record(row);
-						return {
-							period: String(item.date ?? "").slice(0, 10),
-							value: numberValue(item.value),
-						};
-					})
-					.filter(
-						(point): point is MacroSeriesPoint =>
-							point.period.length === 10 && point.value !== null,
+				const history = await readNbpRatePoints();
+				let finwire: MacroSeriesPoint[] = [];
+				try {
+					const payload = await fetchJson(
+						`${FINWIRE}/v1/series/interest-rate/stopa-referencyjna?days=3650`,
 					);
+					const raw = dataOf(payload).points;
+					const list = Array.isArray(raw) ? raw : [];
+					finwire = list
+						.map((row) => {
+							const item = record(row);
+							return {
+								period: String(item.date ?? "").slice(0, 10),
+								value: numberValue(item.value),
+							};
+						})
+						.filter(
+							(point): point is MacroSeriesPoint =>
+								point.period.length === 10 && point.value !== null,
+						);
+				} catch (error) {
+					// The cached archive alone is still a useful series.
+					if (history.length === 0) throw error;
+				}
+				const points = mergeReferenceRatePoints(history, finwire);
+				if (points.length === 0) throw new Error("no reference-rate points");
+				return points;
 			},
 			errors,
 		),
@@ -412,18 +487,20 @@ async function buildPayload(): Promise<MacroPayload> {
 				);
 				const entries = dataOf(payload).entries;
 				const list = Array.isArray(entries) ? entries : [];
-				return list
-					.map((row) => {
-						const item = record(row);
-						return {
-							period: String(item.period ?? ""),
-							value: numberValue(item.yoy),
-						};
-					})
-					.filter(
-						(point): point is MacroSeriesPoint =>
-							point.period.length === 7 && point.value !== null,
-					);
+				return comparableCpiPoints(
+					list
+						.map((row) => {
+							const item = record(row);
+							return {
+								period: String(item.period ?? ""),
+								value: numberValue(item.yoy),
+							};
+						})
+						.filter(
+							(point): point is MacroSeriesPoint =>
+								point.period.length === 7 && point.value !== null,
+						),
+				);
 			},
 			errors,
 		),
@@ -827,6 +904,23 @@ async function buildPayload(): Promise<MacroPayload> {
 	};
 }
 
+/** Re-filter CPI in cached snapshots written before the 1995 cutoff existed. */
+function normalizeCachedPayload(payload: MacroPayload): MacroPayload {
+	if (!payload.cpi) return payload;
+	const points = comparableCpiPoints(payload.cpi.points);
+	if (points.length === payload.cpi.points.length) return payload;
+	const latest = points.at(-1) ?? null;
+	return {
+		...payload,
+		cpi: {
+			...payload.cpi,
+			points,
+			latest: latest?.value ?? null,
+			period: latest?.period ?? null,
+		},
+	};
+}
+
 /**
  * Macro indicators change daily at most, so a 6 h file cache plus a 15 min
  * memory cache is enough. A failed upstream call serves the previous snapshot.
@@ -835,7 +929,7 @@ export async function macroPayload(): Promise<MacroPayload> {
 	return cached("macro", CACHE_TTL_MS, async () => {
 		const existing = await readJsonCache<MacroPayload>();
 		if (existing && Date.now() - existing.savedAt < FILE_TTL_MS) {
-			return existing.value;
+			return normalizeCachedPayload(existing.value);
 		}
 		const payload = await buildPayload();
 		const complete =
@@ -850,7 +944,11 @@ export async function macroPayload(): Promise<MacroPayload> {
 			return payload;
 		}
 		if (existing) {
-			return { ...existing.value, stale: true, errors: payload.errors };
+			return {
+				...normalizeCachedPayload(existing.value),
+				stale: true,
+				errors: payload.errors,
+			};
 		}
 		return payload;
 	});

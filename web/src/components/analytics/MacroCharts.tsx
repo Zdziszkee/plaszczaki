@@ -43,7 +43,21 @@ function cutoffPeriod(months: number): string {
 	return cutoff.toISOString().slice(0, 10);
 }
 
-function cutoffMonth(months: number): string {
+/**
+ * "YYYY-MM" cutoff for the last `months` months. Anchored to the series'
+ * newest point when given, so a lagging upstream (e.g. an old bond series)
+ * cannot blank out the 5L/10L scopes and turn their buttons into no-ops.
+ */
+function cutoffMonth(months: number, latestPeriod?: string | null): string {
+	if (months <= 0) return "1900-01-01";
+	if (latestPeriod && latestPeriod.length >= 7) {
+		const year = Number(latestPeriod.slice(0, 4));
+		const month = Number(latestPeriod.slice(5, 7));
+		if (Number.isFinite(year) && month >= 1 && month <= 12) {
+			const date = new Date(Date.UTC(year, month - 1 - (months - 1), 1));
+			return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+		}
+	}
 	return cutoffPeriod(months).slice(0, 7);
 }
 
@@ -279,7 +293,7 @@ function monthlyRates(macro: MacroPayload) {
 
 function rateChart(macro: MacroPayload, months: number) {
 	const { reference } = monthlyRates(macro);
-	const cutoff = cutoffMonth(months);
+	const cutoff = cutoffMonth(months, reference.at(-1)?.month);
 	const rows = reference
 		.filter((row) => row.month >= cutoff)
 		.map((row) => ({
@@ -312,7 +326,7 @@ function rateChart(macro: MacroPayload, months: number) {
 }
 
 function bondChart(points: MacroSeriesPoint[], months: number) {
-	const cutoff = cutoffMonth(months);
+	const cutoff = cutoffMonth(months, points.at(-1)?.period);
 	const rows = points
 		.filter((point) => point.period >= cutoff)
 		.map((point) => ({
@@ -340,11 +354,32 @@ function bondChart(points: MacroSeriesPoint[], months: number) {
 	});
 }
 
-function benchmarkChart(
+export type BenchmarkWindow = {
+	/** First visible day: the scope cutoff, or the overlap start when capped. */
+	start: string;
+	/** Last visible day: end of the WIBOR/POLSTR overlap. */
+	end: string;
+	/** Full shared window, independent of the selected scope. */
+	overlapStart: string;
+	overlapEnd: string;
+	wiborStart: string | null;
+	wiborEnd: string | null;
+	/** True when the selected scope extends outside the shared window. */
+	capped: boolean;
+};
+
+/**
+ * Visible window for the WIBOR/POLSTR chart. Both series are drawn only where
+ * they overlap (a long POLSTR line next to a short WIBOR stub would mislead),
+ * but scopes shorter than that overlap slice it further by their cutoff so
+ * 1M/3M/6M/1R still change the chart. Longer scopes clamp to the overlap and
+ * the card subtitle explains the cap.
+ */
+export function benchmarkWindow(
 	wiborPoints: MacroSeriesPoint[],
 	polstrPoints: MacroSeriesPoint[],
 	months: number,
-) {
+): BenchmarkWindow | null {
 	const cutoff = cutoffPeriod(months);
 	const wiborSorted = [...wiborPoints].sort((a, b) =>
 		a.period.localeCompare(b.period),
@@ -352,23 +387,63 @@ function benchmarkChart(
 	const polstrSorted = [...polstrPoints].sort((a, b) =>
 		a.period.localeCompare(b.period),
 	);
-	// Finwire publishes only recent WIBOR fixings while POLSTR has a long
-	// history. Comparing them outside their overlap would draw a long dashed
-	// POLSTR line next to a short WIBOR stub, so restrict the chart to the
-	// window where both series actually have fixings.
-	const overlapStart = wiborSorted[0]?.period ?? null;
-	const overlapEnd = wiborSorted.at(-1)?.period ?? null;
-	const start =
-		overlapStart !== null && overlapStart > cutoff ? overlapStart : cutoff;
+	const wiborStart = wiborSorted[0]?.period ?? null;
+	const wiborEnd = wiborSorted.at(-1)?.period ?? null;
+	const polstrStart = polstrSorted[0]?.period ?? null;
+	const polstrEnd = polstrSorted.at(-1)?.period ?? null;
+	const overlapStart =
+		wiborStart !== null && polstrStart !== null
+			? wiborStart > polstrStart
+				? wiborStart
+				: polstrStart
+			: (wiborStart ?? polstrStart);
+	const overlapEnd =
+		wiborEnd !== null && polstrEnd !== null
+			? wiborEnd < polstrEnd
+				? wiborEnd
+				: polstrEnd
+			: (wiborEnd ?? polstrEnd);
+	if (
+		overlapStart === null ||
+		overlapEnd === null ||
+		overlapStart > overlapEnd
+	) {
+		return null;
+	}
+	const requestedStart = overlapStart > cutoff ? overlapStart : cutoff;
+	// Stale fixings: a short scope can start after the last shared day. Showing
+	// the tail of the overlap beats an empty chart.
+	const start = requestedStart > overlapEnd ? overlapStart : requestedStart;
+	return {
+		start,
+		end: overlapEnd,
+		overlapStart,
+		overlapEnd,
+		wiborStart,
+		wiborEnd,
+		capped: requestedStart !== start || cutoff < overlapStart,
+	};
+}
+
+function benchmarkChart(
+	wiborPoints: MacroSeriesPoint[],
+	polstrPoints: MacroSeriesPoint[],
+	months: number,
+) {
+	const window = benchmarkWindow(wiborPoints, polstrPoints, months);
+	if (!window) return null;
+	const wiborSorted = [...wiborPoints].sort((a, b) =>
+		a.period.localeCompare(b.period),
+	);
+	const polstrSorted = [...polstrPoints].sort((a, b) =>
+		a.period.localeCompare(b.period),
+	);
+	const { start, end, overlapStart, overlapEnd } = window;
 	const wibor = wiborSorted.filter(
-		(point) =>
-			point.period >= start &&
-			(overlapEnd === null || point.period <= overlapEnd),
+		(point) => point.period >= start && point.period <= end,
 	);
 	const polstr = polstrSorted.filter(
-		(point) =>
-			point.period >= start &&
-			(overlapEnd === null || point.period <= overlapEnd),
+		(point) => point.period >= start && point.period <= end,
 	);
 
 	const wiborByDate = new Map(
@@ -402,52 +477,49 @@ function benchmarkChart(
 		return value === undefined ? [] : [{ x: timeMs(date), value, label: date }];
 	});
 
-	// Fixed Y domain from the full merged WIBOR+POLSTR overlap (never the
-	// scope slice): every WIBOR fixing, POLSTR fixings inside the overlap,
-	// plus the POLSTR value carried into the overlap start by the fill above.
-	const overlapValues: number[] = wiborSorted.map((point) => point.value);
-	if (overlapStart !== null) {
-		let carried: number | null = null;
-		for (const point of polstrSorted) {
-			if (point.period < overlapStart) carried = point.value;
-			if (
-				point.period >= overlapStart &&
-				(overlapEnd === null || point.period <= overlapEnd)
-			) {
-				overlapValues.push(point.value);
-			}
+	// Fixed Y domain from the full WIBOR+POLSTR overlap (never the scope
+	// slice): WIBOR fixings inside the overlap, POLSTR fixings inside it, plus
+	// the POLSTR value carried into the overlap start by the fill above.
+	const overlapValues: number[] = wiborSorted
+		.filter(
+			(point) => point.period >= overlapStart && point.period <= overlapEnd,
+		)
+		.map((point) => point.value);
+	let carried: number | null = null;
+	for (const point of polstrSorted) {
+		if (point.period < overlapStart) carried = point.value;
+		if (point.period >= overlapStart && point.period <= overlapEnd) {
+			overlapValues.push(point.value);
 		}
-		if (carried !== null) overlapValues.push(carried);
-	} else {
-		for (const point of polstrSorted) overlapValues.push(point.value);
 	}
+	if (carried !== null) overlapValues.push(carried);
 
-	const windowStart = timeMs(start);
-	const windowEnd = timeMs(overlapEnd ?? polstrSorted.at(-1)?.period ?? start);
-
-	return defineChart({
-		marks: [
-			lineY(polstrRows, {
-				x: "x",
-				y: "value",
-				stroke: CHART_COLORS[0],
-				strokeWidth: 2,
-				strokeDasharray: "4 3",
-			}),
-			lineY(wiborRows, {
-				x: "x",
-				y: "value",
-				stroke: CHART_COLORS[3],
-				strokeWidth: 2.5,
-				points: true,
-			}),
-		],
-		scales: {
-			x: dailyTimeAxis(windowStart, windowEnd),
-			y: fixedPercentAxis(overlapValues),
-		},
-		tooltip: timeTooltip,
-	});
+	return {
+		window,
+		definition: defineChart({
+			marks: [
+				lineY(polstrRows, {
+					x: "x",
+					y: "value",
+					stroke: CHART_COLORS[0],
+					strokeWidth: 2,
+					strokeDasharray: "4 3",
+				}),
+				lineY(wiborRows, {
+					x: "x",
+					y: "value",
+					stroke: CHART_COLORS[3],
+					strokeWidth: 2.5,
+					points: true,
+				}),
+			],
+			scales: {
+				x: dailyTimeAxis(timeMs(start), timeMs(end)),
+				y: fixedPercentAxis(overlapValues),
+			},
+			tooltip: timeTooltip,
+		}),
+	};
 }
 
 function realRateChart(
@@ -460,7 +532,7 @@ function realRateChart(
 		value: point.value,
 		label: monthLabel(point.period.slice(0, 7)),
 	}));
-	const cutoff = cutoffMonth(months);
+	const cutoff = cutoffMonth(months, fullPoints.at(-1)?.period);
 	const start =
 		months <= 0
 			? (rows[0]?.x ?? timeMs(fullPoints[0]?.period ?? cutoff))
@@ -492,7 +564,7 @@ function realRateChart(
 }
 
 function cpiChart(points: MacroSeriesPoint[], months: number) {
-	const cutoff = cutoffMonth(months);
+	const cutoff = cutoffMonth(months, points.at(-1)?.period);
 	const rows = points
 		.filter((point) => point.period >= cutoff)
 		.map((point) => ({
@@ -537,8 +609,9 @@ function realRateSeries(
 		.map((point) => ({ month: point.period.slice(0, 7), value: point.value }))
 		.sort((a, b) => a.month.localeCompare(b.month));
 	const cpi = new Map(cpiPoints.map((point) => [point.period, point.value]));
-	const cutoff = cutoffMonth(months);
-	const monthsList = [...cpi.keys()].filter((month) => month >= cutoff).sort();
+	const cpiMonths = [...cpi.keys()].sort();
+	const cutoff = cutoffMonth(months, cpiMonths.at(-1));
+	const monthsList = cpiMonths.filter((month) => month >= cutoff);
 	const result: MacroSeriesPoint[] = [];
 	let index = 0;
 	let current: number | null = null;
@@ -736,7 +809,7 @@ export default function MacroCharts({
 		() => (macro?.cpi ? cpiChart(macro.cpi.points, cpiScope) : null),
 		[macro, cpiScope],
 	);
-	const wiborDefinition = useMemo(
+	const wiborChart = useMemo(
 		() =>
 			macro?.wibor || macro?.polstr
 				? benchmarkChart(
@@ -747,6 +820,8 @@ export default function MacroCharts({
 				: null,
 		[macro, wiborScope],
 	);
+	const wiborDefinition = wiborChart?.definition ?? null;
+	const wiborWindow = wiborChart?.window ?? null;
 	const realRatePoints = useMemo(
 		() =>
 			realRateSeries(
@@ -868,7 +943,7 @@ export default function MacroCharts({
 				title="WIBOR 3M i POLSTR (ostatnie fixingi)"
 				subtitle={
 					macro?.wibor?.latest !== null && macro?.wibor?.latest !== undefined
-						? `WIBOR 3M ${percent(macro.wibor.latest, 2)} · POLSTR 3M ${percent(macro.polstr?.threeMonth ?? null, 2)} (${macro.polstr?.date ?? macro.wibor.date ?? "—"}) · wspólny zakres od ${macro.wibor.points[0]?.period ?? "—"} do ${macro.wibor.points.at(-1)?.period ?? "—"}`
+						? `WIBOR 3M ${percent(macro.wibor.latest, 2)} · POLSTR 3M ${percent(macro.polstr?.threeMonth ?? null, 2)} (${macro.polstr?.date ?? macro.wibor.date ?? "—"}) · dane WIBOR od ${wiborWindow?.wiborStart ?? "—"} do ${wiborWindow?.wiborEnd ?? "—"}${wiborWindow?.capped ? " · zakres ograniczony do wspólnych danych WIBOR/POLSTR" : ""}`
 						: "WIBOR i POLSTR: ostatnie fixingi GPW Benchmark"
 				}
 				hidden={!macro?.wibor && !macro?.polstr}
@@ -991,8 +1066,8 @@ export default function MacroCharts({
 				title="Inflacja CPI rok do roku"
 				subtitle={
 					cpi !== null
-						? `Ostatni odczyt ${percent(cpi)} (${macro?.cpi?.period ?? "—"})`
-						: "GUS, miesięcznie"
+						? `Ostatni odczyt ${percent(cpi)} (${macro?.cpi?.period ?? "—"}) · GUS, od 1995`
+						: "GUS, miesięcznie · od 1995"
 				}
 				interpretation="Inflacja zjada realną wartość czynszu i raty. Wysoka inflacja przy niskich stopach oznacza ujemne realne oprocentowanie i skłania kapitał do ucieczki w nieruchomości."
 				table={{

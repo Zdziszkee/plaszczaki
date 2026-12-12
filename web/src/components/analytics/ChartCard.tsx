@@ -1,5 +1,6 @@
 import { InfoIcon } from "lucide-react";
 import type * as React from "react";
+import { NativeSelect } from "#/components/alerts/native-select";
 import { Badge } from "#/components/ui/badge";
 import {
 	Card,
@@ -160,5 +161,36 @@ export function ChartEmpty({ message }: { message: string }) {
 		<div className="flex h-[260px] items-center justify-center rounded-md border border-dashed text-center text-xs text-muted-foreground">
 			{message}
 		</div>
+	);
+}
+
+/** Year picker for cross-section charts: ``null`` means every year. */
+export function ChartYearSelect({
+	value,
+	years,
+	onChange,
+}: {
+	value: number | null;
+	years: number[];
+	onChange: (year: number | null) => void;
+}) {
+	const sorted = [...new Set(years)].sort((a, b) => b - a);
+	return (
+		<NativeSelect
+			aria-label="Rok danych"
+			className="h-7 w-auto text-xs"
+			value={value === null ? "" : String(value)}
+			onChange={(event) => {
+				const next = event.target.value;
+				onChange(next ? Number(next) : null);
+			}}
+		>
+			<option value="">Wszystkie lata</option>
+			{sorted.map((year) => (
+				<option key={year} value={year}>
+					{year}
+				</option>
+			))}
+		</NativeSelect>
 	);
 }

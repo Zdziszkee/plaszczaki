@@ -5,7 +5,10 @@ import {
 	useNavigate,
 } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import AnalyticsFilters from "#/components/analytics/AnalyticsFilters";
+import {
+	OffersFilters,
+	RcnFilters,
+} from "#/components/analytics/AnalyticsFilters";
 import KpiStrip from "#/components/analytics/KpiStrip";
 import MacroCharts from "#/components/analytics/MacroCharts";
 import OfferCharts from "#/components/analytics/OfferCharts";
@@ -63,17 +66,28 @@ export const Route = createFileRoute("/analizy")({
 function Section({
 	title,
 	description,
+	controls,
 	children,
 }: {
 	title: string;
 	description: string;
+	controls?: React.ReactNode;
 	children: React.ReactNode;
 }) {
 	return (
 		<section className="flex flex-col gap-4">
-			<div className="flex flex-col gap-1">
-				<h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-				<p className="max-w-3xl text-sm text-muted-foreground">{description}</p>
+			<div className="flex flex-col gap-3">
+				<div className="flex flex-col gap-1">
+					<h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+					<p className="max-w-3xl text-sm text-muted-foreground">
+						{description}
+					</p>
+				</div>
+				{controls ? (
+					<div className="rounded-xl border bg-card/80 p-4 shadow-sm backdrop-blur">
+						{controls}
+					</div>
+				) : null}
 			</div>
 			<div className="grid gap-4 xl:grid-cols-2">{children}</div>
 		</section>
@@ -136,10 +150,6 @@ function AnalyticsPage() {
 		});
 	};
 
-	const onReset = () => {
-		void navigate({ search: { ...DEFAULT_ANALYTICS_SEARCH }, replace: false });
-	};
-
 	const coverage = rcn.coverage.filter((row) => row.status === "ok");
 	const lastImport = coverage
 		.map((row) => row.finishedAt)
@@ -170,15 +180,6 @@ function AnalyticsPage() {
 				</p>
 			</header>
 
-			<AnalyticsFilters
-				filters={filters}
-				cities={cities}
-				offerTotal={offers.total}
-				rcnTotal={rcn.total}
-				onChange={onChange}
-				onReset={onReset}
-			/>
-
 			{offersQuery.isError ? (
 				<p className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
 					Nie udało się policzyć analiz ofert: {offersQuery.error.message}
@@ -196,6 +197,14 @@ function AnalyticsPage() {
 			<Section
 				title="Rynek ofert"
 				description="Nasze ogłoszenia: mieszkania, domy, działki, lokale i garaże — sprzedaż, najem, aukcje i dzierżawa. Każdy wykres ma własny zakres liczony od daty publikacji oferty; im dłuższy zakres, tym większa próba i stabilniejsza mediana."
+				controls={
+					<OffersFilters
+						filters={filters}
+						cities={cities}
+						total={offers.total}
+						onChange={onChange}
+					/>
+				}
 			>
 				{offersQuery.isPending ? (
 					<ChartsSkeleton count={4} />
@@ -207,6 +216,14 @@ function AnalyticsPage() {
 			<Section
 				title="Rynek transakcyjny (RCN)"
 				description="Akty notarialne z Rejestru Cen Nieruchomości dla Małopolski. To ceny faktycznie zapłacone — twardsze niż oferty, ale publikowane z opóźnieniem, więc ostatni miesiąc i kwartał mogą być niepełne."
+				controls={
+					<RcnFilters
+						filters={filters}
+						cities={rcn.cities.map((city) => city.name)}
+						total={rcn.total}
+						onChange={onChange}
+					/>
+				}
 			>
 				{rcnQuery.isPending ? (
 					<ChartsSkeleton count={4} />
@@ -223,7 +240,9 @@ function AnalyticsPage() {
 			</Section>
 
 			<footer className="flex flex-col gap-2 border-t pt-4 text-xs text-muted-foreground">
-				<p>Zakres ofert: sprzedaż i najem mieszkań, filtry jak wyżej.</p>
+				<p>
+					Zakres ofert: sprzedaż i najem mieszkań, filtry w sekcjach powyżej.
+				</p>
 				<p>{RCN_ATTRIBUTION}.</p>
 				<p>{MACRO_ATTRIBUTION}</p>
 			</footer>

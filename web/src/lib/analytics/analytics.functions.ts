@@ -36,7 +36,11 @@ export const getGapAnalytics = createServerFn({ method: "GET" })
 	.handler(async ({ data }): Promise<GapPayload> => {
 		const filters: AnalyticsSearch = data;
 		return cached(
-			cacheKey("gap", { months: filters.months, prices: filters.prices }),
+			cacheKey("gap", {
+				months: filters.months,
+				prices: filters.prices,
+				year: filters.year,
+			}),
 			TTL_MS,
 			() => gapPayload(filters),
 		);

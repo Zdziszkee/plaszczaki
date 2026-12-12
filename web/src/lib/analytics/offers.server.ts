@@ -120,12 +120,22 @@ function yearElevatorKey(nowMs: number): SQL {
 }
 
 /**
- * Lookback window for filters.months; 0 ("Max") adds no condition, keeping
- * the unscoped payload byte-identical to the pre-window behavior.
- * monthsCutoffIso is day-granular, so convert its YYYY-MM-DD to epoch ms to
- * compare against the timestamp_ms columns.
+ * Time window for the effective publication timestamp. A calendar year
+ * ([Jan 1, next Jan 1), i.e. exactly the year's 12 months) takes precedence
+ * over the rolling `months` lookback and ignores it. Without a year, months
+ * 0 ("Max") adds no condition, keeping the unscoped payload byte-identical
+ * to the pre-window behavior. monthsCutoffIso is day-granular, so convert
+ * its YYYY-MM-DD to epoch ms to compare against the timestamp_ms columns.
  */
 function timeWindowCondition(filters: AnalyticsSearch, nowMs: number): SQL[] {
+	if (filters.year) {
+		const startMs = Date.UTC(filters.year, 0, 1);
+		const endMs = Date.UTC(filters.year + 1, 0, 1);
+		return [
+			sql`${effectiveListingTimeSql(nowMs)} >= ${startMs}`,
+			sql`${effectiveListingTimeSql(nowMs)} < ${endMs}`,
+		];
+	}
 	if (!filters.months) return [];
 	const cutoffMs = Date.parse(
 		`${monthsCutoffIso(filters.months)}T00:00:00.000Z`,
@@ -210,6 +220,12 @@ async function offersPayloadDeduped(
 	const OFFERS_FROM = sql`${listing} inner join ${sql.identifier(representatives)} as reps on reps.id = ${listing.id} inner join ${sourceCatalog} on ${sourceCatalog.id} = ${listing.sourceId}`;
 	const nowMs = Date.now();
 	const where = and(...baseConditions(filters, nowMs)) as SQL;
+	// Year picker source: the same offer/property/city/market filters but with
+	// the time window removed, so selecting a year does not collapse the list
+	// to that one year (the UI could never switch back otherwise).
+	const yearsWhere = and(
+		...baseConditions({ ...filters, year: undefined, months: 0 }, nowMs),
+	) as SQL;
 	const cityListWhere = and(
 		...baseConditions({ ...filters, city: undefined, rooms: undefined }, nowMs),
 		isNotNull(listing.city),
@@ -244,6 +260,7 @@ async function offersPayloadDeduped(
 
 	const [
 		total,
+		yearsRows,
 		cityRows,
 		cityMedians,
 		histogramPayload,
@@ -260,6 +277,13 @@ async function offersPayloadDeduped(
 		coverage,
 	] = await Promise.all([
 		scalarCount(OFFERS_FROM, where),
+		db.all(sql`
+			select distinct
+				cast(strftime('%Y', (${effectiveListingTimeSql(nowMs)}) / 1000, 'unixepoch') as integer) as year
+			from ${OFFERS_FROM}
+			where ${yearsWhere}
+			order by year desc
+		`),
 		db.all(sql`
 			select key, label, total from (
 				select key, label,
@@ -445,6 +469,10 @@ async function offersPayloadDeduped(
 		offerType: filters.offerType,
 		prices: filters.prices,
 		total,
+		years: (yearsRows as unknown as Record<string, unknown>[])
+			.map((row) => toNumber(row.year))
+			.filter((year) => year > 0)
+			.sort((a, b) => b - a),
 		cities: (cityRows as unknown as Record<string, unknown>[])
 			.map((row) => ({
 				name: String(row.label ?? ""),

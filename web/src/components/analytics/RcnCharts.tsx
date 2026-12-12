@@ -17,6 +17,7 @@ import ChartCard, {
 	ChartEmpty,
 	ChartScope,
 	type ChartScopeValue,
+	ChartYearSelect,
 } from "#/components/analytics/ChartCard";
 import { Button } from "#/components/ui/button";
 import {
@@ -669,43 +670,31 @@ export default function RcnCharts({
 	const [volumeScope, setVolumeScope] = useState<number>(12);
 	const [plotScope, setPlotScope] = useState<number>(120);
 	const [yoyScope, setYoyScope] = useState<number>(12);
-	// Cross-section cards aggregate over the payload window, so they cannot
-	// be sliced client-side: a non-Max scope refetches the RCN payload for
-	// that window and reads only its own slice. Max (0) reuses the main
-	// payload and fetches nothing. Queries sharing filters+months dedupe
-	// into one cache entry in TanStack Query.
-	const [roomsScope, setRoomsScope] = useState<ChartScopeValue>(0);
-	const [areaScope, setAreaScope] = useState<ChartScopeValue>(0);
-	const [countiesScope, setCountiesScope] = useState<ChartScopeValue>(0);
-	const [histogramScope, setHistogramScope] = useState<ChartScopeValue>(0);
+	// Cross-section cards aggregate over the whole payload window, so they
+	// cannot be sliced client-side: picking a year refetches the RCN payload
+	// for that calendar year and reads only its own slice. "All years" (null)
+	// reuses the main payload and fetches nothing. Queries sharing
+	// filters+year dedupe into one cache entry in TanStack Query.
+	const [roomsYear, setRoomsYear] = useState<number | null>(null);
+	const [areaYear, setAreaYear] = useState<number | null>(null);
+	const [countiesYear, setCountiesYear] = useState<number | null>(null);
+	const [histogramYear, setHistogramYear] = useState<number | null>(null);
 	const [gapScope, setGapScope] = useState<ChartScopeValue>(12);
 	const roomsQuery = useQuery({
-		...rcnQueryOptions({
-			...filters,
-			months: roomsScope as AnalyticsSearch["months"],
-		}),
-		enabled: roomsScope !== 0,
+		...rcnQueryOptions({ ...filters, year: roomsYear ?? undefined }),
+		enabled: roomsYear !== null,
 	});
 	const areaQuery = useQuery({
-		...rcnQueryOptions({
-			...filters,
-			months: areaScope as AnalyticsSearch["months"],
-		}),
-		enabled: areaScope !== 0,
+		...rcnQueryOptions({ ...filters, year: areaYear ?? undefined }),
+		enabled: areaYear !== null,
 	});
 	const countiesQuery = useQuery({
-		...rcnQueryOptions({
-			...filters,
-			months: countiesScope as AnalyticsSearch["months"],
-		}),
-		enabled: countiesScope !== 0,
+		...rcnQueryOptions({ ...filters, year: countiesYear ?? undefined }),
+		enabled: countiesYear !== null,
 	});
 	const histogramQuery = useQuery({
-		...rcnQueryOptions({
-			...filters,
-			months: histogramScope as AnalyticsSearch["months"],
-		}),
-		enabled: histogramScope !== 0,
+		...rcnQueryOptions({ ...filters, year: histogramYear ?? undefined }),
+		enabled: histogramYear !== null,
 	});
 	const gapQuery = useQuery(
 		gapQueryOptions({
@@ -714,21 +703,21 @@ export default function RcnCharts({
 		}),
 	);
 	const roomsRows =
-		roomsScope !== 0 && roomsQuery.data ? roomsQuery.data.rooms : data.rooms;
+		roomsYear !== null && roomsQuery.data ? roomsQuery.data.rooms : data.rooms;
 	const areaRows =
-		areaScope !== 0 && areaQuery.data
+		areaYear !== null && areaQuery.data
 			? areaQuery.data.areaBuckets
 			: data.areaBuckets;
 	const countiesRows =
-		countiesScope !== 0 && countiesQuery.data
+		countiesYear !== null && countiesQuery.data
 			? countiesQuery.data.counties
 			: data.counties;
 	const effectiveHistogram =
-		histogramScope !== 0 && histogramQuery.data
+		histogramYear !== null && histogramQuery.data
 			? histogramQuery.data.histogram
 			: data.histogram;
 	const effectiveHistogramTotal =
-		histogramScope !== 0 && histogramQuery.data
+		histogramYear !== null && histogramQuery.data
 			? histogramQuery.data.histogramTotal
 			: data.histogramTotal;
 	const effectiveGap = gapQuery.data ?? gap;
@@ -744,6 +733,9 @@ export default function RcnCharts({
 		() => sliceMonthly(data.volume, volumeScope),
 		[data.volume, volumeScope],
 	);
+	// Max shows every recorded month, so the subtitle names the actual span.
+	const volumeFirstYear = data.volume.at(0)?.key.slice(0, 4);
+	const volumeLastYear = data.volume.at(-1)?.key.slice(0, 4);
 	const plotRows = useMemo(
 		() => sliceQuarterly(data.plotQuarterly, plotScope),
 		[data.plotQuarterly, plotScope],
@@ -908,7 +900,7 @@ export default function RcnCharts({
 			<ChartCard
 				title="Mediana zł/m² według liczby pokoi"
 				subtitle="Akty notarialne"
-				hidden={roomsRows.length === 0}
+				hidden={data.rooms.length === 0}
 				interpretation="Cena metra spada z liczbą pokoi, ale cena całkowita rośnie. To tłumaczy, dlaczego duże mieszkania są relatywnie tańsze za metr, a jednocześnie trudniejsze do sfinansowania."
 				table={{
 					columns: ["Pokoje", "Akty", "Mediana"],
@@ -919,21 +911,26 @@ export default function RcnCharts({
 					]),
 				}}
 			>
-				<ChartScope
-					value={roomsScope}
-					onChange={(value) => setRoomsScope(value)}
+				<ChartYearSelect
+					value={roomsYear}
+					years={data.years}
+					onChange={setRoomsYear}
 				/>
-				<Chart
-					definition={roomsDefinition}
-					height={HEIGHT}
-					ariaLabel="Mediana ceny transakcyjnej za metr według liczby pokoi"
-				/>
+				{roomsRows.length > 0 ? (
+					<Chart
+						definition={roomsDefinition}
+						height={HEIGHT}
+						ariaLabel="Mediana ceny transakcyjnej za metr według liczby pokoi"
+					/>
+				) : (
+					<ChartEmpty message="Brak transakcji w wybranym roku." />
+				)}
 			</ChartCard>
 
 			<ChartCard
 				title="Mediana zł/m² według powierzchni"
 				subtitle="Akty notarialne · przedziały metrażu"
-				hidden={areaRows.length === 0}
+				hidden={data.areaBuckets.length === 0}
 				interpretation="Mniejsze lokale mają zwykle wyższą cenę za metr, bo płaci się za lokalizację i sprawność, a nie tylko za powierzchnię. Duże mieszkania są tańsze jednostkowo, ale droższe łącznie."
 				table={{
 					columns: ["Powierzchnia", "Akty", "Mediana"],
@@ -944,15 +941,20 @@ export default function RcnCharts({
 					]),
 				}}
 			>
-				<ChartScope
-					value={areaScope}
-					onChange={(value) => setAreaScope(value)}
+				<ChartYearSelect
+					value={areaYear}
+					years={data.years}
+					onChange={setAreaYear}
 				/>
-				<Chart
-					definition={areaDefinition}
-					height={HEIGHT}
-					ariaLabel="Mediana ceny transakcyjnej za metr według przedziału powierzchni"
-				/>
+				{areaRows.length > 0 ? (
+					<Chart
+						definition={areaDefinition}
+						height={HEIGHT}
+						ariaLabel="Mediana ceny transakcyjnej za metr według przedziału powierzchni"
+					/>
+				) : (
+					<ChartEmpty message="Brak transakcji w wybranym roku." />
+				)}
 			</ChartCard>
 
 			<ChartCard
@@ -1038,7 +1040,7 @@ export default function RcnCharts({
 
 			<ChartCard
 				title="Liczba transakcji według typu nieruchomości"
-				subtitle="Miesięcznie · każda transakcja liczona raz, według typu głównego (mieszkanie, działka, budynek, lokal)"
+				subtitle={`Miesięcznie · każda transakcja liczona raz, według typu głównego (mieszkanie, działka, budynek, lokal) · Max: wszystkie zarejestrowane lata${volumeFirstYear && volumeLastYear ? ` (${volumeFirstYear}–${volumeLastYear})` : ""}`}
 				interpretation="Wolumen pokazuje płynność rynku i wiarygodność mediany. Spadek liczby transakcji przy rosnących cenach oznacza rynek sprzedającego z ograniczoną podażą."
 				table={{
 					columns: ["Miesiąc", "Mieszkania", "Działki", "Budynki", "Lokale"],
@@ -1086,9 +1088,10 @@ export default function RcnCharts({
 					rows: histogramRows,
 				}}
 			>
-				<ChartScope
-					value={histogramScope}
-					onChange={(value) => setHistogramScope(value)}
+				<ChartYearSelect
+					value={histogramYear}
+					years={data.years}
+					onChange={setHistogramYear}
 				/>
 				<div className="flex gap-2">
 					<Button
@@ -1134,9 +1137,10 @@ export default function RcnCharts({
 					]),
 				}}
 			>
-				<ChartScope
-					value={countiesScope}
-					onChange={(value) => setCountiesScope(value)}
+				<ChartYearSelect
+					value={countiesYear}
+					years={data.years}
+					onChange={setCountiesYear}
 				/>
 				{countiesRows.length > 0 ? (
 					<Chart

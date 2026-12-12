@@ -67,7 +67,9 @@ export async function gapPayload(
 			isNotNull(analyticsRcnPoint.city),
 			isNotNull(analyticsRcnPoint.pricePerM2Pln),
 			sql`trim(${analyticsRcnPoint.city}) <> ''`,
-			sql`${analyticsRcnPoint.documentDate} >= ${monthsCutoffIso(filters.months)}`,
+			filters.year
+				? sql`${analyticsRcnPoint.documentDate} between ${`${filters.year}-01-01`} and ${`${filters.year}-12-31`}`
+				: sql`${analyticsRcnPoint.documentDate} >= ${monthsCutoffIso(filters.months)}`,
 		) as SQL;
 
 		const [offers, rcn, labelRows] = await Promise.all([

@@ -48,6 +48,7 @@ export function parseAnalyticsSearch(
 	const city = text(search.city);
 	const rooms = text(search.rooms);
 	const market = text(search.market);
+	const year = Number(text(search.year));
 	const rcnKind = text(search.rcnKind);
 	const rcnMarket = text(search.rcnMarket);
 	const months = text(search.months);
@@ -71,6 +72,8 @@ export function parseAnalyticsSearch(
 			market && MARKET_SET.has(market)
 				? (market as AnalyticsMarket)
 				: undefined,
+		year:
+			Number.isInteger(year) && year >= 2000 && year <= 2100 ? year : undefined,
 		rcnKind:
 			rcnKind && RCN_KIND_SET.has(rcnKind)
 				? (rcnKind as AnalyticsRcnKind)
@@ -109,6 +112,7 @@ export function analyticsSearchParams(
 	if (filters.city) params.set("city", filters.city);
 	if (filters.rooms) params.set("rooms", filters.rooms);
 	if (filters.market) params.set("market", filters.market);
+	if (filters.year) params.set("year", String(filters.year));
 	if (filters.rcnKind !== DEFAULT_ANALYTICS_SEARCH.rcnKind) {
 		params.set("rcnKind", filters.rcnKind);
 	}

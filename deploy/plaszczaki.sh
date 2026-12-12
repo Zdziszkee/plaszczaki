@@ -204,7 +204,7 @@ start_services() {
 	log "enabling $ALERTS_TIMER (alert rules and email delivery)"
 	systemctl --user enable --now "$ALERTS_TIMER"
 
-	log "enabling $WIBOR_TIMER (GPW WIBOR fixing history)"
+	log "enabling $WIBOR_TIMER (market history: GPW WIBOR, NBP rates)"
 	systemctl --user enable --now "$WIBOR_TIMER"
 }
 

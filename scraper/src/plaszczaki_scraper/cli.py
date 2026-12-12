@@ -357,6 +357,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     postprocess.add_argument("--dry-run", action="store_true")
 
+    subparsers.add_parser(
+        "market-history",
+        help="fetch GPW WIBOR fixings and NBP rate archive into the shared cache",
+    )
+
     audit = subparsers.add_parser("audit", help="check robots.txt for all source URLs")
     audit.add_argument("--limit", type=int)
     audit.add_argument("--rps", type=float, default=1.0)
@@ -364,6 +369,10 @@ def _parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "wibor-history",
         help="fetch GPW Benchmark WIBOR delayed fixings (stealth browser) into the shared cache",
+    )
+    subparsers.add_parser(
+        "nbp-rates",
+        help="fetch the NBP reference rate archive (stealth browser) into the shared cache",
     )
 
     field_audit = subparsers.add_parser(
@@ -618,6 +627,10 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_audit(args)
         if args.command == "wibor-history":
             return _cmd_wibor_history(args)
+        if args.command == "nbp-rates":
+            return _cmd_nbp_rates(args)
+        if args.command == "market-history":
+            return _cmd_market_history(args)
         if args.command == "field-audit":
             return _cmd_field_audit(args)
         if args.command == "backfill-attributes":
@@ -1508,6 +1521,29 @@ def _cmd_wibor_history(args: argparse.Namespace) -> int:
 
     path = run_wibor_history()
     print(f"wibor-history: wrote {path}")
+    return 0
+
+
+def _cmd_market_history(args: argparse.Namespace) -> int:
+    from plaszczaki_scraper.nbp_rates import run_nbp_rates
+    from plaszczaki_scraper.wibor import run_wibor_history
+
+    failures = 0
+    for label, run in (("wibor-history", run_wibor_history), ("nbp-rates", run_nbp_rates)):
+        try:
+            path = run()
+            print(f"{label}: wrote {path}")
+        except Exception as exc:  # one source must not block the other
+            failures += 1
+            print(f"{label}: failed: {exc}", file=sys.stderr)
+    return 1 if failures else 0
+
+
+def _cmd_nbp_rates(args: argparse.Namespace) -> int:
+    from plaszczaki_scraper.nbp_rates import run_nbp_rates
+
+    path = run_nbp_rates()
+    print(f"nbp-rates: wrote {path}")
     return 0
 
 

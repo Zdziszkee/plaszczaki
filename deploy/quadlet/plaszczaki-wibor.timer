@@ -1,5 +1,5 @@
 [Unit]
-Description=plaszczaki GPW WIBOR fixing history fetch (daily)
+Description=plaszczaki market history fetch (daily)
 
 [Timer]
 OnCalendar=*-*-* 04:15

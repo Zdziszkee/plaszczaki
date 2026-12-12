@@ -6,7 +6,6 @@ import {
 	dot,
 	group,
 	linearRegressionY,
-	lineY,
 } from "@tanstack/charts";
 import { Chart } from "@tanstack/charts/react";
 import { scaleBand } from "@tanstack/charts/scales/band";
@@ -18,6 +17,7 @@ import ChartCard, {
 	ChartEmpty,
 	ChartScope,
 	type ChartScopeValue,
+	ChartYearSelect,
 } from "#/components/analytics/ChartCard";
 import {
 	CHART_COLORS,
@@ -46,6 +46,57 @@ function elevatorLabel(elevator: boolean | null): string {
 		: elevator === false
 			? "bez windy"
 			: "brak danych";
+}
+
+const ELEVATOR_SERIES = ["z windą", "bez windy", "brak danych"] as const;
+const ELEVATOR_COLORS = [
+	CHART_COLORS[0],
+	CHART_COLORS[2],
+	CHART_COLORS[4],
+] as const;
+/** Below this many offers a year×elevator median is noise, not a market signal. */
+const ELEVATOR_MIN_COUNT = 20;
+
+/**
+ * 1st-99th percentile window for the scatter. The sample contains luxury
+ * outliers (huge area, extreme zł/m²) that would otherwise squeeze the whole
+ * cloud into one corner of a [0, max] axis. Clamping the visible domain keeps
+ * the chart readable, and computing it from the full Max sample keeps the
+ * domain fixed when a year is selected.
+ */
+function percentile(sorted: readonly number[], fraction: number): number {
+	if (sorted.length === 0) return 0;
+	const index = (sorted.length - 1) * fraction;
+	const lower = Math.floor(index);
+	const upper = Math.ceil(index);
+	const weight = index - lower;
+	return sorted[lower] + (sorted[upper] - sorted[lower]) * weight;
+}
+
+function percentileDomain(values: readonly number[]): [number, number] {
+	const sorted = values
+		.filter((value) => Number.isFinite(value))
+		.sort((a, b) => a - b);
+	if (sorted.length === 0) return [0, 1];
+	const low = percentile(sorted, 0.01);
+	const high = percentile(sorted, 0.99);
+	return high > low ? [low, high] : [0, sorted[sorted.length - 1] || 1];
+}
+
+/** Year×elevator cells worth plotting: stable sample, chronological order. */
+function keptYearElevatorRows(rows: OffersPayload["byYearElevator"]) {
+	return [...rows]
+		.filter((row) => row.count >= ELEVATOR_MIN_COUNT)
+		.sort(
+			(a, b) =>
+				a.year - b.year ||
+				ELEVATOR_SERIES.indexOf(
+					elevatorLabel(a.elevator) as (typeof ELEVATOR_SERIES)[number],
+				) -
+					ELEVATOR_SERIES.indexOf(
+						elevatorLabel(b.elevator) as (typeof ELEVATOR_SERIES)[number],
+					),
+		);
 }
 
 function cityChart(rows: MedianPoint[], maxMedianFull: number) {
@@ -159,8 +210,8 @@ function histogramChart(
 
 function scatterChart(
 	rows: { area: number; pricePerM2: number }[],
-	maxAreaFull: number,
-	maxPricePerM2Full: number,
+	areaDomain: [number, number],
+	priceDomain: [number, number],
 ) {
 	const data = rows.map((row, index) => ({ ...row, id: index }));
 	return defineChart({
@@ -182,10 +233,11 @@ function scatterChart(
 			}),
 		],
 		scales: {
-			// Fixed from the fallback (Max) scatter sample so both axes stay
-			// put when a shorter scope is selected.
+			// Fixed 1st-99th percentile window from the fallback (Max) sample
+			// so both axes stay put when a year is selected. Outlier dots are
+			// clipped by the plot box instead of flattening the whole cloud.
 			x: {
-				scale: scaleLinear().domain([0, maxAreaFull || 1]),
+				scale: scaleLinear().domain(areaDomain),
 				nice: false,
 				axis: {
 					label: "metraż (m²)",
@@ -193,7 +245,7 @@ function scatterChart(
 				},
 			},
 			y: {
-				scale: scaleLinear().domain([0, maxPricePerM2Full || 1]),
+				scale: scaleLinear().domain(priceDomain),
 				nice: false,
 				grid: true,
 				axis: { label: "zł/m²", ticks: { format: (v: number) => int(v) } },
@@ -204,44 +256,36 @@ function scatterChart(
 }
 
 function yearElevatorChart(rows: OffersPayload["byYearElevator"]) {
-	const seriesOrder = ["z windą", "bez windy", "brak danych"] as const;
-	// lineY path order is input order within each group, so sort by series
-	// then year to keep every line chronological.
-	const data = rows
-		.map((row) => ({
-			year: row.year,
-			series: elevatorLabel(row.elevator),
-			value: row.median,
-		}))
-		.sort(
-			(a, b) =>
-				seriesOrder.indexOf(a.series as (typeof seriesOrder)[number]) -
-					seriesOrder.indexOf(b.series as (typeof seriesOrder)[number]) ||
-				a.year - b.year,
-		);
+	const data = keptYearElevatorRows(rows).map((row) => ({
+		year: String(row.year),
+		series: elevatorLabel(row.elevator),
+		value: row.median,
+	}));
+	// Fixed from the complete payload: dropping thin cells must never
+	// rescale the axis (it stays comparable across filters).
 	const maxMedianFull = Math.max(0, ...rows.map((row) => row.median));
 	return defineChart({
 		marks: [
-			lineY(data, {
+			// Grouped bars, one group per year: a series with a single valid
+			// year still renders as a bar, unlike the old one-point lines.
+			barY(data, {
 				x: "year",
 				y: "value",
 				z: "series",
-				color: "series",
-				strokeWidth: 2.5,
-				points: true,
+				layout: group({
+					padding: 0.18,
+					// Explicit order keeps bar slots (and the legend) stable
+					// even when a series is missing from the payload.
+					scale: scaleBand<string>().domain([...ELEVATOR_SERIES]),
+				}),
+				radius: { end: 2 },
 			}),
 		],
 		scales: {
 			x: {
-				scale: scaleLinear,
-				nice: true,
-				axis: {
-					label: "rok publikacji",
-					ticks: { format: (value: number) => int(value) },
-				},
+				scale: () => scaleBand<string>().padding(0.18),
+				axis: { label: "rok publikacji", tickLabels: { fontSize: 10 } },
 			},
-			// Fixed from the full (only) payload: this chart has no scope
-			// switch, so the domain is simply the data's maximum median.
 			y: {
 				scale: scaleLinear().domain([0, maxMedianFull * 1.05 || 1]),
 				nice: false,
@@ -250,7 +294,8 @@ function yearElevatorChart(rows: OffersPayload["byYearElevator"]) {
 			},
 		},
 		color: {
-			range: [CHART_COLORS[0], CHART_COLORS[2], CHART_COLORS[4]],
+			domain: [...ELEVATOR_SERIES],
+			range: [...ELEVATOR_COLORS],
 			legend: colorLegend({ placement: "bottom" }),
 		},
 		tooltip,
@@ -278,47 +323,95 @@ const PLOT_BUILDABILITY_LABELS: Record<string, string> = {
 	unknown: "brak danych",
 };
 
-type ScopedOffers = {
-	scope: ChartScopeValue;
-	setScope: (value: ChartScopeValue) => void;
+type ScopedPayload = {
 	payload: OffersPayload;
 	pending: boolean;
 	failed: boolean;
 };
 
+type MonthScopedOffers = ScopedPayload & {
+	scope: ChartScopeValue;
+	setScope: (value: ChartScopeValue) => void;
+};
+
+type YearScopedOffers = ScopedPayload & {
+	year: number | null;
+	setYear: (year: number | null) => void;
+};
+
 /**
- * Per-chart time scope. Scope 0 ("Max") reuses the page's main payload with
- * no extra fetch; any other scope refetches the offers payload for the same
- * filters with `months` overridden, and the card reads its slice from that
- * response. The hook is always mounted and the query merely disabled at
- * scope 0. While a scoped fetch runs, keepPreviousData (in the query
- * options) keeps showing the previous scope's slice; only the first scoped
- * fetch is pending, and cards render the loading empty state (with no table
- * rows) for it.
+ * Shared per-chart scoping. `override` is null for the unscoped state, which
+ * reuses the page's main payload with no extra fetch and merely disables the
+ * query (the hook stays mounted). Any override refetches the offers payload
+ * for the same filters plus the override, and the card reads its slice from
+ * that response. While a scoped fetch runs, keepPreviousData (in the query
+ * options) keeps showing the previous slice; only the first scoped fetch is
+ * pending, and cards render the loading empty state (with no table rows).
  */
-function useScopedOffers(
+function useScopedPayload(
 	filters: AnalyticsSearch,
 	fallback: OffersPayload,
-): ScopedOffers {
-	const [scope, setScope] = useState<ChartScopeValue>(0);
+	override: Partial<AnalyticsSearch> | null,
+): ScopedPayload {
 	const query = useQuery({
-		...offersQueryOptions({
-			...filters,
-			months: scope as AnalyticsSearch["months"],
-		}),
-		enabled: scope !== 0,
+		...offersQueryOptions({ ...filters, ...override }),
+		enabled: override !== null,
 	});
 	return {
-		scope,
-		setScope,
-		payload: scope === 0 || query.data === undefined ? fallback : query.data,
-		pending: scope !== 0 && query.isPending,
-		failed: scope !== 0 && query.isError,
+		payload:
+			override === null || query.data === undefined ? fallback : query.data,
+		pending: override !== null && query.isPending,
+		failed: override !== null && query.isError,
 	};
 }
 
+/**
+ * Rolling-months scope (city medians card). `year` is cleared because the
+ * server gives a calendar year precedence over months; otherwise a year left
+ * in the URL would silently ignore the chosen window.
+ */
+function useMonthScopedOffers(
+	filters: AnalyticsSearch,
+	fallback: OffersPayload,
+): MonthScopedOffers {
+	const [scope, setScope] = useState<ChartScopeValue>(0);
+	const scoped = useScopedPayload(
+		filters,
+		fallback,
+		scope === 0
+			? null
+			: { months: scope as AnalyticsSearch["months"], year: undefined },
+	);
+	return { scope, setScope, ...scoped };
+}
+
+/**
+ * Calendar-year scope for cross-section cards. null ("all years") reuses the
+ * page payload; a picked year refetches with `year` set, which the server
+ * applies instead of `months`.
+ */
+function useYearScopedOffers(
+	filters: AnalyticsSearch,
+	fallback: OffersPayload,
+): YearScopedOffers {
+	const [pickedYear, setYear] = useState<number | null>(null);
+	// A page-filter change can remove the picked year from the data; fall
+	// back to "all years" instead of leaving the select without a matching
+	// option and querying a year the current filter set cannot have.
+	const year =
+		pickedYear !== null && fallback.years.includes(pickedYear)
+			? pickedYear
+			: null;
+	const scoped = useScopedPayload(
+		filters,
+		fallback,
+		year === null ? null : { year },
+	);
+	return { year, setYear, ...scoped };
+}
+
 /** Uniform loading/error placeholder for a scoped card with no data yet. */
-function ScopedFallback({ scoped }: { scoped: ScopedOffers }) {
+function ScopedFallback({ scoped }: { scoped: ScopedPayload }) {
 	return (
 		<ChartEmpty
 			message={
@@ -337,15 +430,17 @@ export default function OfferCharts({
 	data: OffersPayload;
 	filters: AnalyticsSearch;
 }) {
-	// Only these cards keep a per-chart range switch. The structural
-	// cross-section cards (byDecade, byCondition, plot buckets/buildability/
-	// land category, coverage and the per-year elevator trend) always read
-	// the main (Max) payload from `data` and mount no scoped query at all.
-	const cityScope = useScopedOffers(filters, data);
-	const histogramScope = useScopedOffers(filters, data);
-	const scatterScope = useScopedOffers(filters, data);
-	const roomsScope = useScopedOffers(filters, data);
-	const rentRoomsScope = useScopedOffers(filters, data);
+	// City medians keeps the rolling range switch (a snapshot of "how recent"
+	// across cities); the other cross-section cards use a calendar year, which
+	// is the natural slice for structural breakdowns. byDecade, byCondition,
+	// plot buckets/buildability/land category, coverage and the per-year
+	// elevator chart always read the main (Max) payload and mount no scoped
+	// query at all.
+	const cityScope = useMonthScopedOffers(filters, data);
+	const histogramScope = useYearScopedOffers(filters, data);
+	const scatterScope = useYearScopedOffers(filters, data);
+	const roomsScope = useYearScopedOffers(filters, data);
+	const rentRoomsScope = useYearScopedOffers(filters, data);
 
 	const propertyLabel = PROPERTY_LABELS[data.propertyType];
 	const offerLabel = OFFER_LABELS[data.offerType];
@@ -378,17 +473,19 @@ export default function OfferCharts({
 		[histogramRows, maxHistogramFull],
 	);
 	const scatterRows = scatterScope.payload.scatter;
-	const maxScatterAreaFull = Math.max(
-		0,
-		...data.scatter.map((row) => row.area),
+	// Display window from the full (Max) sample only, so the axes stay fixed
+	// across year scopes. Tuple identities are memoized with the payload.
+	const scatterAreaDomain = useMemo(
+		() => percentileDomain(data.scatter.map((row) => row.area)),
+		[data.scatter],
 	);
-	const maxScatterPriceFull = Math.max(
-		0,
-		...data.scatter.map((row) => row.pricePerM2),
+	const scatterPriceDomain = useMemo(
+		() => percentileDomain(data.scatter.map((row) => row.pricePerM2)),
+		[data.scatter],
 	);
 	const scatterDefinition = useMemo(
-		() => scatterChart(scatterRows, maxScatterAreaFull, maxScatterPriceFull),
-		[scatterRows, maxScatterAreaFull, maxScatterPriceFull],
+		() => scatterChart(scatterRows, scatterAreaDomain, scatterPriceDomain),
+		[scatterRows, scatterAreaDomain, scatterPriceDomain],
 	);
 	const roomsRows = roomsScope.payload.byRooms;
 	const maxRoomsFull = Math.max(0, ...data.byRooms.map((row) => row.median));
@@ -460,6 +557,10 @@ export default function OfferCharts({
 		[plotBucketRows],
 	);
 	const yearElevatorRows = data.byYearElevator;
+	const yearElevatorKept = useMemo(
+		() => keptYearElevatorRows(yearElevatorRows),
+		[yearElevatorRows],
+	);
 	const yearElevatorDefinition = useMemo(
 		() => yearElevatorChart(yearElevatorRows),
 		[yearElevatorRows],
@@ -550,9 +651,10 @@ export default function OfferCharts({
 						: undefined
 				}
 				action={
-					<ChartScope
-						value={histogramScope.scope}
-						onChange={histogramScope.setScope}
+					<ChartYearSelect
+						value={histogramScope.year}
+						years={data.years}
+						onChange={histogramScope.setYear}
 					/>
 				}
 				interpretation="Rozkład pokazuje, czy rynek jest jednorodny, czy rozpada się na tanie i drogie segmenty. Szeroki rozrzut oznacza większe pole negocjacji i większe ryzyko trafienia w skrajną cenę."
@@ -581,12 +683,13 @@ export default function OfferCharts({
 				title="Cena a metraż"
 				subtitle={`Próbka 1500 ofert · ${offerLabel} · ${propertyLabel}`}
 				action={
-					<ChartScope
-						value={scatterScope.scope}
-						onChange={scatterScope.setScope}
+					<ChartYearSelect
+						value={scatterScope.year}
+						years={data.years}
+						onChange={scatterScope.setYear}
 					/>
 				}
-				interpretation="Punkty poniżej linii trendu są tańsze, niż wynika to z metrażu — to potencjalne okazje wymagające weryfikacji. Punkty powyżej oznaczają, że płacisz za lokalizację, standard lub inne cechy poza metrażem."
+				interpretation="Punkty poniżej linii trendu są tańsze, niż wynika to z metrażu — to potencjalne okazje wymagające weryfikacji. Punkty powyżej oznaczają, że płacisz za lokalizację, standard lub inne cechy poza metrażem. Osie są przycięte do 1.–99. percentyla próbki, żeby pojedyncze skrajne oferty nie spłaszczyły chmury punktów."
 			>
 				{scatterScope.pending || scatterScope.failed ? (
 					<ScopedFallback scoped={scatterScope} />
@@ -686,7 +789,11 @@ export default function OfferCharts({
 				hidden={data.byRooms.length === 0}
 				subtitle={`${offerLabel} · ${propertyLabel}`}
 				action={
-					<ChartScope value={roomsScope.scope} onChange={roomsScope.setScope} />
+					<ChartYearSelect
+						value={roomsScope.year}
+						years={data.years}
+						onChange={roomsScope.setYear}
+					/>
 				}
 				interpretation="Cena za metr zwykle spada wraz z liczbą pokoi, bo duże mieszkania mają niższą cenę jednostkową. Odwrotny układ sygnalizuje niedobór dużych mieszkań w danym rynku."
 				table={{
@@ -724,9 +831,10 @@ export default function OfferCharts({
 				}
 				subtitle={`Najem · ${propertyLabel}`}
 				action={
-					<ChartScope
-						value={rentRoomsScope.scope}
-						onChange={rentRoomsScope.setScope}
+					<ChartYearSelect
+						value={rentRoomsScope.year}
+						years={data.years}
+						onChange={rentRoomsScope.setYear}
 					/>
 				}
 				interpretation="Czynsz za metr maleje z liczbą pokoi — większe mieszkania są relatywnie tańsze w najmie. To bezpośrednio przekłada się na rentowność najmu i wybór metrażu inwestycyjnego."
@@ -809,34 +917,18 @@ export default function OfferCharts({
 				title="Mediana zł/m² wg roku publikacji i windy"
 				hidden={data.byYearElevator.length === 0}
 				subtitle={`${offerLabel} · ${propertyLabel} · rok publikacji oferty`}
-				interpretation="Rozjazd linii „z windą” i „bez windy” to premia za windę w danym roku publikacji — rosnąca premia oznacza, że rynek coraz mocniej wycenia wygodę, malejąca, że różnica się zaciera. Seria „brak danych” pokazuje oferty bez informacji o windzie i nie powinna być czytana jako osobny segment budynku."
+				interpretation="Różnica słupków „z windą” i „bez windy” w tym samym roku to premia za windę — rosnąca premia oznacza, że rynek coraz mocniej wycenia wygodę, malejąca, że różnica się zaciera. Pokazuję tylko komórki roku i windy z co najmniej 20 ofertami. Seria „brak danych” pokazuje oferty bez informacji o windzie i nie powinna być czytana jako osobny segment budynku."
 				table={{
 					columns: ["Rok", "Winda", "Ofert", "Mediana"],
-					rows: [...yearElevatorRows]
-						.sort(
-							(a, b) =>
-								a.year - b.year ||
-								(a.elevator === b.elevator
-									? 0
-									: a.elevator === true
-										? -1
-										: a.elevator === null
-											? 1
-											: 0),
-						)
-						.map((row) => [
-							String(row.year),
-							row.elevator === null
-								? "brak danych"
-								: row.elevator
-									? "tak"
-									: "nie",
-							int(row.count),
-							plnM2(row.median),
-						]),
+					rows: yearElevatorKept.map((row) => [
+						String(row.year),
+						elevatorLabel(row.elevator),
+						int(row.count),
+						plnM2(row.median),
+					]),
 				}}
 			>
-				{yearElevatorRows.length > 0 ? (
+				{yearElevatorKept.length > 0 ? (
 					<Chart
 						definition={yearElevatorDefinition}
 						height={300}

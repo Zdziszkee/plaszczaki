@@ -8,7 +8,7 @@ const SOURCE_KEY = "rcn_rollup_source";
 const CPI_KEY = "rcn_rollup_cpi";
 const VERSION_KEY = "rcn_rollup_version";
 /** Bump when the rollup SQL or price normalization changes. */
-const ROLLUP_VERSION = "5";
+const ROLLUP_VERSION = "6";
 let refreshing: Promise<void> | null = null;
 
 async function latestStatus(objectKind: string): Promise<string | null> {
@@ -75,7 +75,9 @@ async function rebuild(): Promise<void> {
 	const flatReady = lokale === "ok";
 	const plotReady = dzialki === "ok";
 	const buildingReady = budynki === "ok";
-	const volumeCutoff = monthsCutoffIso(120);
+	// Volume keeps the full recorded history so the Max scope can show every
+	// year; the price rollup above is already unbounded from 2000.
+	const volumeCutoff = monthsCutoffIso(0);
 	const upperBound = analyticsUpperBoundIso();
 
 	db.transaction((tx) => {
