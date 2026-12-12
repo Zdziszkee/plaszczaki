@@ -352,10 +352,10 @@ function sliceMonthly<T extends { key: string }>(
 }
 
 /** Keep only the last `months` months of quarters; 0 keeps the whole window. */
-function sliceQuarterly(
-	rows: RcnPayload["quarterly"],
+function sliceQuarterly<T extends { key: string }>(
+	rows: T[],
 	months: number,
-): RcnPayload["quarterly"] {
+): T[] {
 	if (months <= 0) return rows;
 	const latest = rows.at(-1)?.key;
 	if (!latest) return rows;
@@ -448,10 +448,28 @@ export default function RcnCharts({
 		() => quarterlyChart(quarterlyRows),
 		[quarterlyRows],
 	);
-	const volumeDefinition = useMemo(
-		() => volumeChart(data.volume),
-		[data.volume],
+	const [totalScope, setTotalScope] = useState<number>(12);
+	const [shareScope, setShareScope] = useState<number>(120);
+	const [volumeScope, setVolumeScope] = useState<number>(12);
+	const [plotScope, setPlotScope] = useState<number>(120);
+	const [yoyScope, setYoyScope] = useState<number>(12);
+	const totalRows = useMemo(
+		() => sliceMonthly(data.monthlyTotal, totalScope),
+		[data.monthlyTotal, totalScope],
 	);
+	const shareRows = useMemo(
+		() => sliceQuarterly(data.marketShare, shareScope),
+		[data.marketShare, shareScope],
+	);
+	const volumeRows = useMemo(
+		() => sliceMonthly(data.volume, volumeScope),
+		[data.volume, volumeScope],
+	);
+	const plotRows = useMemo(
+		() => sliceQuarterly(data.plotQuarterly, plotScope),
+		[data.plotQuarterly, plotScope],
+	);
+	const volumeDefinition = useMemo(() => volumeChart(volumeRows), [volumeRows]);
 	const priceHistogramDefinition = useMemo(
 		() => histogramChart(data.histogram.bins),
 		[data.histogram.bins],
@@ -466,20 +484,21 @@ export default function RcnCharts({
 	);
 	const roomsDefinition = useMemo(() => roomsChart(data.rooms), [data.rooms]);
 	const totalDefinition = useMemo(
-		() => monthlyTotalChart(data.monthlyTotal),
-		[data.monthlyTotal],
+		() => monthlyTotalChart(totalRows),
+		[totalRows],
 	);
 	const shareDefinition = useMemo(
-		() => marketShareChart(data.marketShare),
-		[data.marketShare],
+		() => marketShareChart(shareRows),
+		[shareRows],
 	);
-	const plotDefinition = useMemo(
-		() => plotChart(data.plotQuarterly),
-		[data.plotQuarterly],
-	);
+	const plotDefinition = useMemo(() => plotChart(plotRows), [plotRows]);
 	const gapDefinition = useMemo(() => gapChart(gap.rows), [gap.rows]);
 	const yoyRows = useMemo(() => yoySeries(data.monthly), [data.monthly]);
-	const yoyDefinition = useMemo(() => yoyChart(yoyRows), [yoyRows]);
+	const yoyScopedRows = useMemo(
+		() => sliceMonthly(yoyRows, yoyScope),
+		[yoyRows, yoyScope],
+	);
+	const yoyDefinition = useMemo(() => yoyChart(yoyScopedRows), [yoyScopedRows]);
 	const areaDefinition = useMemo(
 		() => roomsChart(data.areaBuckets),
 		[data.areaBuckets],
@@ -544,16 +563,24 @@ export default function RcnCharts({
 				interpretation="Powyżej zera ceny rosną, poniżej spadają. Zmiana liczona z median miesięcznych jest odporna na pojedyncze skrajne akty, ale ostatnie miesiące mogą być niepełne przez opóźnienie publikacji RCN."
 				table={{
 					columns: ["Miesiąc", "Zmiana r/r"],
-					rows: [...yoyRows]
+					rows: [...yoyScopedRows]
 						.reverse()
 						.map((row) => [monthLabel(row.key), signedPercent(row.value)]),
 				}}
 			>
-				<Chart
-					definition={yoyDefinition}
-					height={HEIGHT}
-					ariaLabel="Roczna zmiana mediany ceny transakcyjnej za metr"
+				<ChartScope
+					value={yoyScope as ChartScopeValue}
+					onChange={(value) => setYoyScope(value)}
 				/>
+				{yoyScopedRows.length > 1 ? (
+					<Chart
+						definition={yoyDefinition}
+						height={HEIGHT}
+						ariaLabel="Roczna zmiana mediany ceny transakcyjnej za metr"
+					/>
+				) : (
+					<ChartEmpty message="Za mało miesięcy w wybranym zakresie." />
+				)}
 			</ChartCard>
 
 			<ChartCard
@@ -563,18 +590,26 @@ export default function RcnCharts({
 				interpretation="Mediana ceny całkowitej pokazuje typowy budżet transakcji. Rośnie szybciej niż cena metra, gdy rynek przesuwa się w stronę większych mieszkań — to sygnał zmiany struktury podaży."
 				table={{
 					columns: ["Miesiąc", "Akty", "Mediana ceny"],
-					rows: data.monthlyTotal.map((row) => [
+					rows: totalRows.map((row) => [
 						monthLabel(row.key),
 						int(row.count),
 						pln(row.median),
 					]),
 				}}
 			>
-				<Chart
-					definition={totalDefinition}
-					height={HEIGHT}
-					ariaLabel="Mediana całkowitej ceny transakcji mieszkania w czasie"
+				<ChartScope
+					value={totalScope as ChartScopeValue}
+					onChange={(value) => setTotalScope(value)}
 				/>
+				{totalRows.length > 1 ? (
+					<Chart
+						definition={totalDefinition}
+						height={HEIGHT}
+						ariaLabel="Mediana całkowitej ceny transakcji mieszkania w czasie"
+					/>
+				) : (
+					<ChartEmpty message="Za mało miesięcy w wybranym zakresie." />
+				)}
 			</ChartCard>
 
 			<ChartCard
@@ -626,7 +661,7 @@ export default function RcnCharts({
 				interpretation="Wysoki udział rynku pierwotnego oznacza, że podaż deweloperska dominuje i mocniej ciągnie ceny. Spadek udziału przy rosnących cenach sugeruje, że rynek wtórny odzyskuje płynność."
 				table={{
 					columns: ["Kwartał", "Pierwotny", "Wtórny", "Udział"],
-					rows: data.marketShare.map((row) => [
+					rows: shareRows.map((row) => [
 						quarterLabel(row.key),
 						int(row.primary),
 						int(row.secondary),
@@ -634,11 +669,19 @@ export default function RcnCharts({
 					]),
 				}}
 			>
-				<Chart
-					definition={shareDefinition}
-					height={HEIGHT}
-					ariaLabel="Udział rynku pierwotnego w transakcjach mieszkaniami"
+				<ChartScope
+					value={shareScope as ChartScopeValue}
+					onChange={(value) => setShareScope(value)}
 				/>
+				{shareRows.length > 1 ? (
+					<Chart
+						definition={shareDefinition}
+						height={HEIGHT}
+						ariaLabel="Udział rynku pierwotnego w transakcjach mieszkaniami"
+					/>
+				) : (
+					<ChartEmpty message="Za mało kwartałów w wybranym zakresie." />
+				)}
 			</ChartCard>
 
 			<ChartCard
@@ -698,7 +741,7 @@ export default function RcnCharts({
 				interpretation="Wolumen pokazuje płynność rynku i wiarygodność mediany. Spadek liczby transakcji przy rosnących cenach oznacza rynek sprzedającego z ograniczoną podażą."
 				table={{
 					columns: ["Miesiąc", "Mieszkania", "Działki", "Budynki", "Lokale"],
-					rows: data.volume.map((row) => [
+					rows: volumeRows.map((row) => [
 						monthLabel(row.key),
 						int(row.flat),
 						int(row.plot),
@@ -707,7 +750,11 @@ export default function RcnCharts({
 					]),
 				}}
 			>
-				{data.volume.length > 0 ? (
+				<ChartScope
+					value={volumeScope as ChartScopeValue}
+					onChange={(value) => setVolumeScope(value)}
+				/>
+				{volumeRows.length > 0 ? (
 					<Chart
 						definition={volumeDefinition}
 						height={HEIGHT}
@@ -799,7 +846,7 @@ export default function RcnCharts({
 				interpretation="Cena metra działki zależy od uzbrojenia i przeznaczenia w planie. Mediana samej ceny całkowitej pokazuje typowy budżet wejścia, a nie atrakcyjność gruntu."
 				table={{
 					columns: ["Kwartał", "Akty", "Mediana zł/m²", "Mediana ceny"],
-					rows: data.plotQuarterly.map((row) => [
+					rows: plotRows.map((row) => [
 						quarterLabel(row.key),
 						int(row.count),
 						row.median === null ? "—" : plnM2(row.median),
@@ -807,7 +854,11 @@ export default function RcnCharts({
 					]),
 				}}
 			>
-				{data.plotQuarterly.length > 1 ? (
+				<ChartScope
+					value={plotScope as ChartScopeValue}
+					onChange={(value) => setPlotScope(value)}
+				/>
+				{plotRows.length > 1 ? (
 					<Chart
 						definition={plotDefinition}
 						height={HEIGHT}

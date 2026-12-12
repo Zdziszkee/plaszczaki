@@ -308,13 +308,10 @@ export async function rcnPayload(
 			max: filters.rcnKind === "plot" ? 1000 : 35_000,
 			bins: 20,
 		}),
+		// Same population as the per-m² histogram: switching modes must not
+		// silently widen the sample to every market.
 		totalPriceHistogram(
-			and(
-				...scopeConditions({
-					...scope,
-					market: "all",
-				}),
-			) as SQL,
+			and(where, isNotNull(analyticsRcnPoint.totalPricePln)) as SQL,
 			totalValue,
 		),
 		medianRows({
@@ -427,9 +424,9 @@ export async function rcnPayload(
 		generatedAt: new Date().toISOString(),
 		prices: filters.prices,
 		total,
-		monthly: monthly.filter((row) => isMonthComplete(row.key, maxDate)),
+		monthly: monthly.filter((row) => isMonthComplete(row.key, scopeMaxDate)),
 		monthlyTotal: monthlyTotal.filter((row) =>
-			isMonthComplete(row.key, maxDate),
+			isMonthComplete(row.key, scopeMaxDate),
 		),
 		rooms,
 		areaBuckets,

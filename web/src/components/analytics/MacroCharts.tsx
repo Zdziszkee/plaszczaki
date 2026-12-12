@@ -71,7 +71,24 @@ function monthlyRates(macro: MacroPayload) {
 	): { month: string; value: number }[] => {
 		const map = new Map<string, number>();
 		for (const point of points) map.set(monthKeyOf(point), point.value);
-		return [...map.entries()].map(([month, value]) => ({ month, value }));
+		const months = [...map.keys()].sort();
+		if (months.length === 0) return [];
+		// The source carries only rate-change dates; expand the step function
+		// to every month so gaps in time are not compressed on the axis.
+		const result: { month: string; value: number }[] = [];
+		let current = map.get(months[0]) as number;
+		const end = months.at(-1) as string;
+		let cursor = months[0];
+		while (cursor <= end) {
+			const value = map.get(cursor);
+			if (value !== undefined) current = value;
+			result.push({ month: cursor, value: current });
+			const date = new Date(
+				Date.UTC(Number(cursor.slice(0, 4)), Number(cursor.slice(5, 7)), 1),
+			);
+			cursor = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+		}
+		return result;
 	};
 	return {
 		reference: byMonth(macro.referenceRate?.points ?? []),
@@ -139,12 +156,30 @@ function benchmarkChart(
 	months: number,
 ) {
 	const cutoff = cutoffPeriod(months);
-	const wibor = wiborPoints
-		.filter((point) => point.period >= cutoff)
-		.sort((a, b) => a.period.localeCompare(b.period));
-	const polstr = polstrPoints
-		.filter((point) => point.period >= cutoff)
-		.sort((a, b) => a.period.localeCompare(b.period));
+	const wiborSorted = [...wiborPoints].sort((a, b) =>
+		a.period.localeCompare(b.period),
+	);
+	const polstrSorted = [...polstrPoints].sort((a, b) =>
+		a.period.localeCompare(b.period),
+	);
+	// Finwire publishes only recent WIBOR fixings while POLSTR has a long
+	// history. Comparing them outside their overlap would draw a long dashed
+	// POLSTR line next to a short WIBOR stub, so restrict the chart to the
+	// window where both series actually have fixings.
+	const overlapStart = wiborSorted[0]?.period ?? null;
+	const overlapEnd = wiborSorted.at(-1)?.period ?? null;
+	const start =
+		overlapStart !== null && overlapStart > cutoff ? overlapStart : cutoff;
+	const wibor = wiborSorted.filter(
+		(point) =>
+			point.period >= start &&
+			(overlapEnd === null || point.period <= overlapEnd),
+	);
+	const polstr = polstrSorted.filter(
+		(point) =>
+			point.period >= start &&
+			(overlapEnd === null || point.period <= overlapEnd),
+	);
 
 	const wiborByDate = new Map(
 		wibor.map((point) => [point.period, point.value]),
@@ -164,6 +199,10 @@ function benchmarkChart(
 
 	const filledPolstr = new Map<string, number>();
 	let lastPolstr: number | null = null;
+	for (const point of polstrSorted) {
+		if (point.period >= start) break;
+		lastPolstr = point.value;
+	}
 	for (const date of dates) {
 		const value = polstrByDate.get(date);
 		if (value !== undefined) lastPolstr = value;
@@ -384,10 +423,10 @@ function entryThresholdChart(rows: MacroEntryThreshold["cities"]) {
 	});
 }
 
-function supplyChart(supply: MacroHousingSupply) {
+function supplyChart(supply: MacroHousingSupply, years: number) {
 	const rows = supply.history
 		.filter((row) => row.completed !== null || row.permits !== null)
-		.slice(-16);
+		.slice(-years);
 	const data = rows.flatMap((row) => [
 		{ label: String(row.year), series: "oddane", value: row.completed ?? 0 },
 		{ label: String(row.year), series: "pozwolenia", value: row.permits ?? 0 },
@@ -459,6 +498,11 @@ export default function MacroCharts({
 		defaultMonths || 120,
 	);
 	const [wiborScope, setWiborScope] = useState<number>(defaultMonths || 12);
+	const [supplyScope, setSupplyScope] = useState<number>(120);
+	const supplyYears =
+		supplyScope === 0
+			? Number.POSITIVE_INFINITY
+			: Math.max(1, Math.round(supplyScope / 12));
 
 	const ratesDefinition = useMemo(
 		() => (macro ? rateChart(macro, rateScope) : null),
@@ -514,8 +558,8 @@ export default function MacroCharts({
 		[macro],
 	);
 	const supplyDefinition = useMemo(
-		() => (macro?.supply ? supplyChart(macro.supply) : null),
-		[macro],
+		() => (macro?.supply ? supplyChart(macro.supply, supplyYears) : null),
+		[macro, supplyYears],
 	);
 	const landPricesDefinition = useMemo(
 		() =>
@@ -580,6 +624,9 @@ export default function MacroCharts({
 					<p className="text-xs text-muted-foreground">
 						Mediana RRSO kredytu hipotecznego: {percent(mortgageRate, 2)} ·
 						marża: {percent(macro?.mortgage?.marginMedian ?? null, 2)}
+						{macro?.mortgage?.sampleSize
+							? ` · n = ${macro.mortgage.sampleSize} ofert`
+							: ""}
 					</p>
 				) : null}
 			</ChartCard>
@@ -588,7 +635,7 @@ export default function MacroCharts({
 				title="WIBOR 3M i POLSTR (ostatnie fixingi)"
 				subtitle={
 					macro?.wibor?.latest !== null && macro?.wibor?.latest !== undefined
-						? `WIBOR 3M ${percent(macro.wibor.latest, 2)} · POLSTR 3M ${percent(macro.polstr?.threeMonth ?? null, 2)} (${macro.polstr?.date ?? macro.wibor.date ?? "—"})`
+						? `WIBOR 3M ${percent(macro.wibor.latest, 2)} · POLSTR 3M ${percent(macro.polstr?.threeMonth ?? null, 2)} (${macro.polstr?.date ?? macro.wibor.date ?? "—"}) · wspólny zakres od ${macro.wibor.points[0]?.period ?? "—"}`
 						: "WIBOR i POLSTR: ostatnie fixingi GPW Benchmark"
 				}
 				hidden={!macro?.wibor && !macro?.polstr}
@@ -888,6 +935,7 @@ export default function MacroCharts({
 				table={{
 					columns: ["Rok", "Oddane", "Pozwolenia", "Ludność"],
 					rows: [...(supply?.history ?? [])]
+						.slice(-supplyYears)
 						.reverse()
 						.map((row) => [
 							String(row.year),
@@ -899,6 +947,16 @@ export default function MacroCharts({
 						]),
 				}}
 			>
+				<ChartScope
+					value={supplyScope as ChartScopeValue}
+					onChange={(value) => setSupplyScope(value)}
+					scopes={[
+						{ value: 36, label: "3L" },
+						{ value: 60, label: "5L" },
+						{ value: 120, label: "10L" },
+						{ value: 0, label: "Max" },
+					]}
+				/>
 				{supplyDefinition ? (
 					<Chart
 						definition={supplyDefinition}

@@ -13,7 +13,7 @@ import { listing, source, sourceCatalog } from "#/db/schema";
 import { effectiveMarketExpression } from "#/lib/listing-filters";
 import { BUILDING_TYPE_LABELS, CONDITION_LABELS } from "#/lib/listing-labels";
 import { publicSourceConditions } from "#/lib/queries/public-sources";
-import { representativeListingIds } from "./offers-dedupe";
+import { createRepresentatives, dropRepresentatives } from "./offers-dedupe";
 import {
 	foldCity,
 	foldedCity,
@@ -36,34 +36,6 @@ import type {
  * the others, turning a data-quality metric into a deduplication artifact.
  */
 const RAW_OFFERS_FROM = sql`${listing} inner join ${sourceCatalog} on ${sourceCatalog.id} = ${listing.sourceId}`;
-
-const REPRESENTATIVES_PREFIX = "analytics_representatives_";
-
-/**
- * Materializes the representative listing ids in a temp table once per
- * payload, so the deduplication window runs once instead of once per aggregate
- * query. Temp tables are per connection; the random suffix keeps concurrent
- * requests on the shared connection apart.
- */
-async function createRepresentatives(): Promise<string> {
-	const name = `${REPRESENTATIVES_PREFIX}${crypto.randomUUID().replaceAll("-", "")}`;
-	await db.run(
-		sql`create temp table ${sql.identifier(name)} as ${representativeListingIds()}`,
-	);
-	try {
-		await db.run(
-			sql`create index ${sql.identifier(`${name}_id`)} on ${sql.identifier(name)}(id)`,
-		);
-	} catch (error) {
-		await dropRepresentatives(name);
-		throw error;
-	}
-	return name;
-}
-
-async function dropRepresentatives(name: string): Promise<void> {
-	await db.run(sql`drop table if exists ${sql.identifier(name)}`);
-}
 
 const CITY_KEY = foldedCity(listing.city);
 
@@ -276,7 +248,7 @@ async function offersPayloadDeduped(
 				${listing.pricePln} as price
 			from ${OFFERS_FROM}
 			where ${where} and ${area} is not null
-			order by ${listing.id}
+			order by ((${listing.id} * 1103515245 + 12345) % 2147483647)
 			limit 1500
 		`),
 		supportsRooms

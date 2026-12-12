@@ -105,7 +105,7 @@ export default function ChartCard({
 	);
 }
 
-export type ChartScopeValue = 1 | 3 | 6 | 12 | 60 | 120 | 0;
+export type ChartScopeValue = 1 | 3 | 6 | 12 | 36 | 60 | 120 | 0;
 
 export const CHART_SCOPES: readonly {
 	value: ChartScopeValue;
@@ -123,16 +123,18 @@ export const CHART_SCOPES: readonly {
 export function ChartScope({
 	value,
 	onChange,
+	scopes = CHART_SCOPES,
 }: {
 	value: ChartScopeValue;
 	onChange: (value: ChartScopeValue) => void;
+	scopes?: readonly { value: ChartScopeValue; label: string }[];
 }) {
 	return (
 		<fieldset
 			className="flex flex-wrap gap-1 border-0 p-0"
 			aria-label="Zakres czasu wykresu"
 		>
-			{CHART_SCOPES.map((scope) => (
+			{scopes.map((scope) => (
 				<button
 					key={scope.value}
 					type="button"

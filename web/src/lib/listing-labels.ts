@@ -44,6 +44,76 @@ export const CONDITION_LABELS: Record<string, string> = {
 	po_remoncie: "po remoncie",
 	swiezo_po_remoncie: "świeżo po remoncie",
 	wykonczone: "wykonczone",
+	do_adaptacji: "do adaptacji",
+	bez_bialego_montazu_i_podlog: "bez białego montażu i podłóg",
+	bez_bialego_montazu: "bez białego montażu",
+	po_generalnym_remoncie: "po generalnym remoncie",
+	do_generalnego_remontu: "do generalnego remontu",
+	bardzo_dobry_po_remoncie: "bardzo dobry po remoncie",
+	do_uzytku: "do użytkowania",
+	zakonczony_oddany_do_uzytku: "oddany do użytku",
+	nowy: "nowy",
+	wykonczony: "wykończony",
+	podwyzszony: "podwyższony",
+	do_odnowienia: "do odnowienia",
+	mieszkanie_w_dobrym_stanie: "dobry",
+	w_dobrym_stanie: "dobry",
+	wymaga_malego_remontu: "wymaga małego remontu",
+	wymaga_remontu_drobnego: "wymaga remontu drobnego",
+	wymaga_remontu: "wymaga remontu",
+	wymaga_generalnego_remontu: "wymaga remontu generalnego",
+	wymaga_remontu_kapitalnego: "wymaga remontu kapitalnego",
+	wymaga_wykonczenia: "wymaga wykończenia",
+	w_bardzo_dobrym_stanie: "bardzo dobry",
+	premium: "premium",
+	luksusowy: "luksusowy",
+	do_malowania: "do malowania",
+	czesciowo_po_remoncie: "częściowo po remoncie",
+	po_czesciowym_remoncie: "po częściowym remoncie",
+	sredni: "średni",
+	inna: "inny",
+	rozpoczeta_budowa: "w budowie",
+	w_budowie: "w budowie",
+	po_remoncie_generalnym: "po remoncie generalnym",
+	mozna_sie_przeniesc: "można się przenieść",
+	pod_klucz: "pod klucz",
+	po_odswiezeniu: "po odświeżeniu",
+	odnowiony: "odnowiony",
+	ocieplony: "ocieplony",
+	doskonaly: "doskonały",
+	do_rozbiorki: "do rozbiórki",
+	budynek_w_stanie_wysoki_standard: "wysoki standard",
+	budynek_w_stanie_wysoki_standard_z_aneksem_kuchennym: "wysoki standard",
+	budynek_w_stanie_do_zamieszkania_z_aneksem_kuchennym: "do zamieszkania",
+	budynek_w_stanie_do_zamieszkania_z_osobna_kuchnia: "do zamieszkania",
+	budynek_w_stanie_surowym_zamknietym_z_aneksem_kuchennym: "surowy zamknięty",
+	budynek_z_poddaszem_uzytkowym_w_stanie_do_zamieszkania: "do zamieszkania",
+	budynek_z_poddaszem_uzytkowym_w_stanie_do_zamieszkania_z_aneksem_kuchennym:
+		"do zamieszkania",
+	budynek_z_poddaszem_uzytkowym_w_stanie_do_zamieszkania_z_osobna_kuchnia:
+		"do zamieszkania",
+	budynek_z_poddaszem_w_stanie_do_zamieszkania: "do zamieszkania",
+	budynek_z_poddaszem_w_stanie_do_zamieszkania_z_aneksem_kuchennym:
+		"do zamieszkania",
+	budynek_z_poddaszem_w_stanie_do_zamieszkania_z_osobna_kuchnia:
+		"do zamieszkania",
+	budynek_z_poddaszem_w_stanie_wysoki_standard_z_osobna_kuchnia:
+		"wysoki standard",
+	budynek_z_poddaszem_w_stanie_wysoki_standard_z_aneksem_kuchennym:
+		"wysoki standard",
+	budynek_z_poddaszem_w_stanie_surowym_zamknietym_z_osobna_kuchnia:
+		"surowy zamknięty",
+	budynek_z_poddaszem_w_stanie_surowym_zamknietym_z_aneksem_kuchennym:
+		"surowy zamknięty",
+	budynek_z_poddaszem_uzytkowym_w_stanie_surowym_zamknietym_z_osobna_kuchnia:
+		"surowy zamknięty",
+	budynek_z_poddaszem_uzytkowym_w_stanie_surowym_zamknietym_z_aneksem_kuchennym:
+		"surowy zamknięty",
+	budynek_w_stanie_do_czesciowego_remontu: "do częściowego remontu",
+	budynek_w_stanie_do_czesciowego_remontu_z_aneksem_kuchennym:
+		"do częściowego remontu",
+	budynek_w_stanie_surowym_otwartym_z_aneksem_kuchennym: "surowy otwarty",
+	pokoj_w_stanie_do_zamieszkania: "do zamieszkania",
 };
 
 export const BUILDING_TYPE_LABELS: Record<string, string> = {

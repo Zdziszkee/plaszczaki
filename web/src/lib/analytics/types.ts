@@ -54,7 +54,7 @@ export const DEFAULT_ANALYTICS_SEARCH: AnalyticsSearch = {
 	prices: "real",
 	rcnKind: "flat",
 	rcnMarket: "secondary",
-	months: 12,
+	months: 0,
 };
 
 export type MedianPoint = {

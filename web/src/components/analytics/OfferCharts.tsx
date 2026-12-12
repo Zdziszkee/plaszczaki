@@ -607,7 +607,11 @@ export default function OfferCharts({ data }: { data: OffersPayload }) {
 					columns: ["Typ", "Winda", "Ofert", "Mediana"],
 					rows: data.byBuilding.map((row) => [
 						row.label,
-						row.elevator ? "tak" : "nie",
+						row.elevator === null
+							? "brak danych"
+							: row.elevator
+								? "tak"
+								: "nie",
 						int(row.count),
 						plnM2(row.median),
 					]),

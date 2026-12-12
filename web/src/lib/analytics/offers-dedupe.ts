@@ -1,6 +1,7 @@
 /** Cross-source deduplication for the offers analytics. */
 
 import { type SQL, sql } from "drizzle-orm";
+import { db } from "#/db";
 import { listing } from "#/db/schema";
 
 /**
@@ -53,4 +54,32 @@ export function representativeListingIds(): SQL {
 			from ${listing} as l
 		)
 		where dedupe_rank = 1`;
+}
+
+const REPRESENTATIVES_PREFIX = "analytics_representatives_";
+
+/**
+ * Materializes the representative listing ids in a temp table once per
+ * payload, so the deduplication window runs once instead of once per aggregate
+ * query. Temp tables are per connection; the random suffix keeps concurrent
+ * requests on the shared connection apart.
+ */
+export async function createRepresentatives(): Promise<string> {
+	const name = `${REPRESENTATIVES_PREFIX}${crypto.randomUUID().replaceAll("-", "")}`;
+	await db.run(
+		sql`create temp table ${sql.identifier(name)} as ${representativeListingIds()}`,
+	);
+	try {
+		await db.run(
+			sql`create index ${sql.identifier(`${name}_id`)} on ${sql.identifier(name)}(id)`,
+		);
+	} catch (error) {
+		await dropRepresentatives(name);
+		throw error;
+	}
+	return name;
+}
+
+export async function dropRepresentatives(name: string): Promise<void> {
+	await db.run(sql`drop table if exists ${sql.identifier(name)}`);
 }

@@ -330,7 +330,7 @@ async function buildPayload(): Promise<MacroPayload> {
 			"stopa NBP",
 			async () => {
 				const payload = await fetchJson(
-					`${FINWIRE}/v1/series/interest-rate/stopa-referencyjna?days=4000`,
+					`${FINWIRE}/v1/series/interest-rate/stopa-referencyjna?days=3650`,
 				);
 				const raw = dataOf(payload).points;
 				const list = Array.isArray(raw) ? raw : [];
@@ -353,7 +353,7 @@ async function buildPayload(): Promise<MacroPayload> {
 			"CPI",
 			async () => {
 				const payload = await fetchJson(
-					`${FINWIRE}/v1/series/cpi?type=monthly&limit=36`,
+					`${FINWIRE}/v1/series/cpi?type=monthly&limit=240`,
 				);
 				const entries = dataOf(payload).entries;
 				const list = Array.isArray(entries) ? entries : [];
@@ -567,7 +567,7 @@ async function buildPayload(): Promise<MacroPayload> {
 						? {
 								name: String(malopolskie.name ?? "Małopolskie"),
 								completed: metricValue(malopolskie.completed),
-								permits: numberValue(malopolskie.permits),
+								permits: metricValue(malopolskie.permits),
 								populationChange: numberValue(malopolskie.populationChange),
 								dwellingsPer1000: metricValue(malopolskie.dwellingsPer1000),
 							}
