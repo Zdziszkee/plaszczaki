@@ -430,6 +430,30 @@ describe("alert matching semantics", () => {
 		).toBe(false);
 	});
 
+	it("treats only the new-home catalogues as the primary market", () => {
+		const investmap = listing({ sourceId: "investmap", market: null });
+		const rynekpierwotny = listing({
+			sourceId: "rynekpierwotny",
+			market: "secondary",
+		});
+		const otodom = listing({ sourceId: "otodom", market: "primary" });
+		const secondary = listing({ sourceId: "otodom", market: "secondary" });
+
+		expect(listingFieldValue(investmap, "market")).toBe("primary");
+		expect(listingFieldValue(rynekpierwotny, "market")).toBe("primary");
+		expect(listingFieldValue(otodom, "market")).toBe("unknown");
+		expect(listingFieldValue(secondary, "market")).toBe("secondary");
+
+		const primaryFlat = rule(
+			condition("market", "eq", "primary"),
+			condition("propertyType", "eq", "flat"),
+		);
+		expect(matchesAlert(primaryFlat, investmap)).toBe(true);
+		expect(matchesAlert(primaryFlat, rynekpierwotny)).toBe(true);
+		expect(matchesAlert(primaryFlat, otodom)).toBe(false);
+		expect(matchesAlert(primaryFlat, secondary)).toBe(false);
+	});
+
 	it("splits token lists on +, commas and semicolons", () => {
 		expect(
 			matchesAlert(

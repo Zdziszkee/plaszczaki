@@ -9,10 +9,23 @@ import type {
 	AlertRelativeDateValue,
 	AlertValue,
 } from "#/lib/alert-types";
+import { PRIMARY_MARKET_SOURCE_IDS } from "#/lib/listing-filter-types";
 import type { ListingRecord } from "#/lib/listing-types";
 
 const EARTH_RADIUS_KM = 6371.0088;
 const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+const PRIMARY_MARKET_SOURCES = new Set<string>(PRIMARY_MARKET_SOURCE_IDS);
+
+/**
+ * Market as alerts see it, matching the offer filters: only the dedicated
+ * new-home catalogues make up the primary market, so an offer from any other
+ * source that claims "primary" is treated as unknown.
+ */
+function effectiveMarket(listing: ListingRecord): string | null {
+	if (PRIMARY_MARKET_SOURCES.has(listing.sourceId)) return "primary";
+	if (listing.market === "primary") return "unknown";
+	return listing.market;
+}
 
 function toFiniteNumber(value: unknown): number | null {
 	if (typeof value === "number") {
@@ -186,6 +199,8 @@ export function listingFieldValue(
 	fieldId: string,
 ): unknown {
 	switch (fieldId) {
+		case "market":
+			return effectiveMarket(listing);
 		case "effectivePrice": {
 			const price = positiveNumber(listing.pricePln);
 			if (price !== null) return price;
