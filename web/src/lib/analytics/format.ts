@@ -67,9 +67,10 @@ export function compactNumber(value: number): string {
 export function monthLabel(key: string): string {
 	const match = /^(\d{4})-(\d{2})$/.exec(key);
 	if (!match) return key;
-	return monthFormat.format(
-		new Date(Number(match[1]), Number(match[2]) - 1, 1),
-	);
+	const month = Number(match[2]);
+	// Date would silently roll "2026-13" into January 2027.
+	if (month < 1 || month > 12) return key;
+	return monthFormat.format(new Date(Number(match[1]), month - 1, 1));
 }
 
 export function quarterLabel(key: string): string {

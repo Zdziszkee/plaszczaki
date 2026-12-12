@@ -1,6 +1,7 @@
 /** Query-string parsing shared by the analytics page and its endpoints. */
 
 import {
+	ANALYTICS_MARKETS,
 	ANALYTICS_MONTH_OPTIONS,
 	ANALYTICS_OFFER_TYPES,
 	ANALYTICS_PRICE_MODES,
@@ -8,6 +9,7 @@ import {
 	ANALYTICS_RCN_KINDS,
 	ANALYTICS_RCN_MARKETS,
 	ANALYTICS_ROOM_OPTIONS,
+	type AnalyticsMarket,
 	type AnalyticsMonths,
 	type AnalyticsOfferType,
 	type AnalyticsPriceMode,
@@ -22,6 +24,7 @@ import {
 const OFFER_TYPE_SET = new Set<string>(ANALYTICS_OFFER_TYPES);
 const PROPERTY_TYPE_SET = new Set<string>(ANALYTICS_PROPERTY_TYPES);
 const PRICE_MODE_SET = new Set<string>(ANALYTICS_PRICE_MODES);
+const MARKET_SET = new Set<string>(ANALYTICS_MARKETS);
 const RCN_KIND_SET = new Set<string>(ANALYTICS_RCN_KINDS);
 const RCN_MARKET_SET = new Set<string>(ANALYTICS_RCN_MARKETS);
 const ROOM_SET = new Set<string>(ANALYTICS_ROOM_OPTIONS);
@@ -44,6 +47,7 @@ export function parseAnalyticsSearch(
 	const prices = text(search.prices);
 	const city = text(search.city);
 	const rooms = text(search.rooms);
+	const market = text(search.market);
 	const rcnKind = text(search.rcnKind);
 	const rcnMarket = text(search.rcnMarket);
 	const months = text(search.months);
@@ -63,6 +67,10 @@ export function parseAnalyticsSearch(
 				: DEFAULT_ANALYTICS_SEARCH.prices,
 		city: city ? city.slice(0, 80) : undefined,
 		rooms: rooms && ROOM_SET.has(rooms) ? (rooms as AnalyticsRooms) : undefined,
+		market:
+			market && MARKET_SET.has(market)
+				? (market as AnalyticsMarket)
+				: undefined,
 		rcnKind:
 			rcnKind && RCN_KIND_SET.has(rcnKind)
 				? (rcnKind as AnalyticsRcnKind)
@@ -100,6 +108,7 @@ export function analyticsSearchParams(
 	}
 	if (filters.city) params.set("city", filters.city);
 	if (filters.rooms) params.set("rooms", filters.rooms);
+	if (filters.market) params.set("market", filters.market);
 	if (filters.rcnKind !== DEFAULT_ANALYTICS_SEARCH.rcnKind) {
 		params.set("rcnKind", filters.rcnKind);
 	}

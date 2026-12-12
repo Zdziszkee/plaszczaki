@@ -18,7 +18,17 @@ function dataOf(payload: unknown): Json {
 	return record(record(payload).data);
 }
 
+/** A GUS-BDL style `{ year, value }` metric. */
+function metricValue(value: unknown): number | null {
+	return numberValue(record(value).value);
+}
+
+function textValue(value: unknown): string | null {
+	return typeof value === "string" && value.trim() ? value : null;
+}
+
 function numberValue(value: unknown): number | null {
+	if (value === null || value === undefined || value === "") return null;
 	const parsed = typeof value === "number" ? value : Number(value);
 	return Number.isFinite(parsed) ? parsed : null;
 }
@@ -200,18 +210,33 @@ function mergePolstr(
 
 function polstrPayload(rows: Map<string, PolstrFields>) {
 	const dates = [...rows.keys()].sort();
-	const latest = dates.at(-1) ?? null;
-	const fields = latest ? rows.get(latest) : undefined;
-	const oneMonth = fields?.oneMonth ?? null;
-	const threeMonth = fields?.threeMonth ?? null;
-	const sixMonth = fields?.sixMonth ?? null;
+	// The newest row may publish only some tenors, so each value comes from the
+	// newest row that actually has it; `date` tracks the 3M fixing, which is the
+	// series shown on the chart.
+	const newestWith = (field: keyof PolstrFields): string | null => {
+		for (let index = dates.length - 1; index >= 0; index -= 1) {
+			const value = rows.get(dates[index])?.[field];
+			if (value !== null && value !== undefined) return dates[index];
+		}
+		return null;
+	};
+	const latestValue = (field: keyof PolstrFields): number | null => {
+		const date = newestWith(field);
+		return date === null ? null : (rows.get(date)?.[field] ?? null);
+	};
 	const points: MacroSeriesPoint[] = dates.flatMap((date) => {
 		const value = rows.get(date)?.threeMonth;
 		return value === null || value === undefined
 			? []
 			: [{ period: date, value }];
 	});
-	return { oneMonth, threeMonth, sixMonth, date: latest, points };
+	return {
+		oneMonth: latestValue("oneMonth"),
+		threeMonth: latestValue("threeMonth"),
+		sixMonth: latestValue("sixMonth"),
+		date: newestWith("threeMonth"),
+		points,
+	};
 }
 
 /** Newest 1M/3M/6M values from finwire when GPW's pages are unreachable. */
@@ -296,6 +321,10 @@ async function buildPayload(): Promise<MacroPayload> {
 		yieldRaw,
 		wiborRaw,
 		polstrRaw,
+		supplyRaw,
+		entryThresholdRaw,
+		wagesRaw,
+		landPricesRaw,
 	] = await Promise.all([
 		optional(
 			"stopa NBP",
@@ -476,6 +505,171 @@ async function buildPayload(): Promise<MacroPayload> {
 			},
 			errors,
 		),
+		optional(
+			"podaż mieszkań",
+			async () => {
+				const payload = await fetchJson(`${FINWIRE}/v1/housing/supply`);
+				const data = dataOf(payload);
+				const poland = record(data.poland);
+				const forecast = record(poland.populationForecast);
+				const yearToDate = record(poland.completedYearToDate);
+				const history = Array.isArray(data.history) ? data.history : [];
+				const regions = Array.isArray(data.regions) ? data.regions : [];
+				const malopolskie = regions
+					.map((row) => record(row))
+					.find(
+						(row) =>
+							String(row.name ?? "").toLocaleLowerCase("pl") === "małopolskie",
+					);
+				return {
+					updatedAt: textValue(data.updatedAt),
+					poland:
+						Object.keys(poland).length === 0
+							? null
+							: {
+									dwellingsPer1000: metricValue(poland.dwellingsPer1000),
+									floorAreaPerPersonM2: metricValue(
+										poland.floorAreaPerPersonM2,
+									),
+									personsPerDwelling: metricValue(poland.personsPerDwelling),
+									dwellingsStock: metricValue(poland.dwellingsStock),
+									completed: metricValue(poland.completed),
+									completedYearAgo: numberValue(poland.completedYearAgo),
+									completedForSaleOrRent: metricValue(
+										poland.completedForSaleOrRent,
+									),
+									permits: metricValue(poland.permits),
+									population: metricValue(poland.population),
+									populationChange: numberValue(poland.populationChange),
+									netForeignMigration: metricValue(poland.netForeignMigration),
+									medianAge: metricValue(poland.medianAge),
+									populationForecast:
+										Object.keys(forecast).length === 0
+											? null
+											: {
+													year2030: numberValue(forecast.year2030),
+													year2040: numberValue(forecast.year2040),
+													year2050: numberValue(forecast.year2050),
+												},
+									completedYearToDate:
+										Object.keys(yearToDate).length === 0
+											? null
+											: {
+													year: numberValue(yearToDate.year) ?? 0,
+													month: numberValue(yearToDate.month) ?? 0,
+													completed: numberValue(yearToDate.completed) ?? 0,
+													completedYearAgo:
+														numberValue(yearToDate.completedYearAgo) ?? 0,
+													changePct: numberValue(yearToDate.changePct) ?? 0,
+												},
+								},
+					malopolskie: malopolskie
+						? {
+								name: String(malopolskie.name ?? "Małopolskie"),
+								completed: metricValue(malopolskie.completed),
+								permits: numberValue(malopolskie.permits),
+								populationChange: numberValue(malopolskie.populationChange),
+								dwellingsPer1000: metricValue(malopolskie.dwellingsPer1000),
+							}
+						: null,
+					history: history
+						.map((row) => record(row))
+						.map((row) => ({
+							year: numberValue(row.year) ?? 0,
+							completed: numberValue(row.completed),
+							permits: numberValue(row.permits),
+							population: numberValue(row.population),
+						}))
+						.filter((row) => row.year > 0),
+				};
+			},
+			errors,
+		),
+		optional(
+			"próg wejścia",
+			async () => {
+				const payload = await fetchJson(`${FINWIRE}/v1/index/entry-threshold`);
+				const data = dataOf(payload);
+				const params = record(data.params);
+				const cities = Array.isArray(data.cities) ? data.cities : [];
+				return {
+					asOf: textValue(data.asOf),
+					flatAreaM2: numberValue(params.flatAreaM2),
+					downPaymentPct: numberValue(params.downPaymentPct),
+					termYears: numberValue(params.termYears),
+					cities: cities
+						.map((row) => record(row))
+						.map((row) => ({
+							city: String(row.city ?? ""),
+							requiredGrossMonthly: numberValue(row.requiredGrossMonthly) ?? 0,
+							installment: numberValue(row.installment) ?? 0,
+							employeesAbovePct: numberValue(row.employeesAbovePct) ?? 0,
+							pricePerM2: numberValue(row.pricePerM2) ?? 0,
+							m2ForMedianWage: numberValue(row.m2ForMedianWage) ?? 0,
+						}))
+						.filter((row) => row.city && row.m2ForMedianWage > 0),
+				};
+			},
+			errors,
+		),
+		optional(
+			"wynagrodzenia",
+			async () => {
+				const payload = await fetchJson(`${FINWIRE}/v1/wages/enterprise`);
+				const data = dataOf(payload);
+				const latest = record(data.latest);
+				const averages = record(data.officialAverages);
+				const distribution = record(averages.distribution);
+				return {
+					period: textValue(latest.period),
+					averagePln: numberValue(latest.wagePln),
+					medianPln: numberValue(distribution.medianPln),
+					medianPeriod: textValue(distribution.period),
+					shareBelowMeanPct: numberValue(distribution.shareBelowMeanPct),
+					realYoyPct: numberValue(latest.realYoyPct),
+				};
+			},
+			errors,
+		),
+		optional(
+			"ceny działek",
+			async () => {
+				const payload = await fetchJson(`${FINWIRE}/v1/housing/land-prices`);
+				const data = dataOf(payload);
+				const country = record(data.country);
+				const window = record(data.window);
+				const voivodeships = Array.isArray(data.voivodeships)
+					? data.voivodeships
+					: [];
+				return {
+					windowFrom: textValue(window.from),
+					dataUntil: textValue(window.dataUntil),
+					country:
+						Object.keys(country).length === 0
+							? null
+							: {
+									medianM2: numberValue(country.medianM2) ?? 0,
+									p25M2: numberValue(country.p25M2) ?? 0,
+									p75M2: numberValue(country.p75M2) ?? 0,
+									medianAreaM2: numberValue(country.medianAreaM2) ?? 0,
+									medianPricePln: numberValue(country.medianPricePln) ?? 0,
+									transactions: numberValue(country.transactions) ?? 0,
+								},
+					voivodeships: voivodeships
+						.map((row) => record(row))
+						.map((row) => ({
+							name: String(row.name ?? ""),
+							medianM2: numberValue(row.medianM2) ?? 0,
+							p25M2: numberValue(row.p25M2) ?? 0,
+							p75M2: numberValue(row.p75M2) ?? 0,
+							transactions: numberValue(row.transactions) ?? 0,
+						}))
+						.filter((row) => row.name && row.medianM2 > 0)
+						.sort((a, b) => b.medianM2 - a.medianM2),
+				};
+			},
+			errors,
+		),
 	]);
 
 	const referenceSeries = reference ? seriesFrom(reference) : null;
@@ -571,6 +765,10 @@ async function buildPayload(): Promise<MacroPayload> {
 				}
 			: null,
 		polstr: polstrRaw,
+		supply: supplyRaw,
+		entryThreshold: entryThresholdRaw,
+		wages: wagesRaw,
+		landPrices: landPricesRaw,
 	};
 }
 
@@ -586,9 +784,12 @@ export async function macroPayload(): Promise<MacroPayload> {
 		}
 		const payload = await buildPayload();
 		const complete =
-			payload.referenceRate !== null &&
-			payload.cpi !== null &&
-			payload.bondYield !== null;
+			payload.referenceRate?.latest !== null &&
+			payload.referenceRate?.points.length &&
+			payload.cpi?.latest !== null &&
+			payload.cpi?.points.length &&
+			payload.bondYield?.latest !== null &&
+			payload.bondYield?.points.length;
 		if (complete) {
 			await writeJsonCache(payload);
 			return payload;

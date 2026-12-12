@@ -1,6 +1,7 @@
 import {
 	barX,
 	barY,
+	colorLegend,
 	defineChart,
 	dot,
 	group,
@@ -12,8 +13,15 @@ import { scaleLinear } from "@tanstack/charts/scales/linear";
 import { tooltip } from "@tanstack/charts/tooltip";
 import { useMemo } from "react";
 import ChartCard, { ChartEmpty } from "#/components/analytics/ChartCard";
-import { CHART_COLORS, int, plnM2, roomLabel } from "#/lib/analytics/format";
+import {
+	CHART_COLORS,
+	int,
+	pln,
+	plnM2,
+	roomLabel,
+} from "#/lib/analytics/format";
 import type { MedianPoint, OffersPayload } from "#/lib/analytics/types";
+import { LAND_CATEGORY_LABELS } from "#/lib/parcel-labels";
 
 const BAR_HEIGHT = 260;
 
@@ -157,15 +165,26 @@ function scatterChart(rows: { area: number; pricePerM2: number }[]) {
 }
 
 function buildingChart(
-	rows: { label: string; elevator: boolean; median: number; count: number }[],
+	rows: {
+		label: string;
+		elevator: boolean | null;
+		median: number;
+		count: number;
+	}[],
 ) {
+	const elevatorLabel = (elevator: boolean | null) =>
+		elevator === true
+			? "z windą"
+			: elevator === false
+				? "bez windy"
+				: "brak danych";
 	const data = rows
 		.filter((row) => row.count >= 20)
 		.slice(0, 8)
 		.flatMap((row) => [
 			{
 				label: row.label,
-				series: row.elevator ? "z windą" : "bez windy",
+				series: elevatorLabel(row.elevator),
 				value: row.median,
 			},
 		]);
@@ -188,7 +207,10 @@ function buildingChart(
 			},
 			y: { scale: () => scaleBand<string>().padding(0.2) },
 		},
-		color: { range: [CHART_COLORS[0], CHART_COLORS[2]] },
+		color: {
+			range: [CHART_COLORS[0], CHART_COLORS[2]],
+			legend: colorLegend({ placement: "bottom" }),
+		},
 		tooltip,
 	});
 }
@@ -206,6 +228,12 @@ const OFFER_LABELS: Record<OffersPayload["offerType"], string> = {
 	rent: "najem",
 	auction: "aukcja",
 	lease: "dzierżawa",
+};
+
+const PLOT_BUILDABILITY_LABELS: Record<string, string> = {
+	yes: "budowlana",
+	no: "niebudowlana",
+	unknown: "brak danych",
 };
 
 export default function OfferCharts({ data }: { data: OffersPayload }) {
@@ -294,6 +322,36 @@ export default function OfferCharts({ data }: { data: OffersPayload }) {
 	const buildingDefinition = useMemo(
 		() => buildingChart(data.byBuilding),
 		[data.byBuilding],
+	);
+	const totalByRoom = useMemo(
+		() => new Map(data.byRoomsTotal.map((row) => [row.key, row.median])),
+		[data.byRoomsTotal],
+	);
+	const plotBuildabilityRows = useMemo(
+		() =>
+			data.byPlotBuildability.map((row) => ({
+				label: PLOT_BUILDABILITY_LABELS[row.key] ?? row.key,
+				value: row.median,
+			})),
+		[data.byPlotBuildability],
+	);
+	const plotBuildabilityDefinition = useMemo(
+		() => verticalBarChart(plotBuildabilityRows, CHART_COLORS[1]),
+		[plotBuildabilityRows],
+	);
+	const landCategoryRows = useMemo(
+		() =>
+			data.byLandCategory.map((row) => ({
+				label:
+					LAND_CATEGORY_LABELS[row.key as keyof typeof LAND_CATEGORY_LABELS] ??
+					row.key,
+				value: row.median,
+			})),
+		[data.byLandCategory],
+	);
+	const landCategoryDefinition = useMemo(
+		() => verticalBarChart(landCategoryRows, CHART_COLORS[2]),
+		[landCategoryRows],
 	);
 
 	const maxHistogram = Math.max(...data.histogram.bins.map((bin) => bin.count));
@@ -389,17 +447,64 @@ export default function OfferCharts({ data }: { data: OffersPayload }) {
 				</ChartCard>
 			) : null}
 
+			{isPlot && plotBuildabilityRows.length > 0 ? (
+				<ChartCard
+					title="Działki: cena metra według możliwości zabudowy"
+					subtitle={`${offerLabel} · mediana zł/m² z oceny planistycznej`}
+					interpretation="Działka budowlana ma potwierdzone przeznaczenie (opis, MPZP, plan ogólny lub plan w opracowaniu), więc jej metr jest droższy od gruntu bez takiej oceny. Różnica to w przybliżeniu premia za gotowość do budowy."
+					table={{
+						columns: ["Możliwość zabudowy", "Ofert", "Mediana"],
+						rows: data.byPlotBuildability.map((row) => [
+							PLOT_BUILDABILITY_LABELS[row.key] ?? row.key,
+							int(row.count),
+							plnM2(row.median),
+						]),
+					}}
+				>
+					<Chart
+						definition={plotBuildabilityDefinition}
+						height={BAR_HEIGHT}
+						ariaLabel="Mediana ceny działki za metr według możliwości zabudowy"
+					/>
+				</ChartCard>
+			) : null}
+
+			{isPlot && landCategoryRows.length > 0 ? (
+				<ChartCard
+					title="Działki: cena metra według klasy gruntu"
+					subtitle={`${offerLabel} · kategoria z ewidencji gruntów (EGiB)`}
+					interpretation="Grunt rolny czy leśny wymaga wyłączenia z produkcji i uzyskania zgody na budowę, więc jest tańszy od gruntu zabudowanego. Porównuj oferty w tej samej kategorii, bo inaczej porównujesz różne drogi do pozwolenia."
+					table={{
+						columns: ["Klasa gruntu", "Ofert", "Mediana"],
+						rows: data.byLandCategory.map((row) => [
+							LAND_CATEGORY_LABELS[
+								row.key as keyof typeof LAND_CATEGORY_LABELS
+							] ?? row.key,
+							int(row.count),
+							plnM2(row.median),
+						]),
+					}}
+				>
+					<Chart
+						definition={landCategoryDefinition}
+						height={BAR_HEIGHT}
+						ariaLabel="Mediana ceny działki za metr według klasy gruntu"
+					/>
+				</ChartCard>
+			) : null}
+
 			<ChartCard
 				title="Mediana zł/m² według liczby pokoi"
 				hidden={data.byRooms.length === 0}
 				subtitle={`${offerLabel} · ${propertyLabel}`}
 				interpretation="Cena za metr zwykle spada wraz z liczbą pokoi, bo duże mieszkania mają niższą cenę jednostkową. Odwrotny układ sygnalizuje niedobór dużych mieszkań w danym rynku."
 				table={{
-					columns: ["Pokoje", "Ofert", "Mediana"],
+					columns: ["Pokoje", "Ofert", "Mediana", "Mediana ceny"],
 					rows: data.byRooms.map((row) => [
 						roomLabel(row.key),
 						int(row.count),
 						plnM2(row.median),
+						pln(totalByRoom.get(row.key) ?? null),
 					]),
 				}}
 			>
@@ -416,7 +521,11 @@ export default function OfferCharts({ data }: { data: OffersPayload }) {
 
 			<ChartCard
 				title="Najem: mediana zł/m² według liczby pokoi"
-				hidden={data.rentByRooms.length === 0}
+				hidden={
+					data.rentByRooms.length === 0 ||
+					data.offerType === "rent" ||
+					data.offerType === "lease"
+				}
 				subtitle={`Najem · ${propertyLabel}`}
 				interpretation="Czynsz za metr maleje z liczbą pokoi — większe mieszkania są relatywnie tańsze w najmie. To bezpośrednio przekłada się na rentowność najmu i wybór metrażu inwestycyjnego."
 				table={{
@@ -542,16 +651,20 @@ export default function OfferCharts({ data }: { data: OffersPayload }) {
 }
 
 function CoverageChart({ rows }: { rows: OffersPayload["coverage"] }) {
-	const data = rows.map((row) => ({ label: row.label, count: row.count }));
+	const data = rows.flatMap((row) => [
+		{ label: row.label, series: "z ceną", value: row.priced },
+		{ label: row.label, series: "z geolokalizacją", value: row.geocoded },
+	]);
 	const definition = useMemo(
 		() =>
 			defineChart({
 				marks: [
 					barX(data, {
-						x: "count",
+						x: "value",
 						y: "label",
-						fill: CHART_COLORS[2],
-						radius: { end: 3 },
+						z: "series",
+						layout: group({ padding: 0.18 }),
+						radius: { end: 2 },
 					}),
 				],
 				scales: {
@@ -563,6 +676,10 @@ function CoverageChart({ rows }: { rows: OffersPayload["coverage"] }) {
 					},
 					y: { scale: () => scaleBand<string>().padding(0.22) },
 				},
+				color: {
+					range: [CHART_COLORS[0], CHART_COLORS[2]],
+					legend: colorLegend({ placement: "bottom" }),
+				},
 				tooltip,
 			}),
 		[data],
@@ -571,7 +688,7 @@ function CoverageChart({ rows }: { rows: OffersPayload["coverage"] }) {
 		<Chart
 			definition={definition}
 			height={320}
-			ariaLabel="Liczba ofert według źródła"
+			ariaLabel="Pokrycie danych: liczba ofert z ceną i geolokalizacją według źródła"
 		/>
 	);
 }

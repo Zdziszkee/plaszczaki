@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { db } from "#/db";
 
 const CPI_URL =
-	"https://public-api.finwire.pl/v1/series/cpi?type=monthly&limit=200";
+	"https://public-api.finwire.pl/v1/series/cpi?type=monthly&limit=600";
 const REFRESH_MS = 6 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 12_000;
 
@@ -24,8 +24,16 @@ async function fetchCpi(): Promise<CpiRow[]> {
 	const rows: CpiRow[] = [];
 	for (const entry of entries) {
 		const month = String(entry.period ?? "");
+		if (
+			!/^\d{4}-\d{2}$/.test(month) ||
+			entry.yoy === null ||
+			entry.yoy === undefined ||
+			entry.yoy === ""
+		) {
+			continue;
+		}
 		const yoy = Number(entry.yoy);
-		if (/^\d{4}-\d{2}$/.test(month) && Number.isFinite(yoy)) {
+		if (Number.isFinite(yoy)) {
 			rows.push({ month, yoy });
 		}
 	}
@@ -34,16 +42,17 @@ async function fetchCpi(): Promise<CpiRow[]> {
 
 /**
  * Chains monthly GUS CPI readings into a price index. GUS publishes annual
- * YoY, so each level is anchored to the level twelve months earlier; the base
- * is arbitrary (100) and only ratios between months are used.
+ * YoY only, so the monthly factor is approximated as (1 + yoy)^(1/12): every
+ * month gets a level on one continuous scale, and a 12-month window grows by
+ * roughly the published annual rate. The base is arbitrary and only ratios
+ * between months are used.
  */
 function buildIndex(rows: CpiRow[]): Map<string, number> {
 	const levels = new Map<string, number>();
-	for (let index = 0; index < rows.length; index += 1) {
-		const row = rows[index];
-		const base =
-			index >= 12 ? (levels.get(rows[index - 12].month) ?? 100) : 100;
-		levels.set(row.month, base * (1 + row.yoy / 100));
+	let level = 100;
+	for (const row of rows) {
+		level *= (1 + row.yoy / 100) ** (1 / 12);
+		levels.set(row.month, level);
 	}
 	return levels;
 }
@@ -68,7 +77,7 @@ export async function ensureCpiSeries(): Promise<void> {
 		for (const row of rows) {
 			tx.run(sql`
 				insert into analytics_cpi_month (month, yoy, index_level, updated_at)
-				values (${row.month}, ${row.yoy}, ${levels.get(row.month) ?? 100}, ${updatedAt})
+				values (${row.month}, ${row.yoy}, ${levels.get(row.month) ?? 0}, ${updatedAt})
 			`);
 		}
 	});

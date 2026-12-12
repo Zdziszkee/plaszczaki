@@ -1,19 +1,22 @@
 import {
 	and,
 	between,
-	count,
-	desc,
 	eq,
 	gte,
 	isNotNull,
 	type SQL,
+	type SQLWrapper,
 	sql,
 } from "drizzle-orm";
 import { db } from "#/db";
 import { listing, source, sourceCatalog } from "#/db/schema";
+import { effectiveMarketExpression } from "#/lib/listing-filters";
 import { BUILDING_TYPE_LABELS, CONDITION_LABELS } from "#/lib/listing-labels";
 import { publicSourceConditions } from "#/lib/queries/public-sources";
+import { representativeListingIds } from "./offers-dedupe";
 import {
+	foldCity,
+	foldedCity,
 	histogram,
 	MIN_SAMPLE,
 	medianRows,
@@ -26,7 +29,43 @@ import type {
 	OffersPayload,
 } from "./types";
 
-const OFFERS_FROM = sql`${listing} inner join ${sourceCatalog} on ${sourceCatalog.id} = ${listing.sourceId}`;
+/**
+ * Raw source rows, one per listing. Kept for the source-coverage card, which
+ * measures what each source provides (volume, geocoding, prices): folding
+ * cross-posts would credit a syndicated offer to one source only and understate
+ * the others, turning a data-quality metric into a deduplication artifact.
+ */
+const RAW_OFFERS_FROM = sql`${listing} inner join ${sourceCatalog} on ${sourceCatalog.id} = ${listing.sourceId}`;
+
+const REPRESENTATIVES_PREFIX = "analytics_representatives_";
+
+/**
+ * Materializes the representative listing ids in a temp table once per
+ * payload, so the deduplication window runs once instead of once per aggregate
+ * query. Temp tables are per connection; the random suffix keeps concurrent
+ * requests on the shared connection apart.
+ */
+async function createRepresentatives(): Promise<string> {
+	const name = `${REPRESENTATIVES_PREFIX}${crypto.randomUUID().replaceAll("-", "")}`;
+	await db.run(
+		sql`create temp table ${sql.identifier(name)} as ${representativeListingIds()}`,
+	);
+	try {
+		await db.run(
+			sql`create index ${sql.identifier(`${name}_id`)} on ${sql.identifier(name)}(id)`,
+		);
+	} catch (error) {
+		await dropRepresentatives(name);
+		throw error;
+	}
+	return name;
+}
+
+async function dropRepresentatives(name: string): Promise<void> {
+	await db.run(sql`drop table if exists ${sql.identifier(name)}`);
+}
+
+const CITY_KEY = foldedCity(listing.city);
 
 /** Plausible ranges per property type; rent uses much lower per-m² values. */
 const SALE_GUARDRAILS: Record<
@@ -92,7 +131,12 @@ function baseConditions(filters: AnalyticsSearch): SQL[] {
 		sql`${area} between ${guardrail.area[0]} and ${guardrail.area[1]}`,
 		...publicSourceConditions,
 	];
-	if (filters.city) conditions.push(eq(listing.city, filters.city));
+	if (filters.city) {
+		conditions.push(sql`${CITY_KEY} = ${foldCity(filters.city)}`);
+	}
+	if (filters.market) {
+		conditions.push(sql`${effectiveMarketExpression()} = ${filters.market}`);
+	}
 	if (
 		filters.rooms &&
 		(filters.propertyType === "flat" || filters.propertyType === "house")
@@ -106,9 +150,22 @@ function baseConditions(filters: AnalyticsSearch): SQL[] {
 	return conditions;
 }
 
+/** Group aliases under one display label so a category is not split in two. */
+function canonicalLabelKey(
+	column: SQLWrapper,
+	labels: Record<string, string>,
+): SQL {
+	let expression = sql`case`;
+	for (const [raw, label] of Object.entries(labels)) {
+		expression = sql`${expression} when ${column} = ${raw} then ${label}`;
+	}
+	return sql`${expression} else ${column} end`;
+}
+
 const ROOM_KEY = sql`case when ${listing.rooms} is null then '?' when ${listing.rooms} >= 5 then '5+' else cast(${listing.rooms} as text) end`;
 const DECADE_KEY = sql`cast((${listing.buildYear} / 10) * 10 as text)`;
-const BUILDING_KEY = sql`${listing.buildingType} || '·' || case when ${listing.elevator} then '1' else '0' end`;
+const CONDITION_KEY = canonicalLabelKey(listing.condition, CONDITION_LABELS);
+const BUILDING_KEY = sql`${canonicalLabelKey(listing.buildingType, BUILDING_TYPE_LABELS)} || '·' || case when ${listing.elevator} is null then '?' when ${listing.elevator} then '1' else '0' end`;
 const PLOT_BUCKET_KEY = sql`case
 	when coalesce(${listing.areaM2}, ${listing.landAreaM2}) < 500 then '1'
 	when coalesce(${listing.areaM2}, ${listing.landAreaM2}) < 1000 then '2'
@@ -119,12 +176,33 @@ end`;
 export async function offersPayload(
 	filters: AnalyticsSearch,
 ): Promise<OffersPayload> {
+	const representatives = await createRepresentatives();
+	try {
+		return await offersPayloadDeduped(filters, representatives);
+	} finally {
+		await dropRepresentatives(representatives);
+	}
+}
+
+async function offersPayloadDeduped(
+	filters: AnalyticsSearch,
+	representatives: string,
+): Promise<OffersPayload> {
+	/** Deduplicated rows for every market aggregate: one representative per key. */
+	const OFFERS_FROM = sql`${listing} inner join ${sql.identifier(representatives)} as reps on reps.id = ${listing.id} inner join ${sourceCatalog} on ${sourceCatalog.id} = ${listing.sourceId}`;
 	const where = and(...baseConditions(filters)) as SQL;
 	const cityListWhere = and(
+		...baseConditions({ ...filters, city: undefined, rooms: undefined }),
+		isNotNull(listing.city),
+		sql`${CITY_KEY} <> ''`,
+	) as SQL;
+	const coverageWhere = and(
 		eq(listing.offerType, filters.offerType),
 		eq(listing.propertyType, filters.propertyType),
-		isNotNull(listing.city),
-		isNotNull(listing.pricePerM2Pln),
+		...(filters.city ? [sql`${CITY_KEY} = ${foldCity(filters.city)}`] : []),
+		...(filters.market
+			? [sql`${effectiveMarketExpression()} = ${filters.market}`]
+			: []),
 		...publicSourceConditions,
 	) as SQL;
 	const supportsRooms =
@@ -142,32 +220,43 @@ export async function offersPayload(
 
 	const [
 		total,
-		cities,
+		cityRows,
 		cityMedians,
 		histogramPayload,
 		scatterRows,
 		byRooms,
+		byRoomsTotal,
 		rentByRooms,
 		plotBuckets,
+		byPlotBuildability,
+		byLandCategory,
 		byCondition,
 		byDecade,
 		byBuilding,
 		coverage,
 	] = await Promise.all([
 		scalarCount(OFFERS_FROM, where),
-		db
-			.select({ name: listing.city, total: count() })
-			.from(listing)
-			.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
-			.where(cityListWhere)
-			.groupBy(listing.city)
-			.orderBy(desc(count()), listing.city)
-			.limit(40),
+		db.all(sql`
+			select key, label, total from (
+				select key, label,
+					sum(total) over (partition by key) as total,
+					row_number() over (partition by key order by total desc, label) as rn
+				from (
+					select ${CITY_KEY} as key, ${listing.city} as label, count(*) as total
+					from ${OFFERS_FROM}
+					where ${cityListWhere}
+					group by key, label
+				)
+			)
+			where rn = 1
+			order by total desc, label asc
+			limit 40
+		`),
 		medianRows({
-			key: sql`${listing.city}`,
+			key: CITY_KEY,
 			value: sql`${listing.pricePerM2Pln}`,
 			from: OFFERS_FROM,
-			where,
+			where: and(where, isNotNull(listing.city), sql`${CITY_KEY} <> ''`) as SQL,
 			minCount: MIN_SAMPLE.cityOffers,
 			orderBy: sql`count desc`,
 			limit: 15,
@@ -187,7 +276,7 @@ export async function offersPayload(
 				${listing.pricePln} as price
 			from ${OFFERS_FROM}
 			where ${where} and ${area} is not null
-			order by random()
+			order by ${listing.id}
 			limit 1500
 		`),
 		supportsRooms
@@ -196,6 +285,20 @@ export async function offersPayload(
 					value: sql`${listing.pricePerM2Pln}`,
 					from: OFFERS_FROM,
 					where: and(where, isNotNull(listing.rooms)) as SQL,
+					minCount: MIN_SAMPLE.group,
+					orderBy: sql`key asc`,
+				})
+			: Promise.resolve([]),
+		supportsRooms
+			? medianRows({
+					key: ROOM_KEY,
+					value: sql`${listing.pricePln}`,
+					from: OFFERS_FROM,
+					where: and(
+						where,
+						isNotNull(listing.rooms),
+						isNotNull(listing.pricePln),
+					) as SQL,
 					minCount: MIN_SAMPLE.group,
 					orderBy: sql`key asc`,
 				})
@@ -212,6 +315,9 @@ export async function offersPayload(
 						sql`${listing.pricePerM2Pln} between ${rentGuardrail.price[0]} and ${rentGuardrail.price[1]}`,
 						sql`${area} between ${rentGuardrail.area[0]} and ${rentGuardrail.area[1]}`,
 						isNotNull(listing.rooms),
+						...(filters.city
+							? [sql`${CITY_KEY} = ${foldCity(filters.city)}`]
+							: []),
 						...publicSourceConditions,
 					) as SQL,
 					minCount: MIN_SAMPLE.group,
@@ -229,16 +335,35 @@ export async function offersPayload(
 					label: (key) => PLOT_BUCKETS[key] ?? key,
 				})
 			: Promise.resolve([]),
+		filters.propertyType === "plot"
+			? medianRows({
+					key: sql`${listing.plotBuildability}`,
+					value: sql`${listing.pricePerM2Pln}`,
+					from: OFFERS_FROM,
+					where: and(where, isNotNull(listing.plotBuildability)) as SQL,
+					minCount: MIN_SAMPLE.group,
+					orderBy: sql`median desc`,
+				})
+			: Promise.resolve([]),
+		filters.propertyType === "plot"
+			? medianRows({
+					key: sql`${listing.parcelLandCategory}`,
+					value: sql`${listing.pricePerM2Pln}`,
+					from: OFFERS_FROM,
+					where: and(where, isNotNull(listing.parcelLandCategory)) as SQL,
+					minCount: MIN_SAMPLE.group,
+					orderBy: sql`median desc`,
+				})
+			: Promise.resolve([]),
 		supportsCondition
 			? medianRows({
-					key: sql`${listing.condition}`,
+					key: CONDITION_KEY,
 					value: sql`${listing.pricePerM2Pln}`,
 					from: OFFERS_FROM,
 					where: and(where, isNotNull(listing.condition)) as SQL,
 					minCount: MIN_SAMPLE.group,
 					orderBy: sql`median desc`,
 					limit: 8,
-					label: (key) => CONDITION_LABELS[key] ?? key,
 				})
 			: Promise.resolve([]),
 		supportsCondition
@@ -266,10 +391,10 @@ export async function offersPayload(
 			select
 				${listing.sourceId} as id,
 				count(*) as total,
-				sum(case when ${listing.lat} is not null then 1 else 0 end) as geocoded,
-				sum(case when ${listing.pricePerM2Pln} is not null then 1 else 0 end) as priced
-			from ${OFFERS_FROM}
-			where ${where}
+				sum(case when ${listing.lat} is not null and ${listing.lng} is not null then 1 else 0 end) as geocoded,
+				sum(case when ${listing.pricePln} is not null or ${listing.pricePerM2Pln} is not null then 1 else 0 end) as priced
+			from ${RAW_OFFERS_FROM}
+			where ${coverageWhere}
 			group by ${listing.sourceId}
 			order by total desc
 			limit 12
@@ -281,6 +406,12 @@ export async function offersPayload(
 			(row) => [row.id, row.label],
 		),
 	);
+	const cityLabels = new Map(
+		(cityRows as unknown as Record<string, unknown>[]).map((row) => [
+			String(row.key ?? ""),
+			String(row.label ?? ""),
+		]),
+	);
 
 	return {
 		generatedAt: new Date().toISOString(),
@@ -288,11 +419,16 @@ export async function offersPayload(
 		offerType: filters.offerType,
 		prices: filters.prices,
 		total,
-		cities: cities.map((row) => ({
-			name: row.name ?? "",
-			count: toNumber(row.total),
+		cities: (cityRows as unknown as Record<string, unknown>[])
+			.map((row) => ({
+				name: String(row.label ?? ""),
+				count: toNumber(row.total),
+			}))
+			.filter((row) => row.name),
+		cityMedians: cityMedians.map((row) => ({
+			...row,
+			label: cityLabels.get(row.key) ?? row.key,
 		})),
-		cityMedians,
 		histogram: histogramPayload,
 		scatter: (scatterRows as unknown as Record<string, unknown>[]).map(
 			(row) => ({
@@ -302,16 +438,19 @@ export async function offersPayload(
 			}),
 		),
 		byRooms,
+		byRoomsTotal,
 		rentByRooms,
 		plotBuckets,
+		byPlotBuildability,
+		byLandCategory,
 		byCondition,
 		byDecade,
 		byBuilding: byBuilding
 			.map((row) => {
 				const [label, elevator] = row.key.split("·");
 				return {
-					label: BUILDING_TYPE_LABELS[label] ?? label,
-					elevator: elevator === "1",
+					label,
+					elevator: elevator === "1" ? true : elevator === "0" ? false : null,
 					count: row.count,
 					median: row.median,
 				};

@@ -1,10 +1,17 @@
 import { and, between, eq, isNotNull, type SQL, sql } from "drizzle-orm";
-import { analyticsRcnPoint, listing, sourceCatalog } from "#/db/schema";
+import {
+	analyticsCpiMonth,
+	analyticsRcnPoint,
+	listing,
+	sourceCatalog,
+} from "#/db/schema";
+import { effectiveMarketExpression } from "#/lib/listing-filters";
 import { publicSourceConditions } from "#/lib/queries/public-sources";
 import { cpiSnapshot } from "./cpi.server";
 import { ensureRcnRollup } from "./rollup.server";
 import {
 	foldCity,
+	foldedCity,
 	GUARDRAILS,
 	MIN_SAMPLE,
 	medianRows,
@@ -13,7 +20,7 @@ import {
 import type { AnalyticsSearch, GapPayload, GapRow } from "./types";
 
 const OFFERS_FROM = sql`${listing} inner join ${sourceCatalog} on ${sourceCatalog.id} = ${listing.sourceId}`;
-const RCN_FROM = sql`${analyticsRcnPoint}`;
+const RCN_FROM = sql`${analyticsRcnPoint} left join ${analyticsCpiMonth} on ${analyticsCpiMonth.month} = ${analyticsRcnPoint.documentMonth}`;
 
 /**
  * Offer-vs-transaction gap by city. Both sides must clear a sample minimum and
@@ -27,12 +34,13 @@ export async function gapPayload(
 	const snapshot = await cpiSnapshot();
 	const realRcnValue =
 		filters.prices === "real" && snapshot.latestLevel !== null
-			? sql`${analyticsRcnPoint.pricePerM2Pln} * ${snapshot.latestLevel} / case when ${analyticsRcnPoint.cpiIndex} > 1 then ${analyticsRcnPoint.cpiIndex} else ${snapshot.latestLevel} end`
+			? sql`case when ${analyticsCpiMonth.indexLevel} > 0 then ${analyticsRcnPoint.pricePerM2Pln} * ${snapshot.latestLevel} / ${analyticsCpiMonth.indexLevel} else null end`
 			: sql`${analyticsRcnPoint.pricePerM2Pln}`;
 
 	const offerWhere = and(
 		eq(listing.offerType, "sale"),
 		eq(listing.propertyType, "flat"),
+		sql`${effectiveMarketExpression()} = 'secondary'`,
 		isNotNull(listing.city),
 		isNotNull(listing.pricePerM2Pln),
 		between(
@@ -64,7 +72,7 @@ export async function gapPayload(
 			limit: 60,
 		}),
 		medianRows({
-			key: sql`${analyticsRcnPoint.city}`,
+			key: foldedCity(analyticsRcnPoint.city),
 			value: realRcnValue,
 			from: RCN_FROM,
 			where: rcnWhere,
@@ -78,10 +86,7 @@ export async function gapPayload(
 	for (const row of rcn) {
 		const key = foldCity(row.key);
 		if (!key) continue;
-		const existing = rcnByKey.get(key);
-		if (!existing || row.count > existing.count) {
-			rcnByKey.set(key, { median: row.median, count: row.count });
-		}
+		rcnByKey.set(key, { median: row.median, count: row.count });
 	}
 
 	const rows: GapRow[] = [];

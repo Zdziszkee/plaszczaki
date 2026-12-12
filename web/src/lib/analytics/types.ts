@@ -26,6 +26,9 @@ export type AnalyticsRcnKind = (typeof ANALYTICS_RCN_KINDS)[number];
 export const ANALYTICS_RCN_MARKETS = ["all", "primary", "secondary"] as const;
 export type AnalyticsRcnMarket = (typeof ANALYTICS_RCN_MARKETS)[number];
 
+export const ANALYTICS_MARKETS = ["primary", "secondary"] as const;
+export type AnalyticsMarket = (typeof ANALYTICS_MARKETS)[number];
+
 export const ANALYTICS_MONTH_OPTIONS = [1, 3, 6, 12, 36, 60, 120] as const;
 export type AnalyticsMonths = (typeof ANALYTICS_MONTH_OPTIONS)[number];
 
@@ -38,6 +41,7 @@ export type AnalyticsSearch = {
 	prices: AnalyticsPriceMode;
 	city?: string;
 	rooms?: AnalyticsRooms;
+	market?: AnalyticsMarket;
 	rcnKind: AnalyticsRcnKind;
 	rcnMarket: AnalyticsRcnMarket;
 	months: AnalyticsMonths;
@@ -89,13 +93,16 @@ export type OffersPayload = {
 	histogram: HistogramPayload;
 	scatter: { area: number; pricePerM2: number; price: number }[];
 	byRooms: MedianPoint[];
+	byRoomsTotal: MedianPoint[];
 	rentByRooms: MedianPoint[];
 	plotBuckets: MedianPoint[];
+	byPlotBuildability: MedianPoint[];
+	byLandCategory: MedianPoint[];
 	byCondition: MedianPoint[];
 	byDecade: MedianPoint[];
 	byBuilding: {
 		label: string;
-		elevator: boolean;
+		elevator: boolean | null;
 		count: number;
 		median: number;
 	}[];
@@ -154,6 +161,7 @@ export type RcnPayload = {
 	histogramTotal: HistogramPayload;
 	counties: MedianPoint[];
 	plotQuarterly: PlotQuarterPoint[];
+	areaBuckets: MedianPoint[];
 	cities: { name: string; count: number }[];
 	coverage: {
 		regionId: string;
@@ -180,6 +188,95 @@ export type GapPayload = {
 };
 
 export type MacroSeriesPoint = { period: string; value: number };
+
+export type MacroSupplyPoint = {
+	year: number;
+	completed: number | null;
+	permits: number | null;
+	population: number | null;
+};
+
+export type MacroHousingSupply = {
+	updatedAt: string | null;
+	poland: {
+		dwellingsPer1000: number | null;
+		floorAreaPerPersonM2: number | null;
+		personsPerDwelling: number | null;
+		dwellingsStock: number | null;
+		completed: number | null;
+		completedYearAgo: number | null;
+		completedForSaleOrRent: number | null;
+		permits: number | null;
+		population: number | null;
+		populationChange: number | null;
+		netForeignMigration: number | null;
+		medianAge: number | null;
+		populationForecast: {
+			year2030: number | null;
+			year2040: number | null;
+			year2050: number | null;
+		} | null;
+		completedYearToDate: {
+			year: number;
+			month: number;
+			completed: number;
+			completedYearAgo: number;
+			changePct: number;
+		} | null;
+	} | null;
+	malopolskie: {
+		name: string;
+		completed: number | null;
+		permits: number | null;
+		populationChange: number | null;
+		dwellingsPer1000: number | null;
+	} | null;
+	history: MacroSupplyPoint[];
+};
+
+export type MacroEntryThreshold = {
+	asOf: string | null;
+	flatAreaM2: number | null;
+	downPaymentPct: number | null;
+	termYears: number | null;
+	cities: {
+		city: string;
+		requiredGrossMonthly: number;
+		installment: number;
+		employeesAbovePct: number;
+		pricePerM2: number;
+		m2ForMedianWage: number;
+	}[];
+};
+
+export type MacroWages = {
+	period: string | null;
+	averagePln: number | null;
+	medianPln: number | null;
+	medianPeriod: string | null;
+	shareBelowMeanPct: number | null;
+	realYoyPct: number | null;
+};
+
+export type MacroLandPrices = {
+	windowFrom: string | null;
+	dataUntil: string | null;
+	country: {
+		medianM2: number;
+		p25M2: number;
+		p75M2: number;
+		medianAreaM2: number;
+		medianPricePln: number;
+		transactions: number;
+	} | null;
+	voivodeships: {
+		name: string;
+		medianM2: number;
+		p25M2: number;
+		p75M2: number;
+		transactions: number;
+	}[];
+};
 
 export type MacroPayload = {
 	generatedAt: string;
@@ -232,6 +329,10 @@ export type MacroPayload = {
 		date: string | null;
 		points: MacroSeriesPoint[];
 	} | null;
+	supply: MacroHousingSupply | null;
+	entryThreshold: MacroEntryThreshold | null;
+	wages: MacroWages | null;
+	landPrices: MacroLandPrices | null;
 };
 
 export const MACRO_ATTRIBUTION =

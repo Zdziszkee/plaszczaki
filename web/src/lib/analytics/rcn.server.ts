@@ -1,11 +1,18 @@
 import { and, eq, gte, isNotNull, type SQL, sql } from "drizzle-orm";
 import { db } from "#/db";
-import { analyticsRcnPoint, analyticsRcnVolume } from "#/db/schema";
+import {
+	analyticsCpiMonth,
+	analyticsRcnPoint,
+	analyticsRcnVolume,
+} from "#/db/schema";
 import { type CpiSnapshot, cpiSnapshot } from "./cpi.server";
 import { ensureRcnRollup } from "./rollup.server";
 import {
 	countyLabel,
+	foldCity,
+	foldedCity,
 	histogram,
+	isMonthComplete,
 	isQuarterComplete,
 	MIN_SAMPLE,
 	medianRows,
@@ -14,6 +21,7 @@ import {
 	toNumber,
 } from "./sql";
 import type {
+	AnalyticsRooms,
 	AnalyticsSearch,
 	HistogramPayload,
 	MedianPoint,
@@ -23,13 +31,51 @@ import type {
 } from "./types";
 import { ANALYTICS_RCN_REGION } from "./types";
 
-const ROLLUP_FROM = sql`${analyticsRcnPoint}`;
+const ROLLUP_FROM = sql`${analyticsRcnPoint} left join ${analyticsCpiMonth} on ${analyticsCpiMonth.month} = ${analyticsRcnPoint.documentMonth}`;
 const ROOM_KEY = sql`case when ${analyticsRcnPoint.rooms} is null then '?' when ${analyticsRcnPoint.rooms} >= 5 then '5+' else cast(${analyticsRcnPoint.rooms} as text) end`;
+
+const AREA_BUCKET_LABELS: Record<"flat" | "plot", Record<string, string>> = {
+	flat: {
+		"1": "< 40 m²",
+		"2": "40–60 m²",
+		"3": "60–90 m²",
+		"4": "90–120 m²",
+		"5": "≥ 120 m²",
+	},
+	plot: {
+		"1": "< 500 m²",
+		"2": "500–1000 m²",
+		"3": "1000–5000 m²",
+		"4": "≥ 5000 m²",
+	},
+};
+
+function areaBucketKey(kind: "flat" | "plot"): SQL {
+	if (kind === "plot") {
+		return sql`case
+			when ${analyticsRcnPoint.areaM2} < 500 then '1'
+			when ${analyticsRcnPoint.areaM2} < 1000 then '2'
+			when ${analyticsRcnPoint.areaM2} < 5000 then '3'
+			else '4'
+		end`;
+	}
+	return sql`case
+		when ${analyticsRcnPoint.areaM2} < 40 then '1'
+		when ${analyticsRcnPoint.areaM2} < 60 then '2'
+		when ${analyticsRcnPoint.areaM2} < 90 then '3'
+		when ${analyticsRcnPoint.areaM2} < 120 then '4'
+		else '5'
+	end`;
+}
 
 /** Expresses a historical nominal column in the latest month's PLN. */
 function priceValue(column: SQL, real: boolean, snapshot: CpiSnapshot): SQL {
 	if (!real || snapshot.latestLevel === null) return column;
-	return sql`${column} * ${snapshot.latestLevel} / case when ${analyticsRcnPoint.cpiIndex} > 1 then ${analyticsRcnPoint.cpiIndex} else ${snapshot.latestLevel} end`;
+	// The CPI level is joined per transaction month at query time, so a rebuilt
+	// CPI series applies to every row instead of the level frozen at rollup time.
+	// Rows without a CPI month cannot be deflated and are excluded rather than
+	// silently mixed in as nominal prices.
+	return sql`case when ${analyticsCpiMonth.indexLevel} > 0 then ${column} * ${snapshot.latestLevel} / ${analyticsCpiMonth.indexLevel} else null end`;
 }
 
 type RcnScope = {
@@ -38,6 +84,7 @@ type RcnScope = {
 	market: "all" | "primary" | "secondary";
 	city?: string;
 	county?: string;
+	rooms?: AnalyticsRooms;
 };
 
 function scopeConditions(scope: RcnScope): SQL[] {
@@ -50,10 +97,20 @@ function scopeConditions(scope: RcnScope): SQL[] {
 		conditions.push(eq(analyticsRcnPoint.market, scope.market));
 	}
 	if (scope.city) {
-		conditions.push(sql`${analyticsRcnPoint.city} = upper(${scope.city})`);
+		conditions.push(
+			sql`${foldedCity(analyticsRcnPoint.city)} = ${foldCity(scope.city)}`,
+		);
 	}
 	if (scope.county) {
 		conditions.push(eq(analyticsRcnPoint.countyTeryt, scope.county));
+	}
+	// Rooms only exist for flats; the filter uses the same "5+" bucket as offers.
+	if (scope.kind === "flat" && scope.rooms) {
+		conditions.push(
+			scope.rooms === "5+"
+				? gte(analyticsRcnPoint.rooms, 5)
+				: eq(analyticsRcnPoint.rooms, Number(scope.rooms)),
+		);
 	}
 	return conditions;
 }
@@ -167,6 +224,7 @@ export async function rcnPayload(
 		months: filters.months,
 		market: filters.rcnMarket,
 		city: filters.city,
+		rooms: filters.rooms,
 	};
 	const where = and(...scopeConditions(scope)) as SQL;
 	const volumeCutoff = monthsCutoffIso(filters.months).slice(0, 7);
@@ -176,8 +234,10 @@ export async function rcnPayload(
 		monthly,
 		monthlyTotal,
 		rooms,
+		areaBuckets,
 		primaryQuarters,
 		secondaryQuarters,
+		marketCountRows,
 		volumeRows,
 		priceHistogram,
 		totalHistogram,
@@ -215,8 +275,25 @@ export async function rcnPayload(
 					orderBy: sql`key asc`,
 				})
 			: Promise.resolve([]),
+		medianRows({
+			key: areaBucketKey(filters.rcnKind),
+			value: m2,
+			from: ROLLUP_FROM,
+			where: and(where, isNotNull(analyticsRcnPoint.areaM2)) as SQL,
+			minCount: 10,
+			orderBy: sql`key asc`,
+			label: (key) => AREA_BUCKET_LABELS[filters.rcnKind][key] ?? key,
+		}),
 		quarterlySeries(scope, "primary", m2),
 		quarterlySeries(scope, "secondary", m2),
+		db.all(sql`
+			select ${analyticsRcnPoint.documentQuarter} as quarter,
+				${analyticsRcnPoint.market} as market,
+				count(*) as total
+			from ${ROLLUP_FROM}
+			where ${and(...scopeConditions({ ...scope, market: "all" }))}
+			group by 1, 2
+		`),
 		db.all(sql`
 			select month, object_kind, total
 			from ${analyticsRcnVolume}
@@ -227,8 +304,8 @@ export async function rcnPayload(
 			value: m2,
 			from: ROLLUP_FROM,
 			where,
-			min: filters.rcnKind === "plot" ? 5 : 3000,
-			max: filters.rcnKind === "plot" ? 400 : 35_000,
+			min: filters.rcnKind === "plot" ? 1 : 3000,
+			max: filters.rcnKind === "plot" ? 1000 : 35_000,
 			bins: 20,
 		}),
 		totalPriceHistogram(
@@ -291,47 +368,81 @@ export async function rcnPayload(
 			) latest on latest.id = i.id
 			order by i.region_id, i.object_kind
 		`),
-		db.all(sql`select max(document_date) as value from ${analyticsRcnPoint}`),
+		// Flats and plots are imported separately, so each kind has its own
+		// newest document; a shared cutoff would mark a quarter complete while
+		// that kind's import still lags behind.
+		db.all(sql`
+			select object_kind, max(document_date) as value
+			from ${analyticsRcnPoint}
+			group by object_kind
+		`),
 	]);
 
-	const maxDate = String(
-		(maxDateRows as unknown as Record<string, unknown>[])[0]?.value ?? "",
-	);
+	const maxDateByKind = new Map<string, string>();
+	for (const row of maxDateRows as unknown as Record<string, unknown>[]) {
+		const kind = String(row.object_kind ?? "");
+		const value = String(row.value ?? "");
+		if (kind && value) maxDateByKind.set(kind, value);
+	}
+	const maxDate = [...maxDateByKind.values()].sort().at(-1) ?? "";
+	const scopeMaxDate = maxDateByKind.get(filters.rcnKind) ?? maxDate;
+	const plotMaxDate = maxDateByKind.get("plot") ?? maxDate;
 	const totalByQuarter = new Map(
 		plotQuarterlyTotal.map((row) => [row.key, row.median]),
 	);
 	const quarterly = mergeQuarters(primaryQuarters, secondaryQuarters).filter(
-		(row) => isQuarterComplete(row.key, maxDate),
+		(row) => isQuarterComplete(row.key, scopeMaxDate),
 	);
-	const marketShare = quarterly.map((row) => {
-		const transactions = row.primaryCount + row.secondaryCount;
-		return {
-			key: row.key,
-			label: row.label,
-			primary: row.primaryCount,
-			secondary: row.secondaryCount,
-			sharePrimaryPct:
-				transactions > 0
-					? Math.round((row.primaryCount / transactions) * 1000) / 10
-					: 0,
-		};
-	});
+	// Shares need real counts: the median query drops quarters below its
+	// sample threshold, which would fake 100% shares.
+	const marketCounts = new Map<
+		string,
+		{ primary: number; secondary: number }
+	>();
+	for (const row of marketCountRows as unknown as Record<string, unknown>[]) {
+		const key = String(row.quarter ?? "");
+		if (!isQuarterComplete(key, scopeMaxDate)) continue;
+		const market = String(row.market ?? "");
+		const counts = marketCounts.get(key) ?? { primary: 0, secondary: 0 };
+		if (market === "primary") counts.primary += toNumber(row.total);
+		else if (market === "secondary") counts.secondary += toNumber(row.total);
+		marketCounts.set(key, counts);
+	}
+	const marketShare = [...marketCounts.entries()]
+		.filter(([, counts]) => counts.primary + counts.secondary > 0)
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([key, counts]) => {
+			const transactions = counts.primary + counts.secondary;
+			return {
+				key,
+				label: key.replace(" ", " · "),
+				primary: counts.primary,
+				secondary: counts.secondary,
+				sharePrimaryPct:
+					Math.round((counts.primary / transactions) * 1000) / 10,
+			};
+		});
 
 	return {
 		generatedAt: new Date().toISOString(),
 		prices: filters.prices,
 		total,
-		monthly,
-		monthlyTotal,
+		monthly: monthly.filter((row) => isMonthComplete(row.key, maxDate)),
+		monthlyTotal: monthlyTotal.filter((row) =>
+			isMonthComplete(row.key, maxDate),
+		),
 		rooms,
+		areaBuckets,
 		marketShare,
 		quarterly,
-		volume: mergeVolume(volumeRows as unknown as Record<string, unknown>[]),
+		volume: mergeVolume(
+			volumeRows as unknown as Record<string, unknown>[],
+		).filter((row) => isMonthComplete(row.key, maxDate)),
 		histogram: priceHistogram,
 		histogramTotal: totalHistogram,
 		counties,
 		plotQuarterly: plotQuarterly
-			.filter((row) => isQuarterComplete(row.key, maxDate))
+			.filter((row) => isQuarterComplete(row.key, plotMaxDate))
 			.map((row) => ({
 				key: row.key,
 				label: row.label,

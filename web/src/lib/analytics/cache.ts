@@ -27,6 +27,7 @@ export async function cached<T>(
 	const now = Date.now();
 	const entry = store.get(key);
 	if (entry && entry.expiresAt > now) return entry.value as T;
+	if (entry) store.delete(key);
 
 	const pending = inflight.get(key);
 	if (pending) return pending as Promise<T>;
@@ -55,13 +56,14 @@ export type CachedJson<T> = {
 } | null;
 
 /** Bump when the cached payload shape changes. */
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 
 export async function readJsonCache<T>(): Promise<CachedJson<T>> {
 	try {
 		const raw = await readFile(JSON_CACHE_PATH, "utf8");
 		const parsed = JSON.parse(raw) as CachedJson<T>;
 		if (!parsed || typeof parsed.savedAt !== "number") return null;
+		if (parsed.savedAt > Date.now()) return null;
 		if (parsed.version !== CACHE_VERSION) return null;
 		return parsed;
 	} catch {

@@ -12,6 +12,7 @@ import OfferCharts from "#/components/analytics/OfferCharts";
 import RcnCharts from "#/components/analytics/RcnCharts";
 import { Badge } from "#/components/ui/badge";
 import { Skeleton } from "#/components/ui/skeleton";
+import { int } from "#/lib/analytics/format";
 import { parseAnalyticsSearch } from "#/lib/analytics/params";
 import {
 	gapQueryOptions,
@@ -131,7 +132,6 @@ function AnalyticsPage() {
 		void navigate({ search: { ...DEFAULT_ANALYTICS_SEARCH }, replace: false });
 	};
 
-	const histogram = offers.histogram.quantiles;
 	const coverage = rcn.coverage.filter((row) => row.status === "ok");
 	const lastImport = coverage
 		.map((row) => row.finishedAt)
@@ -155,10 +155,10 @@ function AnalyticsPage() {
 					Rynek nieruchomości w liczbach
 				</h1>
 				<p className="max-w-3xl text-sm text-muted-foreground md:text-base">
-					Mediany cen ofertowych z 42 tys. ogłoszeń i transakcyjnych z rejestru
-					cen nieruchomości, rozkłady, luka negocjacyjna oraz otoczenie
-					makroekonomiczne. Każdy wykres pokazuje, jak go czytać i co z niego
-					wynika.
+					Mediany cen ofertowych z {int(offers.total)} ogłoszeń i transakcyjnych
+					z rejestru cen nieruchomości, rozkłady, luka negocjacyjna oraz
+					otoczenie makroekonomiczne. Każdy wykres pokazuje, jak go czytać i co
+					z niego wynika.
 				</p>
 			</header>
 
@@ -176,7 +176,13 @@ function AnalyticsPage() {
 					Nie udało się policzyć analiz ofert: {offersQuery.error.message}
 				</p>
 			) : (
-				<KpiStrip offers={offers} rcn={rcn} gap={gap} macro={macro} />
+				<KpiStrip
+					offers={offers}
+					rcn={rcn}
+					gap={gap}
+					macro={macro}
+					city={filters.city}
+				/>
 			)}
 
 			<Section
@@ -209,12 +215,7 @@ function AnalyticsPage() {
 			</Section>
 
 			<footer className="flex flex-col gap-2 border-t pt-4 text-xs text-muted-foreground">
-				<p>
-					{histogram
-						? `Mediana ofert: ${Math.round(histogram.median).toLocaleString("pl-PL")} zł/m² (n = ${histogram.count.toLocaleString("pl-PL")}). `
-						: ""}
-					Zakres ofert: sprzedaż i najem mieszkań, filtry jak wyżej.
-				</p>
+				<p>Zakres ofert: sprzedaż i najem mieszkań, filtry jak wyżej.</p>
 				<p>{RCN_ATTRIBUTION}.</p>
 				<p>{MACRO_ATTRIBUTION}</p>
 			</footer>

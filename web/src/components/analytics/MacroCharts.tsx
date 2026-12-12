@@ -1,4 +1,11 @@
-import { barX, defineChart, lineY, ruleY } from "@tanstack/charts";
+import {
+	barX,
+	barY,
+	colorLegend,
+	defineChart,
+	lineY,
+	ruleY,
+} from "@tanstack/charts";
 import { Chart } from "@tanstack/charts/react";
 import { scaleBand } from "@tanstack/charts/scales/band";
 import { scaleLinear } from "@tanstack/charts/scales/linear";
@@ -6,8 +13,20 @@ import { tooltip } from "@tanstack/charts/tooltip";
 import { useMemo } from "react";
 import ChartCard, { ChartEmpty } from "#/components/analytics/ChartCard";
 import { Badge } from "#/components/ui/badge";
-import { CHART_COLORS, dec, monthLabel, percent } from "#/lib/analytics/format";
-import type { MacroPayload, MacroSeriesPoint } from "#/lib/analytics/types";
+import {
+	CHART_COLORS,
+	dec,
+	int,
+	monthLabel,
+	percent,
+} from "#/lib/analytics/format";
+import type {
+	MacroEntryThreshold,
+	MacroHousingSupply,
+	MacroLandPrices,
+	MacroPayload,
+	MacroSeriesPoint,
+} from "#/lib/analytics/types";
 
 const HEIGHT = 260;
 
@@ -29,6 +48,13 @@ const percentAxis = {
 	axis: { ticks: { format: (value: number) => `${dec(value, 2)}%` } },
 } as const;
 
+const countAxis = {
+	scale: scaleLinear,
+	nice: true,
+	grid: true,
+	axis: { ticks: { format: (value: number) => int(value) } },
+} as const;
+
 function monthKeyOf(point: MacroSeriesPoint): string {
 	return point.period.slice(0, 7);
 }
@@ -43,49 +69,28 @@ function monthlyRates(macro: MacroPayload) {
 	};
 	return {
 		reference: byMonth(macro.referenceRate?.points ?? []),
-		interbank: byMonth(macro.interbank?.points ?? []),
 	};
 }
 
 function rateChart(macro: MacroPayload, months: number) {
-	const { reference, interbank } = monthlyRates(macro);
+	const { reference } = monthlyRates(macro);
 	const cutoff = cutoffMonth(months);
-	const monthsList = [
-		...new Set([...reference, ...interbank].map((row) => row.month)),
-	]
-		.filter((month) => month >= cutoff)
-		.sort();
-	const refByMonth = new Map(reference.map((row) => [row.month, row.value]));
-	const interByMonth = new Map(interbank.map((row) => [row.month, row.value]));
-	const labels = monthsList.map((month) => monthLabel(month));
-	const refRows = monthsList.flatMap((month) => {
-		const value = refByMonth.get(month);
-		return value === undefined ? [] : [{ label: monthLabel(month), value }];
-	});
-	const interRows = monthsList.flatMap((month) => {
-		const value = interByMonth.get(month);
-		return value === undefined ? [] : [{ label: monthLabel(month), value }];
-	});
+	const rows = reference
+		.filter((row) => row.month >= cutoff)
+		.map((row) => ({ label: monthLabel(row.month), value: row.value }));
 
 	return defineChart({
 		marks: [
-			lineY(refRows, {
+			lineY(rows, {
 				x: "label",
 				y: "value",
 				stroke: CHART_COLORS[0],
 				strokeWidth: 2.5,
 			}),
-			lineY(interRows, {
-				x: "label",
-				y: "value",
-				stroke: CHART_COLORS[3],
-				strokeWidth: 2,
-				strokeDasharray: "4 3",
-			}),
 		],
 		scales: {
 			x: {
-				scale: scaleBand<string>().domain(labels).padding(0),
+				scale: () => scaleBand<string>().padding(0),
 				axis: { tickLabels: { thin: { minGap: 34 }, fontSize: 10 } },
 			},
 			y: percentAxis,
@@ -346,6 +351,94 @@ function yieldChart(rows: MacroPayload["rentYield"]) {
 	});
 }
 
+function entryThresholdChart(rows: MacroEntryThreshold["cities"]) {
+	const data = [...rows]
+		.sort((a, b) => b.m2ForMedianWage - a.m2ForMedianWage)
+		.slice(0, 16)
+		.map((row) => ({ label: row.city, value: row.m2ForMedianWage }));
+	return defineChart({
+		marks: [
+			barX(data, {
+				x: "value",
+				y: "label",
+				fill: CHART_COLORS[0],
+				radius: { end: 3 },
+			}),
+		],
+		scales: {
+			x: {
+				scale: scaleLinear,
+				nice: true,
+				grid: true,
+				axis: { ticks: { format: (value: number) => `${dec(value)} m²` } },
+			},
+			y: { scale: () => scaleBand<string>().padding(0.22) },
+		},
+		tooltip,
+	});
+}
+
+function supplyChart(supply: MacroHousingSupply) {
+	const rows = supply.history
+		.filter((row) => row.completed !== null || row.permits !== null)
+		.slice(-16);
+	const data = rows.flatMap((row) => [
+		{ label: String(row.year), series: "oddane", value: row.completed ?? 0 },
+		{ label: String(row.year), series: "pozwolenia", value: row.permits ?? 0 },
+	]);
+	return defineChart({
+		marks: [
+			barY(data, {
+				x: "label",
+				y: "value",
+				color: "series",
+				radius: { end: 1 },
+			}),
+		],
+		scales: {
+			x: {
+				scale: () => scaleBand<string>().padding(0.12),
+				axis: { tickLabels: { thin: { minGap: 20 }, fontSize: 10 } },
+			},
+			y: countAxis,
+		},
+		color: {
+			range: [CHART_COLORS[0], CHART_COLORS[2]],
+			legend: colorLegend({ placement: "bottom" }),
+		},
+		tooltip,
+	});
+}
+
+function landPricesChart(rows: MacroLandPrices["voivodeships"]) {
+	const data = rows.slice(0, 16);
+	return defineChart({
+		marks: [
+			barX(
+				data.map((row) => ({ ...row, value: row.medianM2 })),
+				{
+					x: "value",
+					y: "name",
+					fill: (row) =>
+						row.name === "małopolskie" ? CHART_COLORS[1] : CHART_COLORS[2],
+					fillOpacity: 0.85,
+					radius: { end: 3 },
+				},
+			),
+		],
+		scales: {
+			x: {
+				scale: scaleLinear,
+				nice: true,
+				grid: true,
+				axis: { ticks: { format: (value: number) => `${int(value)} zł` } },
+			},
+			y: { scale: () => scaleBand<string>().padding(0.22) },
+		},
+		tooltip,
+	});
+}
+
 export default function MacroCharts({
 	macro,
 	months,
@@ -392,6 +485,22 @@ export default function MacroCharts({
 		() => (macro?.rentYield ? yieldChart(macro.rentYield) : null),
 		[macro],
 	);
+	const entryThresholdDefinition = useMemo(
+		() =>
+			macro?.entryThreshold
+				? entryThresholdChart(macro.entryThreshold.cities)
+				: null,
+		[macro],
+	);
+	const supplyDefinition = useMemo(
+		() => (macro?.supply ? supplyChart(macro.supply) : null),
+		[macro],
+	);
+	const landPricesDefinition = useMemo(
+		() =>
+			macro?.landPrices ? landPricesChart(macro.landPrices.voivodeships) : null,
+		[macro],
+	);
 
 	const mortgageRate = macro?.mortgage?.rrsoMedian;
 	const reference = macro?.referenceRate?.latest ?? null;
@@ -401,45 +510,35 @@ export default function MacroCharts({
 	const stress = macro?.creditStress?.national ?? null;
 	const yields = macro?.rentYield?.cities ?? [];
 	const topYield = yields[0];
+	const entry = macro?.entryThreshold ?? null;
+	const supply = macro?.supply ?? null;
+	const land = macro?.landPrices ?? null;
+	const wages = macro?.wages ?? null;
+	const krakowEntry =
+		entry?.cities.find((row) => row.city.startsWith("Kraków")) ??
+		entry?.cities[0];
 
 	return (
 		<>
 			<ChartCard
-				title="Stopy procentowe"
-				subtitle="Stopa referencyjna NBP i WIBOR 3M (proxy: 3M interbank, FRED)"
+				title="Stopa referencyjna NBP"
+				subtitle="Stopa referencyjna Narodowego Banku Polskiego"
 				badge="Makro"
-				interpretation="Stopa referencyjna wyznacza koszt pieniądza, a WIBOR 3M jest podstawą rat kredytów zmiennoprocentowych. Spadek stóp obniża ratę i podnosi zdolność kredytową, co zwykle zwiększa popyt i ceny."
+				interpretation="Stopa referencyjna wyznacza koszt pieniądza. Spadek stóp obniża ratę i podnosi zdolność kredytową, co zwykle zwiększa popyt i ceny; wzrost działa odwrotnie."
 				action={
 					reference !== null ? (
 						<Badge variant="outline">NBP {percent(reference, 2)}</Badge>
 					) : null
 				}
 				table={{
-					columns: ["Miesiąc", "Referencyjna", "WIBOR 3M"],
+					columns: ["Miesiąc", "Referencyjna"],
 					rows: (() => {
 						if (!macro) return [];
-						const { reference: ref, interbank } = monthlyRates(macro);
-						const map = new Map<string, { ref?: number; ib?: number }>();
-						for (const row of ref) {
-							map.set(row.month, {
-								...(map.get(row.month) ?? {}),
-								ref: row.value,
-							});
-						}
-						for (const row of interbank) {
-							map.set(row.month, {
-								...(map.get(row.month) ?? {}),
-								ib: row.value,
-							});
-						}
-						return [...map.entries()]
-							.sort((a, b) => b[0].localeCompare(a[0]))
+						return monthlyRates(macro)
+							.reference.slice()
+							.sort((a, b) => b.month.localeCompare(a.month))
 							.slice(0, 60)
-							.map(([month, values]) => [
-								monthLabel(month),
-								values.ref === undefined ? "—" : percent(values.ref),
-								values.ib === undefined ? "—" : percent(values.ib),
-							]);
+							.map((row) => [monthLabel(row.month), percent(row.value)]);
 					})(),
 				}}
 			>
@@ -447,27 +546,11 @@ export default function MacroCharts({
 					<Chart
 						definition={ratesDefinition}
 						height={HEIGHT}
-						ariaLabel="Stopa referencyjna NBP i WIBOR 3M w czasie"
+						ariaLabel="Stopa referencyjna NBP w czasie"
 					/>
 				) : (
 					<ChartEmpty message="Brak danych o stopach — odśwież za chwilę." />
 				)}
-				<div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
-					<span className="flex items-center gap-1.5">
-						<span
-							className="h-0.5 w-4 rounded-full"
-							style={{ background: CHART_COLORS[0] }}
-						/>
-						stopa referencyjna NBP
-					</span>
-					<span className="flex items-center gap-1.5">
-						<span
-							className="w-4 border-t border-dashed"
-							style={{ borderColor: CHART_COLORS[3] }}
-						/>
-						3M międzybankowa (FRED)
-					</span>
-				</div>
 				{mortgageRate !== null && mortgageRate !== undefined ? (
 					<p className="text-xs text-muted-foreground">
 						Mediana RRSO kredytu hipotecznego: {percent(mortgageRate, 2)} ·
@@ -696,6 +779,124 @@ export default function MacroCharts({
 					/>
 				) : (
 					<ChartEmpty message="Brak danych o rentowności najmu." />
+				)}
+			</ChartCard>
+
+			<ChartCard
+				title="Próg wejścia na mieszkanie"
+				subtitle={
+					entry
+						? `${entry.flatAreaM2 ?? 50} m² · ${entry.downPaymentPct ?? 20}% wkładu · ${entry.termYears ?? 25} lat${wages?.medianPln ? ` · mediana pensji ${int(wages.medianPln)} zł` : ""}`
+						: "Wymagany dochód i rata dla 50 m²"
+				}
+				hidden={!entry || entry.cities.length === 0}
+				interpretation="Słupek pokazuje, ile metrów kwadratowych kupisz za medianę pensji brutto w danym mieście. Im wyżej, tym łatwiej o kredyt: niższa wymagana pensja i mniejsza rata względem dochodów."
+				action={
+					krakowEntry ? (
+						<Badge variant="outline">
+							Kraków {dec(krakowEntry.m2ForMedianWage)} m²
+						</Badge>
+					) : null
+				}
+				table={{
+					columns: [
+						"Miasto",
+						"Wymagany dochód",
+						"Rata",
+						"Pensja powyżej",
+						"m² za pensję",
+					],
+					rows: (entry?.cities ?? []).map((row) => [
+						row.city,
+						`${int(row.requiredGrossMonthly)} zł`,
+						`${int(row.installment)} zł`,
+						percent(row.employeesAbovePct, 0),
+						`${dec(row.m2ForMedianWage)} m²`,
+					]),
+				}}
+			>
+				{entryThresholdDefinition ? (
+					<Chart
+						definition={entryThresholdDefinition}
+						height={380}
+						ariaLabel="Liczba metrów kwadratowych kupowanych za medianę pensji w miastach"
+					/>
+				) : (
+					<ChartEmpty message="Brak danych o progu wejścia." />
+				)}
+			</ChartCard>
+
+			<ChartCard
+				title="Podaż mieszkań i demografia"
+				subtitle={
+					supply?.poland
+						? `GUS BDL · ${int(supply.poland.dwellingsPer1000)} mieszkań / 1000 osób · ${dec(supply.poland.personsPerDwelling, 2)} osoby / mieszkanie`
+						: "GUS BDL: mieszkania oddane, pozwolenia, ludność"
+				}
+				hidden={!supply || supply.history.length === 0}
+				interpretation="Pozwolenia wyprzedzają podaż o rok–dwa, a liczba mieszkań na 1000 osób i prognoza ludności pokazują, czy rynek będzie się kurczył. Spadek ludności przy rosnącej podaży to słabszy popyt w przyszłości."
+				action={
+					supply?.poland?.populationForecast?.year2040 !== null &&
+					supply?.poland?.populationForecast?.year2040 !== undefined ? (
+						<Badge variant="outline">
+							2040:{" "}
+							{dec((supply.poland.populationForecast.year2040 ?? 0) / 1e6)} mln
+						</Badge>
+					) : null
+				}
+				table={{
+					columns: ["Rok", "Oddane", "Pozwolenia", "Ludność"],
+					rows: [...(supply?.history ?? [])]
+						.reverse()
+						.map((row) => [
+							String(row.year),
+							int(row.completed),
+							int(row.permits),
+							row.population === null
+								? "—"
+								: `${dec(row.population / 1e6)} mln`,
+						]),
+				}}
+			>
+				{supplyDefinition ? (
+					<Chart
+						definition={supplyDefinition}
+						height={320}
+						ariaLabel="Mieszkania oddane i pozwolenia na budowę według roku"
+					/>
+				) : (
+					<ChartEmpty message="Brak danych o podaży mieszkań." />
+				)}
+			</ChartCard>
+
+			<ChartCard
+				title="Ceny działek budowlanych"
+				subtitle={
+					land?.country
+						? `RCN · 12 miesięcy · mediana krajowa ${int(land.country.medianM2)} zł/m² (${int(land.country.transactions)} transakcji)`
+						: "RCN: mediana zł/m² gruntów budowlanych"
+				}
+				hidden={!land || land.voivodeships.length === 0}
+				interpretation="Cena metra działki budowlanej zależy od uzbrojenia, planu i lokalizacji. Małopolskie na tle kraju pokazuje premię lub dyskonto lokalnego rynku; P25–P75 w tabeli to realny przedział cen, nie pojedyncza średnia."
+				table={{
+					columns: ["Województwo", "Mediana", "P25", "P75", "Transakcje"],
+					rows: (land?.voivodeships ?? []).map((row) => [
+						row.name,
+						`${int(row.medianM2)} zł/m²`,
+						`${int(row.p25M2)} zł/m²`,
+						`${int(row.p75M2)} zł/m²`,
+						int(row.transactions),
+					]),
+				}}
+			>
+				{landPricesDefinition ? (
+					<Chart
+						definition={landPricesDefinition}
+						height={380}
+						ariaLabel="Mediana ceny metra działki budowlanej według województwa"
+					/>
+				) : (
+					<ChartEmpty message="Brak danych o cenach działek." />
 				)}
 			</ChartCard>
 		</>

@@ -5,6 +5,7 @@ import {
 	defineChart,
 	group,
 	lineY,
+	ruleY,
 } from "@tanstack/charts";
 import { Chart } from "@tanstack/charts/react";
 import { scaleBand } from "@tanstack/charts/scales/band";
@@ -220,7 +221,7 @@ function plotChart(points: RcnPayload["plotQuarterly"]) {
 
 function roomsChart(rows: MedianPoint[]) {
 	const data = rows.map((row) => ({
-		label: roomLabel(row.key),
+		label: row.label,
 		value: row.median,
 	}));
 	return defineChart({
@@ -325,6 +326,65 @@ function gapChart(rows: GapPayload["rows"]) {
 	});
 }
 
+function shiftMonth(key: string, delta: number): string {
+	const match = /^(\d{4})-(\d{2})$/.exec(key);
+	if (!match) return key;
+	const date = new Date(
+		Date.UTC(Number(match[1]), Number(match[2]) - 1 + delta, 1),
+	);
+	return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function yoySeries(points: MedianPoint[]) {
+	const medianByMonth = new Map(
+		points.map((point) => [point.key, point.median]),
+	);
+	return points.flatMap((point) => {
+		const previous = medianByMonth.get(shiftMonth(point.key, -12));
+		if (previous === undefined || previous === 0) return [];
+		return [
+			{
+				key: point.key,
+				label: monthLabel(point.key),
+				value: Math.round((point.median / previous - 1) * 1000) / 10,
+			},
+		];
+	});
+}
+
+function yoyChart(rows: { label: string; value: number }[]) {
+	return defineChart({
+		marks: [
+			ruleY([{}], {
+				y: () => 0,
+				stroke: "currentColor",
+				strokeOpacity: 0.3,
+				strokeDasharray: "3 3",
+			}),
+			lineY(rows, {
+				x: "label",
+				y: "value",
+				stroke: CHART_COLORS[3],
+				strokeWidth: 2.5,
+				points: true,
+			}),
+		],
+		scales: {
+			x: {
+				scale: () => scaleBand<string>().padding(0),
+				axis: { tickLabels: { thin: { minGap: 24 }, fontSize: 10 } },
+			},
+			y: {
+				scale: scaleLinear,
+				nice: true,
+				grid: true,
+				axis: { ticks: { format: (value: number) => `${int(value)}%` } },
+			},
+		},
+		tooltip,
+	});
+}
+
 export default function RcnCharts({
 	data,
 	gap,
@@ -372,6 +432,12 @@ export default function RcnCharts({
 		[data.plotQuarterly],
 	);
 	const gapDefinition = useMemo(() => gapChart(gap.rows), [gap.rows]);
+	const yoyRows = useMemo(() => yoySeries(data.monthly), [data.monthly]);
+	const yoyDefinition = useMemo(() => yoyChart(yoyRows), [yoyRows]);
+	const areaDefinition = useMemo(
+		() => roomsChart(data.areaBuckets),
+		[data.areaBuckets],
+	);
 
 	const lastMonth = data.monthly.at(-1);
 	const lastQuarter = data.quarterly.at(-1);
@@ -394,8 +460,8 @@ export default function RcnCharts({
 				title="Mediana ceny transakcyjnej zł/m²"
 				subtitle={
 					lastMonth
-						? `Mieszkania, rynek wtórny · ${data.prices === "real" ? "ceny realne (CPI)" : "ceny nominalne"} · ostatni miesiąc ${monthLabel(lastMonth.key)}: ${plnM2(lastMonth.median)} (${int(lastMonth.count)} aktów)`
-						: "Mieszkania, rynek wtórny"
+						? `Akty notarialne · ${data.prices === "real" ? "ceny realne (CPI)" : "ceny nominalne"} · ostatni pełny miesiąc ${monthLabel(lastMonth.key)}: ${plnM2(lastMonth.median)} (${int(lastMonth.count)} aktów)`
+						: "Akty notarialne"
 				}
 				badge="RCN"
 				interpretation="Rosnąca linia oznacza, że transakcje drożeją — kupujący płaci więcej niż rok wcześniej. Spadek przy rosnącym wolumenie to sygnał większej podaży i słabszej presji cenowej."
@@ -422,6 +488,25 @@ export default function RcnCharts({
 			</ChartCard>
 
 			<ChartCard
+				title="Dynamika cen transakcyjnych (rok do roku)"
+				subtitle="Zmiana mediany zł/m² względem tego samego miesiąca rok wcześniej"
+				hidden={yoyRows.length < 2}
+				interpretation="Powyżej zera ceny rosną, poniżej spadają. Zmiana liczona z median miesięcznych jest odporna na pojedyncze skrajne akty, ale ostatnie miesiące mogą być niepełne przez opóźnienie publikacji RCN."
+				table={{
+					columns: ["Miesiąc", "Zmiana r/r"],
+					rows: [...yoyRows]
+						.reverse()
+						.map((row) => [monthLabel(row.key), signedPercent(row.value)]),
+				}}
+			>
+				<Chart
+					definition={yoyDefinition}
+					height={HEIGHT}
+					ariaLabel="Roczna zmiana mediany ceny transakcyjnej za metr"
+				/>
+			</ChartCard>
+
+			<ChartCard
 				title="Mediana ceny całkowitej transakcji"
 				subtitle={`Mieszkania · ${data.prices === "real" ? "ceny realne (CPI)" : "ceny nominalne"} · miesięcznie`}
 				hidden={data.monthlyTotal.length < 2}
@@ -444,7 +529,7 @@ export default function RcnCharts({
 
 			<ChartCard
 				title="Mediana zł/m² według liczby pokoi"
-				subtitle="Mieszkania z aktów notarialnych"
+				subtitle="Akty notarialne"
 				hidden={data.rooms.length === 0}
 				interpretation="Cena metra spada z liczbą pokoi, ale cena całkowita rośnie. To tłumaczy, dlaczego duże mieszkania są relatywnie tańsze za metr, a jednocześnie trudniejsze do sfinansowania."
 				table={{
@@ -460,6 +545,27 @@ export default function RcnCharts({
 					definition={roomsDefinition}
 					height={HEIGHT}
 					ariaLabel="Mediana ceny transakcyjnej za metr według liczby pokoi"
+				/>
+			</ChartCard>
+
+			<ChartCard
+				title="Mediana zł/m² według powierzchni"
+				subtitle="Akty notarialne · przedziały metrażu"
+				hidden={data.areaBuckets.length === 0}
+				interpretation="Mniejsze lokale mają zwykle wyższą cenę za metr, bo płaci się za lokalizację i sprawność, a nie tylko za powierzchnię. Duże mieszkania są tańsze jednostkowo, ale droższe łącznie."
+				table={{
+					columns: ["Powierzchnia", "Akty", "Mediana"],
+					rows: data.areaBuckets.map((row) => [
+						row.label,
+						int(row.count),
+						plnM2(row.median),
+					]),
+				}}
+			>
+				<Chart
+					definition={areaDefinition}
+					height={HEIGHT}
+					ariaLabel="Mediana ceny transakcyjnej za metr według przedziału powierzchni"
 				/>
 			</ChartCard>
 
@@ -534,15 +640,16 @@ export default function RcnCharts({
 
 			<ChartCard
 				title="Liczba transakcji według typu nieruchomości"
-				subtitle="Miesięcznie, wszystkie typy z aktów notarialnych"
+				subtitle="Miesięcznie · każda transakcja liczona raz, według typu głównego (mieszkanie, działka, budynek, lokal)"
 				interpretation="Wolumen pokazuje płynność rynku i wiarygodność mediany. Spadek liczby transakcji przy rosnących cenach oznacza rynek sprzedającego z ograniczoną podażą."
 				table={{
-					columns: ["Miesiąc", "Mieszkania", "Działki", "Budynki"],
+					columns: ["Miesiąc", "Mieszkania", "Działki", "Budynki", "Lokale"],
 					rows: data.volume.map((row) => [
 						monthLabel(row.key),
 						int(row.flat),
 						int(row.plot),
 						int(row.building),
+						int(row.premises),
 					]),
 				}}
 			>
@@ -561,7 +668,11 @@ export default function RcnCharts({
 				title="Rozkład cen transakcyjnych"
 				subtitle={
 					histogram.quantiles
-						? `n = ${int(histogram.quantiles.count)} · mediana ${plnM2(histogram.quantiles.median)}`
+						? `n = ${int(histogram.quantiles.count)} · mediana ${
+								histogramMode === "m2"
+									? plnM2(histogram.quantiles.median)
+									: pln(histogram.quantiles.median)
+							}`
 						: undefined
 				}
 				interpretation="Rozkład z aktów notarialnych jest twardszy od ofertowego. Ogon w prawo to transakcje premium; skupienie wokół mediany to typowy, przewidywalny rynek."
@@ -655,7 +766,7 @@ export default function RcnCharts({
 
 			<ChartCard
 				title="Luka ofertowa: oferta vs transakcja"
-				subtitle="Ceny ofertowe mieszkań vs mediana RCN (12 miesięcy, rynek wtórny)"
+				subtitle="Ceny ofertowe mieszkań (wtórny) vs mediana RCN (12 miesięcy) · wykres: 10 miast, tabela: wszystkie"
 				interpretation="Dodatnia luka oznacza, że sprzedający chcą więcej, niż płacą kupujący — jest pole do negocjacji. Ujemna luka to rynek, na którym oferty są już wycenione ostrożnie lub dane RCN obejmują inny zasób."
 				table={{
 					columns: ["Miasto", "Oferta", "RCN", "Luka"],

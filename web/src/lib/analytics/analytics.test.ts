@@ -10,6 +10,7 @@ import {
 	analyticsUpperBoundIso,
 	countyLabel,
 	foldCity,
+	isMonthComplete,
 	isQuarterComplete,
 	monthsCutoffIso,
 } from "./sql";
@@ -28,6 +29,7 @@ describe("analytics search parsing", () => {
 			rooms: "9",
 			rcnKind: "plot",
 			rcnMarket: "primary",
+			market: "primary",
 			months: "36",
 			city: "  Kraków  ",
 		});
@@ -37,6 +39,7 @@ describe("analytics search parsing", () => {
 		expect(parsed.rooms).toBeUndefined();
 		expect(parsed.rcnKind).toBe("plot");
 		expect(parsed.rcnMarket).toBe("primary");
+		expect(parsed.market).toBe("primary");
 		expect(parsed.months).toBe(36);
 		expect(parsed.city).toBe("Kraków");
 	});
@@ -56,12 +59,14 @@ describe("analytics search parsing", () => {
 			rcnKind: "plot",
 			propertyType: "house",
 			prices: "nominal",
+			market: "primary",
 		});
 		expect(custom.get("city")).toBe("Kraków");
 		expect(custom.get("months")).toBe("36");
 		expect(custom.get("rcnKind")).toBe("plot");
 		expect(custom.get("propertyType")).toBe("house");
 		expect(custom.get("prices")).toBe("nominal");
+		expect(custom.get("market")).toBe("primary");
 		expect(custom.get("offerType")).toBeNull();
 	});
 
@@ -86,6 +91,7 @@ describe("city folding", () => {
 	test("maps Małopolskie TERYT codes to labels", () => {
 		expect(countyLabel("1206")).toBe("krakowski");
 		expect(countyLabel("1261")).toBe("Kraków (miasto)");
+		expect(countyLabel("1215")).toBe("suski");
 		expect(countyLabel("9999")).toBe("9999");
 	});
 });
@@ -114,5 +120,12 @@ describe("date and format helpers", () => {
 		expect(isQuarterComplete("2026 Q3", "2026-11-10")).toBe(true);
 		expect(isQuarterComplete("2026 Q4", "2026-11-10")).toBe(false);
 		expect(isQuarterComplete("2025 Q1", "2026-11-10")).toBe(true);
+	});
+
+	test("detects incomplete months against the newest transaction", () => {
+		expect(isMonthComplete("2026-10", "2026-11-10")).toBe(true);
+		expect(isMonthComplete("2026-11", "2026-11-10")).toBe(false);
+		expect(isMonthComplete("2026-11", "2026-12-01")).toBe(true);
+		expect(isMonthComplete("bad", "2026-11-10")).toBe(true);
 	});
 });

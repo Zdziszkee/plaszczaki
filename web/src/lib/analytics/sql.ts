@@ -1,6 +1,6 @@
 /** Shared SQL building blocks for the analytics aggregates. */
 
-import { type SQL, sql } from "drizzle-orm";
+import { and, type SQL, type SQLWrapper, sql } from "drizzle-orm";
 import { db } from "#/db";
 import type { HistogramPayload, MedianPoint, Quantiles } from "./types";
 
@@ -205,9 +205,37 @@ export async function histogram({
 			to: Math.round(min + (index + 1) * binWidth),
 			count: counts.get(index) ?? 0,
 		})),
-		quantiles: await quantiles({ value, from, where }),
+		// Same range as the bars, so the subtitle's n/median describe the
+		// visible distribution instead of the whole guarded table.
+		quantiles: await quantiles({
+			value,
+			from,
+			where: and(where, sql`${value} between ${min} and ${max}`) as SQL,
+		}),
 	};
 	return result;
+}
+
+const CITY_FOLD_PAIRS: readonly [string, string][] = [
+	["ą", "a"],
+	["ć", "c"],
+	["ę", "e"],
+	["ł", "l"],
+	["ń", "n"],
+	["ó", "o"],
+	["ś", "s"],
+	["ź", "z"],
+	["ż", "z"],
+];
+
+/** SQL twin of `foldCity`, for grouping and comparing city names in queries. */
+export function foldedCity(column: SQLWrapper): SQL<string> {
+	let expression = sql`trim(coalesce(${column}, ''))`;
+	for (const [from, to] of CITY_FOLD_PAIRS) {
+		expression = sql`replace(${expression}, ${from}, ${to})`;
+		expression = sql`replace(${expression}, ${from.toUpperCase()}, ${to})`;
+	}
+	return sql<string>`upper(${expression})`;
 }
 
 /**
@@ -242,7 +270,7 @@ export const MALOPOLSKIE_COUNTIES: Record<string, string> = {
 	"1212": "olkuski",
 	"1213": "oświęcimski",
 	"1214": "proszowicki",
-	"1215": "susk",
+	"1215": "suski",
 	"1216": "tarnowski",
 	"1217": "tatrzański",
 	"1218": "wadowicki",
@@ -261,6 +289,16 @@ export function monthsCutoffIso(months: number): string {
 		Date.now() - Math.round(months * 30.44 * 24 * 60 * 60 * 1000),
 	);
 	return cutoff.toISOString().slice(0, 10);
+}
+
+/** "2026-12" is incomplete until the imported data passes its end date. */
+export function isMonthComplete(key: string, maxDate: string): boolean {
+	const match = /^(\d{4})-(\d{2})$/.exec(key);
+	if (!match) return true;
+	const year = Number(match[1]);
+	const month = Number(match[2]);
+	const end = new Date(Date.UTC(year, month, 0));
+	return end.toISOString().slice(0, 10) < maxDate;
 }
 
 /** "2026 Q4" is incomplete until the imported data passes its end date. */

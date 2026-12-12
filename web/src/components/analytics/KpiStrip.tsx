@@ -19,16 +19,27 @@ export default function KpiStrip({
 	rcn,
 	gap,
 	macro,
+	city,
 }: {
 	offers: OffersPayload;
 	rcn: RcnPayload;
 	gap: GapPayload;
 	macro: MacroPayload | null;
+	city?: string;
 }) {
 	const latestOffer = offers.histogram.quantiles?.median ?? null;
+	const latestOfferCount = offers.histogram.quantiles?.count ?? 0;
 	const latestRcn = rcn.monthly.at(-1)?.median ?? null;
 	const previousRcn = rcn.monthly.at(-2)?.median ?? null;
+	const matchingGap = city
+		? gap.rows.find((row) =>
+				row.city
+					.toLocaleLowerCase("pl")
+					.startsWith(city.toLocaleLowerCase("pl")),
+			)
+		: undefined;
 	const krakowGap =
+		matchingGap ??
 		gap.rows.find((row) => row.city.startsWith("Kraków")) ??
 		gap.rows[0] ??
 		null;
@@ -43,12 +54,12 @@ export default function KpiStrip({
 		{
 			label: "Mediana ofert",
 			value: plnM2(latestOffer),
-			hint: `${int(offers.total)} ofert w filtrach`,
+			hint: `${int(offers.total)} ofert w filtrach${latestOfferCount < 20 ? " · mało danych" : ""}`,
 		},
 		{
 			label: "Mediana transakcyjna",
 			value: plnM2(latestRcn),
-			hint: `RCN, ostatni miesiąc · ${offers.prices === "real" ? "realne" : "nominalne"}`,
+			hint: `RCN, ostatni pełny miesiąc · ${rcn.prices === "real" ? "realne" : "nominalne"}`,
 			delta:
 				latestRcn !== null && previousRcn !== null
 					? {

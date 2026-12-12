@@ -105,9 +105,27 @@ export default function AnalyticsFilters({
 					</NativeSelect>
 				</Field>
 
+				<Field label="Rynek">
+					<NativeSelect
+						aria-label="Rynek ofert"
+						value={filters.market ?? ""}
+						onChange={(event) =>
+							onChange({
+								market: (event.target.value || undefined) as
+									| AnalyticsSearch["market"]
+									| undefined,
+							})
+						}
+					>
+						<option value="">Wszystkie</option>
+						<option value="primary">Pierwotny</option>
+						<option value="secondary">Wtórny</option>
+					</NativeSelect>
+				</Field>
+
 				<div className="flex flex-col gap-1">
 					<span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-						Ceny
+						Ceny RCN
 					</span>
 					<div className="flex gap-1">
 						<Button
@@ -222,7 +240,7 @@ export default function AnalyticsFilters({
 			</div>
 
 			<p className="mt-3 text-xs text-muted-foreground">
-				Oferty: {int(offerTotal)} · transakcje RCN w okresie: {int(rcnTotal)}
+				Oferty: {int(offerTotal)} · obserwacje RCN w okresie: {int(rcnTotal)}
 			</p>
 		</div>
 	);
