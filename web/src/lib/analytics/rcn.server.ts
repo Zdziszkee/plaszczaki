@@ -195,12 +195,15 @@ function quarterlySeries(
 function totalPriceHistogram(
 	where: SQL,
 	value: SQL,
+	kind: "flat" | "plot",
 ): Promise<HistogramPayload> {
 	return histogram({
 		value,
 		from: ROLLUP_FROM,
 		where,
-		min: 100_000,
+		// Plot totals are an order of magnitude smaller than flat totals (the
+		// median plot is ~80k zł), so the flat window would drop half of them.
+		min: kind === "plot" ? 10_000 : 100_000,
 		max: 2_000_000,
 		bins: 20,
 	});
@@ -323,6 +326,7 @@ export async function rcnPayload(
 		totalPriceHistogram(
 			and(where, isNotNull(analyticsRcnPoint.totalPricePln)) as SQL,
 			totalValue,
+			filters.rcnKind,
 		),
 		medianRows({
 			key: sql`${analyticsRcnPoint.countyTeryt}`,
@@ -383,12 +387,15 @@ export async function rcnPayload(
 			from ${analyticsRcnPoint}
 			group by object_kind
 		`),
-		// Years present in the rollup, newest first, for the cross-section
-		// year pickers: one distinct scan of the rollup, cheap next to the
-		// medians above.
+		// Years present in the rollup for the selected kind, newest first, for
+		// the cross-section year pickers: one distinct scan of the rollup, cheap
+		// next to the medians above. Filtering by kind keeps the picker free of
+		// years that can only ever produce an empty card (e.g. plot-only years
+		// while flats are selected).
 		db.all(sql`
 			select distinct cast(substr(document_month, 1, 4) as integer) as year
 			from ${analyticsRcnPoint}
+			where ${analyticsRcnPoint.objectKind} = ${filters.rcnKind}
 			order by year desc
 		`),
 	]);

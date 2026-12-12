@@ -1,14 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-	createFileRoute,
-	stripSearchParams,
-	useNavigate,
-} from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
-import {
-	OffersFilters,
-	RcnFilters,
-} from "#/components/analytics/AnalyticsFilters";
+import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import KpiStrip from "#/components/analytics/KpiStrip";
 import MacroCharts from "#/components/analytics/MacroCharts";
 import OfferCharts from "#/components/analytics/OfferCharts";
@@ -115,7 +107,6 @@ function ChartsSkeleton({ count = 4 }: { count?: number }) {
 function AnalyticsPage() {
 	const filters = Route.useSearch();
 	const loaderData = Route.useLoaderData();
-	const navigate = useNavigate({ from: "/analizy" });
 	const [mounted, setMounted] = useState(false);
 
 	useEffect(() => {
@@ -134,21 +125,6 @@ function AnalyticsPage() {
 	const rcn = rcnQuery.data ?? loaderData.rcn;
 	const gap = gapQuery.data ?? loaderData.gap;
 	const macro = macroQuery.data ?? null;
-
-	const cities = useMemo(
-		() =>
-			[...new Set(offers.cities.map((city) => city.name))]
-				.filter(Boolean)
-				.sort((a, b) => a.localeCompare(b, "pl")),
-		[offers.cities],
-	);
-
-	const onChange = (patch: Partial<AnalyticsSearch>) => {
-		void navigate({
-			search: (previous) => ({ ...previous, ...patch }),
-			replace: false,
-		});
-	};
 
 	const coverage = rcn.coverage.filter((row) => row.status === "ok");
 	const lastImport = coverage
@@ -196,15 +172,7 @@ function AnalyticsPage() {
 
 			<Section
 				title="Rynek ofert"
-				description="Nasze ogłoszenia: mieszkania, domy, działki, lokale i garaże — sprzedaż, najem, aukcje i dzierżawa. Każdy wykres ma własny zakres liczony od daty publikacji oferty; im dłuższy zakres, tym większa próba i stabilniejsza mediana."
-				controls={
-					<OffersFilters
-						filters={filters}
-						cities={cities}
-						total={offers.total}
-						onChange={onChange}
-					/>
-				}
+				description="Nasze ogłoszenia: mieszkania, domy, działki, lokale i garaże. Każdy wykres ma własny zakres liczony od daty publikacji oferty; im dłuższy zakres, tym większa próba i stabilniejsza mediana."
 			>
 				{offersQuery.isPending ? (
 					<ChartsSkeleton count={4} />
@@ -216,14 +184,6 @@ function AnalyticsPage() {
 			<Section
 				title="Rynek transakcyjny (RCN)"
 				description="Akty notarialne z Rejestru Cen Nieruchomości dla Małopolski. To ceny faktycznie zapłacone — twardsze niż oferty, ale publikowane z opóźnieniem, więc ostatni miesiąc i kwartał mogą być niepełne."
-				controls={
-					<RcnFilters
-						filters={filters}
-						cities={rcn.cities.map((city) => city.name)}
-						total={rcn.total}
-						onChange={onChange}
-					/>
-				}
 			>
 				{rcnQuery.isPending ? (
 					<ChartsSkeleton count={4} />
@@ -240,9 +200,7 @@ function AnalyticsPage() {
 			</Section>
 
 			<footer className="flex flex-col gap-2 border-t pt-4 text-xs text-muted-foreground">
-				<p>
-					Zakres ofert: sprzedaż i najem mieszkań, filtry w sekcjach powyżej.
-				</p>
+				<p>Zakres ofert: sprzedaż i najem mieszkań.</p>
 				<p>{RCN_ATTRIBUTION}.</p>
 				<p>{MACRO_ATTRIBUTION}</p>
 			</footer>

@@ -74,14 +74,110 @@ function percentile(sorted: readonly number[], fraction: number): number {
 	return sorted[lower] + (sorted[upper] - sorted[lower]) * weight;
 }
 
-function percentileDomain(values: readonly number[]): [number, number] {
+/**
+ * 1st-99th percentile window with a guaranteed positive width. Small or
+ * near-constant samples can collapse the percentile window to a point (all
+ * areas equal), so fall back to the full range and finally to a padded point:
+ * a zero-width domain would clip every mark and stack all tick labels.
+ */
+export function percentileDomain(values: readonly number[]): [number, number] {
 	const sorted = values
 		.filter((value) => Number.isFinite(value))
 		.sort((a, b) => a - b);
 	if (sorted.length === 0) return [0, 1];
+	const min = sorted[0];
+	const max = sorted[sorted.length - 1];
 	const low = percentile(sorted, 0.01);
 	const high = percentile(sorted, 0.99);
-	return high > low ? [low, high] : [0, sorted[sorted.length - 1] || 1];
+	// Below this width, integer tick labels collide into the same text. Scale
+	// it to the percentile window, not to outliers outside it.
+	const minSpan = Math.max(1, Math.max(Math.abs(low), Math.abs(high)) * 0.02);
+	let [start, end] = high - low >= minSpan ? [low, high] : [min, max];
+	if (end - start < minSpan) {
+		const center = (start + end) / 2;
+		start = center - minSpan / 2;
+		end = center + minSpan / 2;
+	}
+	const pad = (end - start) * 0.02;
+	return [
+		// Non-negative measures (metraż, zł/m²) keep a non-negative axis even
+		// when the 2% padding would push the lower bound below zero.
+		start >= 0 ? Math.max(0, start - pad) : start - pad,
+		end + pad,
+	];
+}
+
+/** Least-squares price/m² at `area`; null when the sample has no x spread. */
+function regressionAt(
+	rows: readonly { area: number; pricePerM2: number }[],
+	area: number,
+): number | null {
+	let count = 0;
+	let meanArea = 0;
+	let meanPrice = 0;
+	let sumAreaSquares = 0;
+	let sumAreaPrice = 0;
+	for (const row of rows) {
+		if (!Number.isFinite(row.area) || !Number.isFinite(row.pricePerM2))
+			continue;
+		count += 1;
+		const deltaArea = row.area - meanArea;
+		meanArea += deltaArea / count;
+		meanPrice += (row.pricePerM2 - meanPrice) / count;
+		sumAreaSquares += deltaArea * (row.area - meanArea);
+		sumAreaPrice += deltaArea * (row.pricePerM2 - meanPrice);
+	}
+	if (count < 2 || !(sumAreaSquares > 0)) return null;
+	const slope = sumAreaPrice / sumAreaSquares;
+	if (!Number.isFinite(slope)) return null;
+	return meanPrice + slope * (area - meanArea);
+}
+
+/**
+ * Rows the trend line is fitted on and drawn across: the central 90% of the
+ * visible window. The tails carry the outliers that would tilt a least-squares
+ * line out of the plot; the middle describes the bulk of the market.
+ */
+function trendRows(
+	rows: readonly { area: number; pricePerM2: number }[],
+	areaDomain: [number, number],
+	priceDomain: [number, number],
+) {
+	const areas = rows
+		.map((row) => row.area)
+		.filter((area) => Number.isFinite(area))
+		.sort((a, b) => a - b);
+	if (areas.length === 0) return [];
+	const low = Math.max(areaDomain[0], percentile(areas, 0.05));
+	const high = Math.min(areaDomain[1], percentile(areas, 0.95));
+	return rows.filter(
+		(row) =>
+			row.area >= low &&
+			row.area <= high &&
+			row.pricePerM2 >= priceDomain[0] &&
+			row.pricePerM2 <= priceDomain[1],
+	);
+}
+
+/** Extends the price window so the fitted trend line is never clipped. */
+export function trendPriceDomain(
+	domain: [number, number],
+	trend: readonly { area: number; pricePerM2: number }[],
+): [number, number] {
+	const areas = trend
+		.map((row) => row.area)
+		.filter((area) => Number.isFinite(area));
+	if (areas.length === 0) return domain;
+	const predictions = [Math.min(...areas), Math.max(...areas)]
+		.map((area) => regressionAt(trend, area))
+		.filter(
+			(value): value is number => value !== null && Number.isFinite(value),
+		);
+	if (predictions.length === 0) return domain;
+	const low = Math.min(domain[0], ...predictions);
+	const high = Math.max(domain[1], ...predictions);
+	const pad = (high - low) * 0.02;
+	return [low - pad, high + pad];
 }
 
 /** Year×elevator cells worth plotting: stable sample, chronological order. */
@@ -147,10 +243,13 @@ function verticalBarChart(
 						scale: () => scaleBand<string>().padding(0.16),
 						axis: {
 							tickLabels: {
-								rotate: -32,
+								rotate: -45,
 								anchor: "end",
 								fontSize: 10,
-								thin: false,
+								// Long condition names still overlap at 45°, so let
+								// the layout drop colliding labels (the table keeps
+								// every row).
+								thin: { minGap: 4 },
 							},
 						},
 					}
@@ -197,51 +296,68 @@ function histogramChart(rows: { label: string; count: number }[]) {
 	});
 }
 
-function scatterChart(
+/** Scatter definition; exported so the responsive axis can be tested at widths. */
+export function scatterChart(
 	rows: { area: number; pricePerM2: number }[],
+	trend: { area: number; pricePerM2: number }[],
 	areaDomain: [number, number],
 	priceDomain: [number, number],
 ) {
 	const data = rows.map((row, index) => ({ ...row, id: index }));
-	return defineChart({
-		marks: [
-			dot(data, {
-				x: "area",
-				y: "pricePerM2",
-				r: 2.2,
-				fill: CHART_COLORS[0],
-				fillOpacity: 0.45,
-				key: "id",
-			}),
-			linearRegressionY(data, {
-				x: "area",
-				y: "pricePerM2",
-				stroke: CHART_COLORS[3],
-				strokeWidth: 2,
-				ci: 0,
-			}),
-		],
-		scales: {
-			// Fixed 1st-99th percentile window from the fallback (Max) sample
-			// so both axes stay put when a year is selected. Outlier dots are
-			// clipped by the plot box instead of flattening the whole cloud.
-			x: {
-				scale: scaleLinear().domain(areaDomain),
-				nice: false,
-				axis: {
-					label: "metraż (m²)",
-					ticks: { format: (v: number) => int(v) },
+	return defineChart(
+		({ width }) => {
+			const narrow = width < 520;
+			return {
+				// Outlier dots may fall outside the clamped domain; clip them to the
+				// plot box instead of drawing them over the axes and margins.
+				clip: true,
+				marks: [
+					dot(data, {
+						x: "area",
+						y: "pricePerM2",
+						r: 2.2,
+						fill: CHART_COLORS[0],
+						fillOpacity: 0.45,
+						key: "id",
+					}),
+					linearRegressionY(trend, {
+						x: "area",
+						y: "pricePerM2",
+						stroke: CHART_COLORS[3],
+						strokeWidth: 2,
+						ci: 0,
+					}),
+				],
+				scales: {
+					// Fixed 1st-99th percentile window from the fallback (Max) sample
+					// so both axes stay put when a year is selected. Outlier dots are
+					// clipped by the plot box instead of flattening the whole cloud;
+					// the price window is widened so the trend line never is.
+					x: {
+						scale: scaleLinear().domain(areaDomain),
+						nice: false,
+						axis: {
+							label: "metraż (m²)",
+							ticks: {
+								format: (v: number) => int(v),
+								count: narrow ? 4 : undefined,
+							},
+							tickLabels: narrow
+								? { rotate: -32, anchor: "end", thin: { minGap: 8 } }
+								: { thin: { minGap: 12 } },
+						},
+					},
+					y: {
+						scale: scaleLinear().domain(priceDomain),
+						nice: false,
+						grid: true,
+						axis: { label: "zł/m²", ticks: { format: (v: number) => int(v) } },
+					},
 				},
-			},
-			y: {
-				scale: scaleLinear().domain(priceDomain),
-				nice: false,
-				grid: true,
-				axis: { label: "zł/m²", ticks: { format: (v: number) => int(v) } },
-			},
+			};
 		},
-		tooltip,
-	});
+		{ tooltip },
+	);
 }
 
 function yearElevatorChart(rows: OffersPayload["byYearElevator"]) {
@@ -450,18 +566,29 @@ export default function OfferCharts({
 	);
 	const scatterRows = scatterScope.payload.scatter;
 	// Display window from the full (Max) sample only, so the axes stay fixed
-	// across year scopes. Tuple identities are memoized with the payload.
-	const scatterAreaDomain = useMemo(
-		() => percentileDomain(data.scatter.map((row) => row.area)),
-		[data.scatter],
-	);
-	const scatterPriceDomain = useMemo(
-		() => percentileDomain(data.scatter.map((row) => row.pricePerM2)),
-		[data.scatter],
-	);
+	// across year scopes. The trend line is fitted on the visible window and
+	// the price domain is widened to contain it. Memoized with the payload.
+	const scatterView = useMemo(() => {
+		const areaDomain = percentileDomain(data.scatter.map((row) => row.area));
+		const priceBase = percentileDomain(
+			data.scatter.map((row) => row.pricePerM2),
+		);
+		const trend = trendRows(data.scatter, areaDomain, priceBase);
+		return {
+			areaDomain,
+			priceDomain: trendPriceDomain(priceBase, trend),
+			trend,
+		};
+	}, [data.scatter]);
 	const scatterDefinition = useMemo(
-		() => scatterChart(scatterRows, scatterAreaDomain, scatterPriceDomain),
-		[scatterRows, scatterAreaDomain, scatterPriceDomain],
+		() =>
+			scatterChart(
+				scatterRows,
+				scatterView.trend,
+				scatterView.areaDomain,
+				scatterView.priceDomain,
+			),
+		[scatterRows, scatterView],
 	);
 	const roomsRows = roomsScope.payload.byRooms;
 	const roomsDefinition = useMemo(
@@ -953,8 +1080,12 @@ function CoverageChart({ rows }: { rows: OffersPayload["coverage"] }) {
 				],
 				scales: {
 					x: {
-						scale: scaleLinear,
-						nice: true,
+						// A zero-valued coverage row would infer a [0, 0] domain and
+						// stack every tick on one pixel; quantize from the rows.
+						scale: scaleLinear().domain(
+							countDomain(data.map((row) => row.value)),
+						),
+						nice: false,
 						grid: true,
 						axis: { ticks: { format: (value: number) => int(value) } },
 					},

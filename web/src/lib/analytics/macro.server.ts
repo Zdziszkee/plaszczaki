@@ -713,7 +713,9 @@ async function buildPayload(): Promise<MacroPayload> {
 							permits: numberValue(row.permits),
 							population: numberValue(row.population),
 						}))
-						.filter((row) => row.year > 0),
+						.filter((row) => row.year > 0)
+						// The chart takes `.slice(-years)`, so order is part of the contract.
+						.sort((a, b) => a.year - b.year),
 				};
 			},
 			errors,

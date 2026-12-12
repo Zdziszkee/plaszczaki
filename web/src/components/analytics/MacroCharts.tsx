@@ -24,7 +24,7 @@ import {
 	monthLabel,
 	percent,
 } from "#/lib/analytics/format";
-import { countDomain, percentDomain } from "#/lib/analytics/scale";
+import { countDomain, niceCeil, percentDomain } from "#/lib/analytics/scale";
 import type {
 	MacroEntryThreshold,
 	MacroHousingSupply,
@@ -48,6 +48,8 @@ function cutoffPeriod(months: number): string {
  * "YYYY-MM" cutoff for the last `months` months. Anchored to the series'
  * newest point when given, so a lagging upstream (e.g. an old bond series)
  * cannot blank out the 5L/10L scopes and turn their buttons into no-ops.
+ * The cutoff is `months` months before the newest point, so even 1M keeps
+ * two monthly observations and the line has a visible segment.
  */
 function cutoffMonth(months: number, latestPeriod?: string | null): string {
 	if (months <= 0) return "1900-01-01";
@@ -55,19 +57,25 @@ function cutoffMonth(months: number, latestPeriod?: string | null): string {
 		const year = Number(latestPeriod.slice(0, 4));
 		const month = Number(latestPeriod.slice(5, 7));
 		if (Number.isFinite(year) && month >= 1 && month <= 12) {
-			const date = new Date(Date.UTC(year, month - 1 - (months - 1), 1));
+			const date = new Date(Date.UTC(year, month - 1 - months, 1));
 			return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 		}
 	}
 	return cutoffPeriod(months).slice(0, 7);
 }
 
-const percentAxis = {
-	scale: scaleLinear,
-	nice: true,
-	grid: true,
-	axis: { ticks: { format: (value: number) => `${dec(value, 2)}%` } },
-} as const;
+/** "YYYY-MM-DD" shifted back by `months`, clamped to month length. */
+function monthsBefore(period: string, months: number): string {
+	const date = new Date(`${period.slice(0, 10)}T00:00:00Z`);
+	const target = new Date(
+		Date.UTC(
+			date.getUTCFullYear(),
+			date.getUTCMonth() - months,
+			date.getUTCDate(),
+		),
+	);
+	return target.toISOString().slice(0, 10);
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTH_MS = 30.44 * DAY_MS;
@@ -105,14 +113,18 @@ function fixedPercentAxis(values: Iterable<number>) {
 	};
 }
 
-/** Symmetric domain around zero for the real rate, from the displayed rows. */
+/**
+ * Symmetric domain around zero for the real rate, from the displayed rows.
+ * Quantized with `niceCeil` like the other axes, so switching scopes does not
+ * jitter the axis, and never degenerate: a flat near-zero window still gets a
+ * readable -1..1 axis.
+ */
 function symmetricPercentAxis(values: Iterable<number>) {
 	const range = minMax(values);
-	const bound = range
-		? Math.max(Math.abs(range.min), Math.abs(range.max)) * 1.05
-		: 0;
+	const peak = range ? Math.max(Math.abs(range.min), Math.abs(range.max)) : 0;
+	const bound = niceCeil(Math.max(peak * 1.05, 1));
 	return {
-		scale: scaleLinear().domain(bound > 0 ? [-bound, bound] : [-1, 1]),
+		scale: scaleLinear().domain([-bound, bound]),
 		nice: false,
 		grid: true,
 		axis: { ticks: { format: (value: number) => `${dec(value, 2)}%` } },
@@ -307,6 +319,8 @@ function rateChart(macro: MacroPayload, months: number) {
 				y: "value",
 				stroke: CHART_COLORS[0],
 				strokeWidth: 2.5,
+				// A lone point has no segment to draw; mark it instead.
+				points: rows.length < 3,
 			}),
 		],
 		scales: {
@@ -337,6 +351,7 @@ function bondChart(points: MacroSeriesPoint[], months: number) {
 				y: "value",
 				stroke: CHART_COLORS[1],
 				strokeWidth: 2.5,
+				points: rows.length < 3,
 			}),
 		],
 		scales: {
@@ -348,7 +363,11 @@ function bondChart(points: MacroSeriesPoint[], months: number) {
 }
 
 export type BenchmarkWindow = {
-	/** First visible day: the scope cutoff, or the first available fixing. */
+	/**
+	 * First visible day: the scope cutoff, the first available fixing, or -
+	 * when the data is older than the scope - the tail ending at the newest
+	 * fixing.
+	 */
 	start: string;
 	/** Last visible day across both series. */
 	end: string;
@@ -388,10 +407,16 @@ export function benchmarkWindow(
 		.sort()
 		.at(-1);
 	if (first === undefined || last === undefined) return null;
-	// Stale fixings: a short scope can start after the newest day. Showing the
-	// tail beats an empty chart.
+	// Stale fixings: a short scope can start after the newest day. Anchor the
+	// window to the newest fixing instead of falling back to full history.
 	const requestedStart = first > cutoff ? first : cutoff;
-	const start = requestedStart > last ? first : requestedStart;
+	const staleFloor = months > 0 ? monthsBefore(last, months) : first;
+	const start =
+		requestedStart > last
+			? staleFloor > first
+				? staleFloor
+				: first
+			: requestedStart;
 	return {
 		start,
 		end: last,
@@ -460,6 +485,10 @@ function benchmarkChart(
 		...wiborRows.map((row) => row.value),
 		...polstrRows.map((row) => row.value),
 	];
+	// Dots help only when a line has nothing to draw; at full history they
+	// would add thousands of nodes (6850 WIBOR fixings alone).
+	const showWiborPoints = wiborRows.length < 3;
+	const showPolstrPoints = polstrRows.length < 3;
 
 	return {
 		window,
@@ -471,13 +500,14 @@ function benchmarkChart(
 					stroke: CHART_COLORS[0],
 					strokeWidth: 2,
 					strokeDasharray: "4 3",
+					points: showPolstrPoints,
 				}),
 				lineY(wiborRows, {
 					x: "x",
 					y: "value",
 					stroke: CHART_COLORS[3],
 					strokeWidth: 2.5,
-					points: true,
+					points: showWiborPoints,
 				}),
 			],
 			scales: {
@@ -514,6 +544,8 @@ function realRateChart(points: MacroSeriesPoint[], months: number) {
 				y: "value",
 				stroke: CHART_COLORS[2],
 				strokeWidth: 2.5,
+				// A one- or two-point window is a dot or a stub without markers.
+				points: rows.length < 3,
 			}),
 		],
 		scales: {
@@ -548,6 +580,7 @@ function cpiChart(points: MacroSeriesPoint[], months: number) {
 				y: "value",
 				stroke: CHART_COLORS[4],
 				strokeWidth: 2.5,
+				points: rows.length < 3,
 			}),
 		],
 		scales: {
@@ -593,23 +626,21 @@ function realRateSeries(
 function stressChart(rows: MacroPayload["creditStress"]) {
 	const data = (rows?.regions ?? [])
 		.slice(0, 16)
-		.sort((a, b) => b.stressPct - a.stressPct);
+		.sort((a, b) => b.stressPct - a.stressPct)
+		.map((row) => ({ ...row, value: row.stressPct }));
 	return defineChart({
 		marks: [
-			barX(
-				data.map((row) => ({ ...row, value: row.stressPct })),
-				{
-					x: "value",
-					y: "name",
-					fill: (row) =>
-						row.slug === "malopolskie" ? CHART_COLORS[1] : CHART_COLORS[2],
-					fillOpacity: 0.85,
-					radius: { end: 3 },
-				},
-			),
+			barX(data, {
+				x: "value",
+				y: "name",
+				fill: (row) =>
+					row.slug === "malopolskie" ? CHART_COLORS[1] : CHART_COLORS[2],
+				fillOpacity: 0.85,
+				radius: { end: 3 },
+			}),
 		],
 		scales: {
-			x: percentAxis,
+			x: fixedPercentAxis(data.map((row) => row.value)),
 			y: { scale: () => scaleBand<string>().padding(0.22) },
 		},
 		tooltip,
@@ -617,23 +648,22 @@ function stressChart(rows: MacroPayload["creditStress"]) {
 }
 
 function yieldChart(rows: MacroPayload["rentYield"]) {
-	const data = (rows?.cities ?? []).slice(0, 16);
+	const data = (rows?.cities ?? [])
+		.slice(0, 20)
+		.map((row) => ({ ...row, value: row.grossYieldPct }));
 	return defineChart({
 		marks: [
-			barX(
-				data.map((row) => ({ ...row, value: row.grossYieldPct })),
-				{
-					x: "value",
-					y: "name",
-					fill: (row) =>
-						row.name.startsWith("Kraków") ? CHART_COLORS[1] : CHART_COLORS[3],
-					fillOpacity: 0.85,
-					radius: { end: 3 },
-				},
-			),
+			barX(data, {
+				x: "value",
+				y: "name",
+				fill: (row) =>
+					row.name.startsWith("Kraków") ? CHART_COLORS[1] : CHART_COLORS[3],
+				fillOpacity: 0.85,
+				radius: { end: 3 },
+			}),
 		],
 		scales: {
-			x: percentAxis,
+			x: fixedPercentAxis(data.map((row) => row.value)),
 			y: { scale: () => scaleBand<string>().padding(0.22) },
 		},
 		tooltip,
@@ -643,7 +673,7 @@ function yieldChart(rows: MacroPayload["rentYield"]) {
 function entryThresholdChart(rows: MacroEntryThreshold["cities"]) {
 	const data = [...rows]
 		.sort((a, b) => b.m2ForMedianWage - a.m2ForMedianWage)
-		.slice(0, 16)
+		.slice(0, 20)
 		.map((row) => ({ label: row.city, value: row.m2ForMedianWage }));
 	return defineChart({
 		marks: [
@@ -786,7 +816,7 @@ export default function MacroCharts({
 	);
 	const realRateDefinition = useMemo(
 		() =>
-			realRatePoints.length > 1
+			realRatePoints.length > 0
 				? realRateChart(realRatePoints, realRateScope)
 				: null,
 		[realRatePoints, realRateScope],
@@ -831,6 +861,31 @@ export default function MacroCharts({
 	const krakowEntry =
 		entry?.cities.find((row) => row.city.startsWith("Kraków")) ??
 		entry?.cities[0];
+	// Same order as the chart below, so the table reads top-to-bottom like it.
+	const entryRows = entry
+		? [...entry.cities].sort((a, b) => b.m2ForMedianWage - a.m2ForMedianWage)
+		: [];
+	const wiborSubtitle = (() => {
+		const latest = macro?.wibor?.latest;
+		if (latest === null || latest === undefined) {
+			return "WIBOR i POLSTR: ostatnie fixingi GPW Benchmark";
+		}
+		const parts = [`WIBOR 3M ${percent(latest, 2)}`];
+		if (
+			macro?.polstr?.threeMonth !== null &&
+			macro?.polstr?.threeMonth !== undefined
+		) {
+			parts.push(
+				`POLSTR 3M ${percent(macro.polstr.threeMonth, 2)}${macro.polstr.date ? ` (${macro.polstr.date})` : ""}`,
+			);
+		}
+		if (wiborWindow?.wiborStart)
+			parts.push(`WIBOR od ${wiborWindow.wiborStart}`);
+		if (wiborWindow?.polstrStart) {
+			parts.push(`POLSTR od ${wiborWindow.polstrStart}`);
+		}
+		return parts.join(" · ");
+	})();
 
 	return (
 		<>
@@ -852,7 +907,7 @@ export default function MacroCharts({
 							.reference.slice()
 							.sort((a, b) => b.month.localeCompare(a.month))
 							.slice(0, 60)
-							.map((row) => [monthLabel(row.month), percent(row.value)]);
+							.map((row) => [monthLabel(row.month), percent(row.value, 2)]);
 					})(),
 				}}
 			>
@@ -882,11 +937,7 @@ export default function MacroCharts({
 
 			<ChartCard
 				title="WIBOR 3M i POLSTR (ostatnie fixingi)"
-				subtitle={
-					macro?.wibor?.latest !== null && macro?.wibor?.latest !== undefined
-						? `WIBOR 3M ${percent(macro.wibor.latest, 2)} · POLSTR 3M ${percent(macro.polstr?.threeMonth ?? null, 2)} (${macro.polstr?.date ?? macro.wibor.date ?? "—"}) · WIBOR od ${wiborWindow?.wiborStart ?? "—"}${wiborWindow?.polstrStart ? ` · POLSTR od ${wiborWindow.polstrStart}` : ""}`
-						: "WIBOR i POLSTR: ostatnie fixingi GPW Benchmark"
-				}
+				subtitle={wiborSubtitle}
 				hidden={!macro?.wibor && !macro?.polstr}
 				interpretation="WIBOR to stara podstawa rat zmiennych, POLSTR — następca po reformie. Różnica między nimi pokazuje, o ile zmieni się rata po konwersji: POLSTR opiera się na transakcjach overnight, więc bywa niższy niż WIBOR."
 				table={{
@@ -940,13 +991,15 @@ export default function MacroCharts({
 						/>
 						WIBOR 3M
 					</span>
-					<span className="flex items-center gap-1.5">
-						<span
-							className="w-4 border-t border-dashed"
-							style={{ borderColor: CHART_COLORS[0] }}
-						/>
-						POLSTR 3M
-					</span>
+					{macro?.polstr?.points.length ? (
+						<span className="flex items-center gap-1.5">
+							<span
+								className="w-4 border-t border-dashed"
+								style={{ borderColor: CHART_COLORS[0] }}
+							/>
+							POLSTR 3M
+						</span>
+					) : null}
 					{macro?.polstr ? (
 						<>
 							<Badge variant="outline">
@@ -985,7 +1038,10 @@ export default function MacroCharts({
 					rows: (macro?.bondYield?.points ?? [])
 						.slice(-60)
 						.reverse()
-						.map((point) => [monthLabel(point.period), percent(point.value)]),
+						.map((point) => [
+							monthLabel(point.period),
+							percent(point.value, 2),
+						]),
 				}}
 			>
 				<ChartScope
@@ -1041,7 +1097,7 @@ export default function MacroCharts({
 						? `Stopa NBP minus CPI r/r · ostatnio ${percent(realRatePoints.at(-1)?.value ?? null, 2)}`
 						: "Stopa NBP minus inflacja CPI"
 				}
-				hidden={realRatePoints.length < 2}
+				hidden={realRatePoints.length === 0}
 				interpretation="Realna stopa mówi, czy pieniądz drożeje szybciej niż ceny. Wartość ujemna oznacza, że kredyt jest realnie tańszy i napędza popyt na nieruchomości; dodatnia chłodzi rynek."
 				table={{
 					columns: ["Miesiąc", "Realna stopa"],
@@ -1049,7 +1105,10 @@ export default function MacroCharts({
 						.slice()
 						.reverse()
 						.slice(0, 36)
-						.map((point) => [monthLabel(point.period), percent(point.value)]),
+						.map((point) => [
+							monthLabel(point.period),
+							percent(point.value, 2),
+						]),
 				}}
 			>
 				<ChartScope
@@ -1147,7 +1206,7 @@ export default function MacroCharts({
 						"Pensja powyżej",
 						"m² za pensję",
 					],
-					rows: (entry?.cities ?? []).map((row) => [
+					rows: entryRows.map((row) => [
 						row.city,
 						`${int(row.requiredGrossMonthly)} zł`,
 						`${int(row.installment)} zł`,

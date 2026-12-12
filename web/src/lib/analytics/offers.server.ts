@@ -256,7 +256,6 @@ async function offersPayloadDeduped(
 	const [histogramMin, histogramMax] = isRentLike(filters)
 		? range.rent
 		: range.sale;
-	const rentGuardrail = RENT_GUARDRAILS[filters.propertyType];
 
 	const [
 		total,
@@ -356,19 +355,12 @@ async function offersPayloadDeduped(
 					key: ROOM_KEY,
 					value: sql`${listing.pricePerM2Pln}`,
 					from: OFFERS_FROM,
+					// The rent comparison card: always the rent market, but under
+					// the same property/city/market/rooms/time filters as every
+					// other aggregate, so it cannot silently ignore one of them.
 					where: and(
-						eq(listing.offerType, "rent"),
-						eq(listing.propertyType, filters.propertyType),
-						isNotNull(listing.pricePerM2Pln),
-						sql`${listing.pricePerM2Pln} between ${rentGuardrail.price[0]} and ${rentGuardrail.price[1]}`,
-						sql`${area} between ${rentGuardrail.area[0]} and ${rentGuardrail.area[1]}`,
+						...baseConditions({ ...filters, offerType: "rent" }, nowMs),
 						isNotNull(listing.rooms),
-						...(filters.city
-							? [sql`${CITY_KEY} = ${foldCity(filters.city)}`]
-							: []),
-						...publicSourceConditions,
-						// Same lookback window as every other aggregate.
-						...timeWindowCondition(filters, nowMs),
 					) as SQL,
 					minCount: MIN_SAMPLE.group,
 					orderBy: sql`key asc`,

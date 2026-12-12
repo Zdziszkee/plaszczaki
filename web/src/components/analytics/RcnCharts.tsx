@@ -42,6 +42,24 @@ import type {
 
 const HEIGHT = 280;
 
+const EMPTY_HISTOGRAM: HistogramPayload = {
+	bins: [],
+	quantiles: null,
+	binWidth: 0,
+};
+
+/** Empty-state copy for a cross-section card with its own year query. */
+function yearEmptyMessage(
+	year: number | null,
+	query: { isPending: boolean; isError: boolean },
+	noData: string,
+): string {
+	if (year !== null && query.isPending) return "Ładowanie danych roku…";
+	if (year !== null && query.isError)
+		return "Nie udało się pobrać danych roku.";
+	return noData;
+}
+
 /**
  * Quantized value axis for the displayed rows. The domain follows the visible
  * slice (a single year must still fill the chart), but only in coarse
@@ -268,13 +286,12 @@ function quarterlyChart(
 }
 
 /**
- * Volume keeps a band x by month label (one group of bars per month), but
- * the y domain is fixed from the full volume payload. Choice: the
- * per-series maximum — the tallest single-series month over the full
- * history — not the per-month sum. Bars are grouped per series (explicit
- * `group` layout; the library would otherwise stack them by default), so
- * each bar spans [0, value] and the per-series max keeps every series
- * comparable across scopes without compressing them under a summed total.
+ * Volume keeps a band x by month label (one group of bars per month). The y
+ * domain follows the displayed slice, quantized by `countDomain`: the
+ * per-series maximum of the visible months, not their per-month sum. Bars are
+ * grouped per series (explicit `group` layout; the library would otherwise
+ * stack them by default), so each bar spans [0, value] and the per-series max
+ * keeps every series comparable without compressing them under a summed total.
  */
 function volumeChart(points: RcnPayload["volume"], values: Iterable<number>) {
 	const labels: Array<[keyof RcnPayload["volume"][number], string]> = [
@@ -473,7 +490,7 @@ function marketShareChart(rows: RcnPayload["marketShare"]) {
 	});
 }
 
-function gapChart(rows: GapPayload["rows"], values: Iterable<number>) {
+function gapChart(rows: GapPayload["rows"]) {
 	const top = rows.slice(0, 10);
 	const data = top.flatMap((row) => [
 		{ city: row.city, series: "oferta", value: row.offerMedian },
@@ -490,7 +507,7 @@ function gapChart(rows: GapPayload["rows"], values: Iterable<number>) {
 			}),
 		],
 		scales: {
-			x: valueAxis(values),
+			x: valueAxis(data.map((row) => row.value)),
 			y: { scale: () => scaleBand<string>().padding(0.22) },
 		},
 		color: {
@@ -615,12 +632,11 @@ export default function RcnCharts({
 		[data.quarterly, quarterlyScope],
 	);
 	/**
-	 * Fixed value domains, each derived once from the full (Max) payload in
-	 * `data` — never from a sliced or refetched scoped payload — so switching
-	 * a card's range cannot rescale its axis. The gap chart has no slice in
-	 * `data`; its domain is frozen from the supplied `gap` payload instead
-	 * of the refetched scoped rows it displays. Volume uses the per-series
-	 * maximum (see volumeChart).
+	 * Value domains follow the rows a chart actually displays (quantized to
+	 * stable steps by `countDomain`), so a sliced scope keeps a readable axis.
+	 * The gap chart has no slice in `data`: it displays the refetched scoped
+	 * rows and derives its domain from the same top rows. Volume uses the
+	 * per-series maximum (see volumeChart).
 	 */
 	const yoyRows = useMemo(() => yoySeries(data.monthly), [data.monthly]);
 
@@ -681,23 +697,21 @@ export default function RcnCharts({
 		}),
 	);
 	const roomsRows =
-		roomsYear !== null && roomsQuery.data ? roomsQuery.data.rooms : data.rooms;
+		roomsYear === null ? data.rooms : (roomsQuery.data?.rooms ?? []);
 	const areaRows =
-		areaYear !== null && areaQuery.data
-			? areaQuery.data.areaBuckets
-			: data.areaBuckets;
+		areaYear === null ? data.areaBuckets : (areaQuery.data?.areaBuckets ?? []);
 	const countiesRows =
-		countiesYear !== null && countiesQuery.data
-			? countiesQuery.data.counties
-			: data.counties;
+		countiesYear === null
+			? data.counties
+			: (countiesQuery.data?.counties ?? []);
 	const effectiveHistogram =
-		histogramYear !== null && histogramQuery.data
-			? histogramQuery.data.histogram
-			: data.histogram;
+		histogramYear === null
+			? data.histogram
+			: (histogramQuery.data?.histogram ?? EMPTY_HISTOGRAM);
 	const effectiveHistogramTotal =
-		histogramYear !== null && histogramQuery.data
-			? histogramQuery.data.histogramTotal
-			: data.histogramTotal;
+		histogramYear === null
+			? data.histogramTotal
+			: (histogramQuery.data?.histogramTotal ?? EMPTY_HISTOGRAM);
 	const effectiveGap = gapQuery.data ?? gap;
 	const totalRows = useMemo(
 		() => sliceMonthly(data.monthlyTotal, totalScope),
@@ -784,11 +798,7 @@ export default function RcnCharts({
 		[plotRows],
 	);
 	const gapDefinition = useMemo(
-		() =>
-			gapChart(
-				effectiveGap.rows,
-				effectiveGap.rows.flatMap((row) => [row.offerMedian, row.rcnMedian]),
-			),
+		() => gapChart(effectiveGap.rows),
 		[effectiveGap.rows],
 	);
 	const yoyScopedRows = useMemo(
@@ -853,21 +863,21 @@ export default function RcnCharts({
 					value={monthlyScope as ChartScopeValue}
 					onChange={(value) => setMonthlyScope(value)}
 				/>
-				{monthlyRows.length > 1 ? (
+				{monthlyRows.length > 0 ? (
 					<Chart
 						definition={monthlyDefinition}
 						height={HEIGHT}
 						ariaLabel="Mediana ceny transakcyjnej mieszkania za metr w czasie"
 					/>
 				) : (
-					<ChartEmpty message="Za mało miesięcy w wybranym zakresie." />
+					<ChartEmpty message="Brak danych miesięcznych w wybranym zakresie." />
 				)}
 			</ChartCard>
 
 			<ChartCard
 				title="Dynamika cen transakcyjnych (rok do roku)"
 				subtitle="Zmiana mediany zł/m² względem tego samego miesiąca rok wcześniej"
-				hidden={yoyRows.length < 2}
+				hidden={yoyRows.length === 0}
 				interpretation="Powyżej zera ceny rosną, poniżej spadają. Zmiana liczona z median miesięcznych jest odporna na pojedyncze skrajne akty, ale ostatnie miesiące mogą być niepełne przez opóźnienie publikacji RCN."
 				table={{
 					columns: ["Miesiąc", "Zmiana r/r"],
@@ -880,21 +890,21 @@ export default function RcnCharts({
 					value={yoyScope as ChartScopeValue}
 					onChange={(value) => setYoyScope(value)}
 				/>
-				{yoyScopedRows.length > 1 ? (
+				{yoyScopedRows.length > 0 ? (
 					<Chart
 						definition={yoyDefinition}
 						height={HEIGHT}
 						ariaLabel="Roczna zmiana mediany ceny transakcyjnej za metr"
 					/>
 				) : (
-					<ChartEmpty message="Za mało miesięcy w wybranym zakresie." />
+					<ChartEmpty message="Brak danych do porównania rok do roku." />
 				)}
 			</ChartCard>
 
 			<ChartCard
 				title="Mediana ceny całkowitej transakcji"
 				subtitle={`Mieszkania · ${data.prices === "real" ? "ceny realne (CPI)" : "ceny nominalne"} · miesięcznie`}
-				hidden={data.monthlyTotal.length < 2}
+				hidden={data.monthlyTotal.length === 0}
 				interpretation="Mediana ceny całkowitej pokazuje typowy budżet transakcji. Rośnie szybciej niż cena metra, gdy rynek przesuwa się w stronę większych mieszkań — to sygnał zmiany struktury podaży."
 				table={{
 					columns: ["Miesiąc", "Akty", "Mediana ceny"],
@@ -909,14 +919,14 @@ export default function RcnCharts({
 					value={totalScope as ChartScopeValue}
 					onChange={(value) => setTotalScope(value)}
 				/>
-				{totalRows.length > 1 ? (
+				{totalRows.length > 0 ? (
 					<Chart
 						definition={totalDefinition}
 						height={HEIGHT}
 						ariaLabel="Mediana całkowitej ceny transakcji mieszkania w czasie"
 					/>
 				) : (
-					<ChartEmpty message="Za mało miesięcy w wybranym zakresie." />
+					<ChartEmpty message="Brak danych miesięcznych w wybranym zakresie." />
 				)}
 			</ChartCard>
 
@@ -946,7 +956,13 @@ export default function RcnCharts({
 						ariaLabel="Mediana ceny transakcyjnej za metr według liczby pokoi"
 					/>
 				) : (
-					<ChartEmpty message="Brak transakcji w wybranym roku." />
+					<ChartEmpty
+						message={yearEmptyMessage(
+							roomsYear,
+							roomsQuery,
+							"Brak transakcji w wybranym roku.",
+						)}
+					/>
 				)}
 			</ChartCard>
 
@@ -976,14 +992,20 @@ export default function RcnCharts({
 						ariaLabel="Mediana ceny transakcyjnej za metr według przedziału powierzchni"
 					/>
 				) : (
-					<ChartEmpty message="Brak transakcji w wybranym roku." />
+					<ChartEmpty
+						message={yearEmptyMessage(
+							areaYear,
+							areaQuery,
+							"Brak transakcji w wybranym roku.",
+						)}
+					/>
 				)}
 			</ChartCard>
 
 			<ChartCard
 				title="Udział rynku pierwotnego w transakcjach"
 				subtitle="Mieszkania · kwartalnie"
-				hidden={data.marketShare.length < 2}
+				hidden={data.marketShare.length === 0}
 				interpretation="Wysoki udział rynku pierwotnego oznacza, że podaż deweloperska dominuje i mocniej ciągnie ceny. Spadek udziału przy rosnących cenach sugeruje, że rynek wtórny odzyskuje płynność."
 				table={{
 					columns: ["Kwartał", "Pierwotny", "Wtórny", "Udział"],
@@ -999,14 +1021,14 @@ export default function RcnCharts({
 					value={shareScope as ChartScopeValue}
 					onChange={(value) => setShareScope(value)}
 				/>
-				{shareRows.length > 1 ? (
+				{shareRows.length > 0 ? (
 					<Chart
 						definition={shareDefinition}
 						height={HEIGHT}
 						ariaLabel="Udział rynku pierwotnego w transakcjach mieszkaniami"
 					/>
 				) : (
-					<ChartEmpty message="Za mało kwartałów w wybranym zakresie." />
+					<ChartEmpty message="Brak danych kwartalnych." />
 				)}
 			</ChartCard>
 
@@ -1032,7 +1054,7 @@ export default function RcnCharts({
 					value={quarterlyScope as ChartScopeValue}
 					onChange={(value) => setQuarterlyScope(value)}
 				/>
-				{quarterlyRows.length > 1 ? (
+				{quarterlyRows.length > 0 ? (
 					<>
 						<Chart
 							definition={quarterlyDefinition}
@@ -1108,7 +1130,9 @@ export default function RcnCharts({
 						histogramMode === "m2"
 							? ["Zakres zł/m²", "Transakcje"]
 							: ["Zakres zł", "Transakcje"],
-					rows: histogramRows,
+					// With no quantiles every bin is empty: hide the all-zero
+					// table so it matches the empty chart.
+					rows: histogram.quantiles ? histogramRows : [],
 				}}
 			>
 				<ChartYearSelect
@@ -1143,7 +1167,13 @@ export default function RcnCharts({
 						ariaLabel="Rozkład cen transakcyjnych"
 					/>
 				) : (
-					<ChartEmpty message="Brak transakcji w wybranych filtrach." />
+					<ChartEmpty
+						message={yearEmptyMessage(
+							histogramYear,
+							histogramQuery,
+							"Brak transakcji w wybranych filtrach.",
+						)}
+					/>
 				)}
 			</ChartCard>
 
@@ -1172,7 +1202,13 @@ export default function RcnCharts({
 						ariaLabel="Mediana ceny transakcyjnej za metr według powiatu"
 					/>
 				) : (
-					<ChartEmpty message="Za mało transakcji w powiatach." />
+					<ChartEmpty
+						message={yearEmptyMessage(
+							countiesYear,
+							countiesQuery,
+							"Za mało transakcji w powiatach.",
+						)}
+					/>
 				)}
 			</ChartCard>
 
@@ -1194,20 +1230,20 @@ export default function RcnCharts({
 					value={plotScope as ChartScopeValue}
 					onChange={(value) => setPlotScope(value)}
 				/>
-				{plotRows.length > 1 ? (
+				{plotRows.length > 0 ? (
 					<Chart
 						definition={plotDefinition}
 						height={HEIGHT}
 						ariaLabel="Mediana ceny działki za metr w czasie"
 					/>
 				) : (
-					<ChartEmpty message="Za mało transakcji działkami." />
+					<ChartEmpty message="Brak transakcji działkami." />
 				)}
 			</ChartCard>
 
 			<ChartCard
 				title="Luka ofertowa: oferta vs transakcja"
-				subtitle={`Ceny ofertowe mieszkań (wtórny) vs mediana RCN (${effectiveGap.months === 0 ? "cała historia" : `${effectiveGap.months} mies.`}) · wykres: 10 miast, tabela: wszystkie`}
+				subtitle={`Ceny ofertowe mieszkań (wtórny) vs mediana RCN (${filters.year ? `rok ${filters.year}` : gapScope === 0 ? "cała historia" : `${gapScope} mies.`}) · wykres: 10 miast, tabela: wszystkie`}
 				interpretation="Dodatnia luka oznacza, że sprzedający chcą więcej, niż płacą kupujący — jest pole do negocjacji. Ujemna luka to rynek, na którym oferty są już wycenione ostrożnie lub dane RCN obejmują inny zasób."
 				table={{
 					columns: ["Miasto", "Oferta", "RCN", "Luka"],
