@@ -41,6 +41,10 @@ logger = logging.getLogger(__name__)
 GPW_WIBOR_BASE_URL = "https://gpwbenchmark.pl"
 GPW_WIBOR_URL = f"{GPW_WIBOR_BASE_URL}/dane-opoznione"
 GPW_WIBOR_YEARLY_DIR = "/pub/BENCHMARK/files/WIBID_WIBOR/roczne/Fixing"
+# Bankier embeds the full daily WIBOR 3M series in the page's chart data.
+BANKIER_WIBOR_URL = (
+    "https://www.bankier.pl/mieszkaniowe/stopy-procentowe/wibor?rateDate=&rateChartType=3m"
+)
 WIBOR_HISTORY_FILE = "wibor-history.json"
 
 # FIXINGI_YYYY.pdf carries daily fixings, WIBID_WIBOR_Fixing_YYYY.pdf monthly
@@ -70,6 +74,7 @@ _YEAR_RE = re.compile(r"^\d{4}$")
 _ROW_RE = re.compile(r"<tr[^>]*>(.*?)</tr>", re.S | re.I)
 _CELL_RE = re.compile(r"<t[dh][^>]*>(.*?)</t[dh]>", re.S | re.I)
 _TAG_RE = re.compile(r"<[^>]+>")
+_BANKIER_SERIES_RE = re.compile(r"dane_nazwa\s*=\s*(\[.*?\]);", re.S)
 
 
 def _cell_text(cell: str) -> str:
@@ -196,12 +201,50 @@ def parse_wibor_pdf(data: bytes) -> list[tuple[str, float]]:
     return parse_wibor_pdf_text(text)
 
 
+def parse_bankier_wibor(html: str) -> list[tuple[str, float]]:
+    """Extract the daily WIBOR 3M series embedded in Bankier's chart data.
+
+    The page renders the chart from ``dane_nazwa = [{"x": <epoch ms>, "y":
+    <percent>}, ...]`` in an inline script; ``rateChartType=3m`` selects the
+    WIBOR 3M series, which reaches back to 2001. The script first initializes
+    ``dane_nazwa=[]``, so the longest parsed assignment wins.
+    """
+    rows: list[object] = []
+    for match in _BANKIER_SERIES_RE.finditer(html):
+        try:
+            candidate = json.loads(match.group(1))
+        except ValueError:
+            continue
+        if isinstance(candidate, list) and len(candidate) > len(rows):
+            rows = candidate
+    by_date: dict[str, float] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        stamp = row.get("x")
+        value = row.get("y")
+        if not isinstance(stamp, (int, float)) or not isinstance(value, (int, float)):
+            continue
+        # Bankier stamps local midnight; +12 h lands mid-day local for both
+        # CET and CEST, so the UTC date is the fixing date without tzdata.
+        local = datetime.fromtimestamp((stamp + 12 * 60 * 60 * 1000) / 1000, UTC)
+        by_date[local.date().isoformat()] = float(value)
+    return sorted(by_date.items())
+
+
 def merge_wibor_points(
     html_points: list[tuple[str, float]],
     pdf_points: list[tuple[str, float]],
+    bankier_points: list[tuple[str, float]] | None = None,
 ) -> list[tuple[str, float]]:
-    """Merge by date, letting the delayed HTML table win the recent overlap."""
+    """Merge by date: PDFs first, then Bankier daily, then the delayed HTML.
+
+    Bankier's daily series is denser than the yearly PDFs' monthly averages
+    (and fills the scanned 2021-2022 gap), while the delayed HTML table is the
+    freshest official fixing.
+    """
     by_date = dict(pdf_points)
+    by_date.update(bankier_points or [])
     by_date.update(html_points)
     return sorted(by_date.items())
 
@@ -220,6 +263,20 @@ def fetch_wibor_history(client: HttpClient) -> list[tuple[str, float]]:
     points = parse_wibor_delayed(html)
     if not points:
         raise ValueError("no WIBOR 3M fixings parsed from GPW delayed data page")
+    return points
+
+
+def fetch_bankier_wibor(client: HttpClient) -> list[tuple[str, float]]:
+    """Daily WIBOR 3M history from Bankier; raises when the page has no series."""
+    response = client.get(BANKIER_WIBOR_URL)
+    status = getattr(response, "status", None)
+    if status != 200:
+        raise ValueError(f"Bankier WIBOR page returned HTTP {status}")
+    body = response.body
+    html = body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body)
+    points = parse_bankier_wibor(html)
+    if not points:
+        raise ValueError("no WIBOR 3M series embedded in the Bankier page")
     return points
 
 
@@ -304,7 +361,12 @@ def run_wibor_history(client: HttpClient | None = None) -> Path:
     try:
         html_points = fetch_wibor_history(http)
         pdf_points = fetch_wibor_pdf_history(http)
-        points = merge_wibor_points(html_points, pdf_points)
+        try:
+            bankier_points = fetch_bankier_wibor(http)
+        except Exception as exc:  # one source must not block the others
+            logger.warning("cannot read Bankier WIBOR history: %s", exc)
+            bankier_points = []
+        points = merge_wibor_points(html_points, pdf_points, bankier_points)
     finally:
         if own_client:
             http.close()

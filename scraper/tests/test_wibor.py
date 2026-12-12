@@ -9,6 +9,7 @@ import pytest
 
 from plaszczaki_scraper.wibor import (
     merge_wibor_points,
+    parse_bankier_wibor,
     parse_wibor_delayed,
     parse_wibor_pdf,
     parse_wibor_pdf_text,
@@ -159,11 +160,44 @@ def test_parse_wibor_pdf_handles_empty_and_invalid_documents() -> None:
 def test_merge_wibor_points_html_wins_recent_overlap() -> None:
     html_points = [("2020-01-31", 1.5), ("2026-12-10", 3.87)]
     pdf_points = [("2000-01-03", 17.6), ("2020-01-31", 1.71)]
+    bankier_points = [("2001-01-29", 18.92), ("2020-01-31", 1.68), ("2022-06-30", 6.1)]
+    assert merge_wibor_points(html_points, pdf_points, bankier_points) == [
+        ("2000-01-03", 17.6),
+        ("2001-01-29", 18.92),
+        ("2020-01-31", 1.5),
+        ("2022-06-30", 6.1),
+        ("2026-12-10", 3.87),
+    ]
+    # Without Bankier the merge behaves exactly as before.
     assert merge_wibor_points(html_points, pdf_points) == [
         ("2000-01-03", 17.6),
         ("2020-01-31", 1.5),
         ("2026-12-10", 3.87),
     ]
+
+
+BANKIER_HTML = """
+<script>
+var dane_nazwa=[];
+dane_nazwa = [{"y":18.92,"x":980809200000},{"y":18.86,"x":980895600000},{"y":3.87,"x":1796857200000}];
+</script>
+"""
+
+
+def test_parse_bankier_wibor_reads_embedded_series() -> None:
+    points = parse_bankier_wibor(BANKIER_HTML)
+    # Stamps are local midnight, so the UTC date must not shift a day back.
+    assert points == [
+        ("2001-01-30", 18.92),
+        ("2001-01-31", 18.86),
+        ("2026-12-10", 3.87),
+    ]
+
+
+def test_parse_bankier_wibor_empty_or_invalid() -> None:
+    assert parse_bankier_wibor("") == []
+    assert parse_bankier_wibor("dane_nazwa = [not json];") == []
+    assert parse_bankier_wibor("dane_nazwa = [];") == []
 
 
 def test_yearly_pdf_urls_cover_daily_and_monthly_archives() -> None:

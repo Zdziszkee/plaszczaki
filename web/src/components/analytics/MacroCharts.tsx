@@ -348,25 +348,21 @@ function bondChart(points: MacroSeriesPoint[], months: number) {
 }
 
 export type BenchmarkWindow = {
-	/** First visible day: the scope cutoff, or the overlap start when capped. */
+	/** First visible day: the scope cutoff, or the first available fixing. */
 	start: string;
-	/** Last visible day: end of the WIBOR/POLSTR overlap. */
+	/** Last visible day across both series. */
 	end: string;
-	/** Full shared window, independent of the selected scope. */
-	overlapStart: string;
-	overlapEnd: string;
 	wiborStart: string | null;
 	wiborEnd: string | null;
-	/** True when the selected scope extends outside the shared window. */
-	capped: boolean;
+	polstrStart: string | null;
+	polstrEnd: string | null;
 };
 
 /**
- * Visible window for the WIBOR/POLSTR chart. Both series are drawn only where
- * they overlap (a long POLSTR line next to a short WIBOR stub would mislead),
- * but scopes shorter than that overlap slice it further by their cutoff so
- * 1M/3M/6M/1R still change the chart. Longer scopes clamp to the overlap and
- * the card subtitle explains the cap.
+ * Visible window for the WIBOR/POLSTR chart: the selected scope over the union
+ * of both series. POLSTR is a young benchmark (GPW publishes it from 2026), so
+ * the chart must not clamp WIBOR to the overlap - WIBOR is drawn over its whole
+ * window and POLSTR only where it exists.
  */
 export function benchmarkWindow(
 	wiborPoints: MacroSeriesPoint[],
@@ -384,37 +380,25 @@ export function benchmarkWindow(
 	const wiborEnd = wiborSorted.at(-1)?.period ?? null;
 	const polstrStart = polstrSorted[0]?.period ?? null;
 	const polstrEnd = polstrSorted.at(-1)?.period ?? null;
-	const overlapStart =
-		wiborStart !== null && polstrStart !== null
-			? wiborStart > polstrStart
-				? wiborStart
-				: polstrStart
-			: (wiborStart ?? polstrStart);
-	const overlapEnd =
-		wiborEnd !== null && polstrEnd !== null
-			? wiborEnd < polstrEnd
-				? wiborEnd
-				: polstrEnd
-			: (wiborEnd ?? polstrEnd);
-	if (
-		overlapStart === null ||
-		overlapEnd === null ||
-		overlapStart > overlapEnd
-	) {
-		return null;
-	}
-	const requestedStart = overlapStart > cutoff ? overlapStart : cutoff;
-	// Stale fixings: a short scope can start after the last shared day. Showing
-	// the tail of the overlap beats an empty chart.
-	const start = requestedStart > overlapEnd ? overlapStart : requestedStart;
+	const first = [wiborStart, polstrStart]
+		.filter((value): value is string => value !== null)
+		.sort()[0];
+	const last = [wiborEnd, polstrEnd]
+		.filter((value): value is string => value !== null)
+		.sort()
+		.at(-1);
+	if (first === undefined || last === undefined) return null;
+	// Stale fixings: a short scope can start after the newest day. Showing the
+	// tail beats an empty chart.
+	const requestedStart = first > cutoff ? first : cutoff;
+	const start = requestedStart > last ? first : requestedStart;
 	return {
 		start,
-		end: overlapEnd,
-		overlapStart,
-		overlapEnd,
+		end: last,
 		wiborStart,
 		wiborEnd,
-		capped: requestedStart !== start || cutoff < overlapStart,
+		polstrStart,
+		polstrEnd,
 	};
 }
 
@@ -900,7 +884,7 @@ export default function MacroCharts({
 				title="WIBOR 3M i POLSTR (ostatnie fixingi)"
 				subtitle={
 					macro?.wibor?.latest !== null && macro?.wibor?.latest !== undefined
-						? `WIBOR 3M ${percent(macro.wibor.latest, 2)} · POLSTR 3M ${percent(macro.polstr?.threeMonth ?? null, 2)} (${macro.polstr?.date ?? macro.wibor.date ?? "—"}) · dane WIBOR od ${wiborWindow?.wiborStart ?? "—"} do ${wiborWindow?.wiborEnd ?? "—"}${wiborWindow?.capped ? " · zakres ograniczony do wspólnych danych WIBOR/POLSTR" : ""}`
+						? `WIBOR 3M ${percent(macro.wibor.latest, 2)} · POLSTR 3M ${percent(macro.polstr?.threeMonth ?? null, 2)} (${macro.polstr?.date ?? macro.wibor.date ?? "—"}) · WIBOR od ${wiborWindow?.wiborStart ?? "—"}${wiborWindow?.polstrStart ? ` · POLSTR od ${wiborWindow.polstrStart}` : ""}`
 						: "WIBOR i POLSTR: ostatnie fixingi GPW Benchmark"
 				}
 				hidden={!macro?.wibor && !macro?.polstr}
