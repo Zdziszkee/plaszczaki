@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 import pdfplumber
+from scrapling.fetchers import Fetcher
 
 from plaszczaki_scraper.http import HttpClient
 from plaszczaki_scraper.robots import default_cache_dir
@@ -267,8 +268,23 @@ def fetch_wibor_history(client: HttpClient) -> list[tuple[str, float]]:
 
 
 def fetch_bankier_wibor(client: HttpClient) -> list[tuple[str, float]]:
-    """Daily WIBOR 3M history from Bankier; raises when the page has no series."""
-    response = client.get(BANKIER_WIBOR_URL)
+    """Daily WIBOR 3M history from Bankier; raises when the page has no series.
+
+    Bankier does not need the stealth browser, and the browser-rendered variant
+    of the page drops the inline chart data, so this always uses plain HTTP
+    (still gated by robots.txt and the shared host rate limiter).
+    """
+    if not client.robots.can_fetch(BANKIER_WIBOR_URL):
+        raise ValueError(f"robots.txt disallows {BANKIER_WIBOR_URL}")
+    client.limiter.wait(BANKIER_WIBOR_URL, rps=client.rps)
+    response = Fetcher.get(
+        BANKIER_WIBOR_URL,
+        headers=client.headers,
+        timeout=client.timeout,
+        retries=0,
+        follow_redirects=True,
+        stealthy_headers=False,
+    )
     status = getattr(response, "status", None)
     if status != 200:
         raise ValueError(f"Bankier WIBOR page returned HTTP {status}")
