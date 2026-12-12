@@ -12,7 +12,11 @@ import { scaleBand } from "@tanstack/charts/scales/band";
 import { scaleLinear } from "@tanstack/charts/scales/linear";
 import { tooltip } from "@tanstack/charts/tooltip";
 import { useMemo, useState } from "react";
-import ChartCard, { ChartEmpty } from "#/components/analytics/ChartCard";
+import ChartCard, {
+	ChartEmpty,
+	ChartScope,
+	type ChartScopeValue,
+} from "#/components/analytics/ChartCard";
 import { Button } from "#/components/ui/button";
 import {
 	CHART_COLORS,
@@ -335,6 +339,38 @@ function shiftMonth(key: string, delta: number): string {
 	return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
+/** Keep only the last `months` months by key; 0 keeps the whole window. */
+function sliceMonthly<T extends { key: string }>(
+	rows: T[],
+	months: number,
+): T[] {
+	if (months <= 0) return rows;
+	const latest = rows.at(-1)?.key;
+	if (!latest) return rows;
+	const cutoff = shiftMonth(latest, -(months - 1));
+	return rows.filter((row) => row.key >= cutoff);
+}
+
+/** Keep only the last `months` months of quarters; 0 keeps the whole window. */
+function sliceQuarterly(
+	rows: RcnPayload["quarterly"],
+	months: number,
+): RcnPayload["quarterly"] {
+	if (months <= 0) return rows;
+	const latest = rows.at(-1)?.key;
+	if (!latest) return rows;
+	const match = /^(\d{4}) Q([1-4])$/.exec(latest);
+	if (!match) return rows;
+	const latestIndex = Number(match[1]) * 4 + (Number(match[2]) - 1);
+	const quarters = Math.max(1, Math.ceil(months / 3));
+	const minIndex = latestIndex - quarters + 1;
+	return rows.filter((row) => {
+		const q = /^(\d{4}) Q([1-4])$/.exec(row.key);
+		if (!q) return true;
+		return Number(q[1]) * 4 + (Number(q[2]) - 1) >= minIndex;
+	});
+}
+
 function yoySeries(points: MedianPoint[]) {
 	const medianByMonth = new Map(
 		points.map((point) => [point.key, point.median]),
@@ -393,14 +429,24 @@ export default function RcnCharts({
 	gap: GapPayload;
 }) {
 	const [histogramMode, setHistogramMode] = useState<"m2" | "total">("m2");
+	const [monthlyScope, setMonthlyScope] = useState<number>(12);
+	const [quarterlyScope, setQuarterlyScope] = useState<number>(120);
+	const monthlyRows = useMemo(
+		() => sliceMonthly(data.monthly, monthlyScope),
+		[data.monthly, monthlyScope],
+	);
+	const quarterlyRows = useMemo(
+		() => sliceQuarterly(data.quarterly, quarterlyScope),
+		[data.quarterly, quarterlyScope],
+	);
 
 	const monthlyDefinition = useMemo(
-		() => monthlyChart(data.monthly),
-		[data.monthly],
+		() => monthlyChart(monthlyRows),
+		[monthlyRows],
 	);
 	const quarterlyDefinition = useMemo(
-		() => quarterlyChart(data.quarterly),
-		[data.quarterly],
+		() => quarterlyChart(quarterlyRows),
+		[quarterlyRows],
 	);
 	const volumeDefinition = useMemo(
 		() => volumeChart(data.volume),
@@ -467,7 +513,7 @@ export default function RcnCharts({
 				interpretation="Rosnąca linia oznacza, że transakcje drożeją — kupujący płaci więcej niż rok wcześniej. Spadek przy rosnącym wolumenie to sygnał większej podaży i słabszej presji cenowej."
 				table={{
 					columns: ["Miesiąc", "Akty", "Mediana", "P25", "P75"],
-					rows: data.monthly.map((row) => [
+					rows: monthlyRows.map((row) => [
 						monthLabel(row.key),
 						int(row.count),
 						plnM2(row.median),
@@ -476,7 +522,11 @@ export default function RcnCharts({
 					]),
 				}}
 			>
-				{data.monthly.length > 1 ? (
+				<ChartScope
+					value={monthlyScope as ChartScopeValue}
+					onChange={(value) => setMonthlyScope(value)}
+				/>
+				{monthlyRows.length > 1 ? (
 					<Chart
 						definition={monthlyDefinition}
 						height={HEIGHT}
@@ -601,7 +651,7 @@ export default function RcnCharts({
 				interpretation="Pierwotny wycenia standard deweloperski, wtórny — stan istniejący. Rozjazd między liniami pokazuje premię za nowe mieszkanie; jej wzrost oznacza, że deweloperzy podnoszą ceny szybciej niż rynek wtórny."
 				table={{
 					columns: ["Kwartał", "Pierwotny", "Wtórny", "Akty"],
-					rows: data.quarterly.map((row) => [
+					rows: quarterlyRows.map((row) => [
 						quarterLabel(row.key),
 						row.primary === null ? "—" : plnM2(row.primary),
 						row.secondary === null ? "—" : plnM2(row.secondary),
@@ -609,7 +659,11 @@ export default function RcnCharts({
 					]),
 				}}
 			>
-				{data.quarterly.length > 1 ? (
+				<ChartScope
+					value={quarterlyScope as ChartScopeValue}
+					onChange={(value) => setQuarterlyScope(value)}
+				/>
+				{quarterlyRows.length > 1 ? (
 					<>
 						<Chart
 							definition={quarterlyDefinition}
@@ -766,7 +820,7 @@ export default function RcnCharts({
 
 			<ChartCard
 				title="Luka ofertowa: oferta vs transakcja"
-				subtitle="Ceny ofertowe mieszkań (wtórny) vs mediana RCN (12 miesięcy) · wykres: 10 miast, tabela: wszystkie"
+				subtitle={`Ceny ofertowe mieszkań (wtórny) vs mediana RCN (${gap.months === 0 ? "cała historia" : `${gap.months} mies.`}) · wykres: 10 miast, tabela: wszystkie`}
 				interpretation="Dodatnia luka oznacza, że sprzedający chcą więcej, niż płacą kupujący — jest pole do negocjacji. Ujemna luka to rynek, na którym oferty są już wycenione ostrożnie lub dane RCN obejmują inny zasób."
 				table={{
 					columns: ["Miasto", "Oferta", "RCN", "Luka"],

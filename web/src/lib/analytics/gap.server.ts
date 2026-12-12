@@ -58,7 +58,7 @@ export async function gapPayload(
 		isNotNull(analyticsRcnPoint.city),
 		isNotNull(analyticsRcnPoint.pricePerM2Pln),
 		sql`trim(${analyticsRcnPoint.city}) <> ''`,
-		sql`${analyticsRcnPoint.documentDate} >= ${monthsCutoffIso(12)}`,
+		sql`${analyticsRcnPoint.documentDate} >= ${monthsCutoffIso(filters.months)}`,
 	) as SQL;
 
 	const [offers, rcn] = await Promise.all([
@@ -110,7 +110,7 @@ export async function gapPayload(
 	rows.sort((a, b) => b.offerCount - a.offerCount);
 	return {
 		generatedAt: new Date().toISOString(),
-		months: 12,
+		months: filters.months,
 		rows: rows.slice(0, 15),
 	};
 }

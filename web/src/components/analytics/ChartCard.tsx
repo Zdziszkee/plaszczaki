@@ -105,6 +105,53 @@ export default function ChartCard({
 	);
 }
 
+export type ChartScopeValue = 1 | 3 | 6 | 12 | 60 | 120 | 0;
+
+export const CHART_SCOPES: readonly {
+	value: ChartScopeValue;
+	label: string;
+}[] = [
+	{ value: 1, label: "1M" },
+	{ value: 3, label: "3M" },
+	{ value: 6, label: "6M" },
+	{ value: 12, label: "1R" },
+	{ value: 60, label: "5L" },
+	{ value: 120, label: "10L" },
+	{ value: 0, label: "Max" },
+];
+
+export function ChartScope({
+	value,
+	onChange,
+}: {
+	value: ChartScopeValue;
+	onChange: (value: ChartScopeValue) => void;
+}) {
+	return (
+		<fieldset
+			className="flex flex-wrap gap-1 border-0 p-0"
+			aria-label="Zakres czasu wykresu"
+		>
+			{CHART_SCOPES.map((scope) => (
+				<button
+					key={scope.value}
+					type="button"
+					aria-pressed={value === scope.value}
+					onClick={() => onChange(scope.value)}
+					className={cn(
+						"rounded-md border px-2 py-0.5 text-[11px] font-medium",
+						value === scope.value
+							? "border-primary bg-primary text-primary-foreground"
+							: "border-input bg-background text-muted-foreground hover:text-foreground",
+					)}
+				>
+					{scope.label}
+				</button>
+			))}
+		</fieldset>
+	);
+}
+
 export function ChartEmpty({ message }: { message: string }) {
 	return (
 		<div className="flex h-[260px] items-center justify-center rounded-md border border-dashed text-center text-xs text-muted-foreground">

@@ -761,7 +761,7 @@ async function buildPayload(): Promise<MacroPayload> {
 			? {
 					latest: wiborRaw.at(-1)?.value ?? null,
 					date: wiborRaw.at(-1)?.period ?? null,
-					points: wiborRaw.slice(-30),
+					points: wiborRaw.slice(-250),
 				}
 			: null,
 		polstr: polstrRaw,

@@ -285,6 +285,8 @@ export function countyLabel(code: string): string {
 }
 
 export function monthsCutoffIso(months: number): string {
+	// 0 is the "max" scope: the whole imported history.
+	if (months <= 0) return "1900-01-01";
 	const cutoff = new Date(
 		Date.now() - Math.round(months * 30.44 * 24 * 60 * 60 * 1000),
 	);

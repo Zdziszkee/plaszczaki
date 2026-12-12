@@ -47,6 +47,8 @@ describe("analytics search parsing", () => {
 	test("accepts loose server-function input", () => {
 		expect(parseAnalyticsInput(null)).toEqual(DEFAULT_ANALYTICS_SEARCH);
 		expect(parseAnalyticsInput({ months: 60 }).months).toBe(60);
+		expect(parseAnalyticsInput({ months: 0 }).months).toBe(0);
+		expect(parseAnalyticsInput({ months: 6 }).months).toBe(12);
 	});
 
 	test("omits default values from shareable URLs", () => {
@@ -111,6 +113,7 @@ describe("date and format helpers", () => {
 
 	test("date bounds are valid ISO dates", () => {
 		expect(monthsCutoffIso(24)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+		expect(monthsCutoffIso(0)).toBe("1900-01-01");
 		expect(
 			analyticsUpperBoundIso() > new Date().toISOString().slice(0, 10),
 		).toBe(true);

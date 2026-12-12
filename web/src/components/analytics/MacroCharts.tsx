@@ -10,8 +10,12 @@ import { Chart } from "@tanstack/charts/react";
 import { scaleBand } from "@tanstack/charts/scales/band";
 import { scaleLinear } from "@tanstack/charts/scales/linear";
 import { tooltip } from "@tanstack/charts/tooltip";
-import { useMemo } from "react";
-import ChartCard, { ChartEmpty } from "#/components/analytics/ChartCard";
+import { useMemo, useState } from "react";
+import ChartCard, {
+	ChartEmpty,
+	ChartScope,
+	type ChartScopeValue,
+} from "#/components/analytics/ChartCard";
 import { Badge } from "#/components/ui/badge";
 import {
 	CHART_COLORS,
@@ -31,6 +35,8 @@ import type {
 const HEIGHT = 260;
 
 function cutoffPeriod(months: number): string {
+	// 0 is the "max" scope: keep every point.
+	if (months <= 0) return "1900-01-01";
 	const cutoff = new Date(
 		Date.now() - Math.round(months * 30.44 * 24 * 60 * 60 * 1000),
 	);
@@ -273,14 +279,14 @@ function cpiChart(points: MacroSeriesPoint[], months: number) {
 function realRateSeries(
 	macro: MacroPayload | null,
 	months: number,
+	ratePoints: MacroSeriesPoint[],
+	cpiPoints: MacroSeriesPoint[],
 ): MacroSeriesPoint[] {
-	if (!macro?.referenceRate || !macro.cpi) return [];
-	const reference = macro.referenceRate.points
+	if (!macro) return [];
+	const reference = ratePoints
 		.map((point) => ({ month: point.period.slice(0, 7), value: point.value }))
 		.sort((a, b) => a.month.localeCompare(b.month));
-	const cpi = new Map(
-		macro.cpi.points.map((point) => [point.period, point.value]),
-	);
+	const cpi = new Map(cpiPoints.map((point) => [point.period, point.value]));
 	const cutoff = cutoffMonth(months);
 	const monthsList = [...cpi.keys()].filter((month) => month >= cutoff).sort();
 	const result: MacroSeriesPoint[] = [];
@@ -441,22 +447,31 @@ function landPricesChart(rows: MacroLandPrices["voivodeships"]) {
 
 export default function MacroCharts({
 	macro,
-	months,
+	months: defaultMonths,
 }: {
 	macro: MacroPayload | null;
 	months: number;
 }) {
+	const [rateScope, setRateScope] = useState<number>(defaultMonths || 120);
+	const [bondScope, setBondScope] = useState<number>(defaultMonths || 120);
+	const [cpiScope, setCpiScope] = useState<number>(defaultMonths || 120);
+	const [realRateScope, setRealRateScope] = useState<number>(
+		defaultMonths || 120,
+	);
+	const [wiborScope, setWiborScope] = useState<number>(defaultMonths || 12);
+
 	const ratesDefinition = useMemo(
-		() => (macro ? rateChart(macro, months) : null),
-		[macro, months],
+		() => (macro ? rateChart(macro, rateScope) : null),
+		[macro, rateScope],
 	);
 	const bondDefinition = useMemo(
-		() => (macro?.bondYield ? bondChart(macro.bondYield.points, months) : null),
-		[macro, months],
+		() =>
+			macro?.bondYield ? bondChart(macro.bondYield.points, bondScope) : null,
+		[macro, bondScope],
 	);
 	const cpiDefinition = useMemo(
-		() => (macro?.cpi ? cpiChart(macro.cpi.points, months) : null),
-		[macro, months],
+		() => (macro?.cpi ? cpiChart(macro.cpi.points, cpiScope) : null),
+		[macro, cpiScope],
 	);
 	const wiborDefinition = useMemo(
 		() =>
@@ -464,14 +479,20 @@ export default function MacroCharts({
 				? benchmarkChart(
 						macro.wibor?.points ?? [],
 						macro.polstr?.points ?? [],
-						months,
+						wiborScope,
 					)
 				: null,
-		[macro, months],
+		[macro, wiborScope],
 	);
 	const realRatePoints = useMemo(
-		() => realRateSeries(macro, months),
-		[macro, months],
+		() =>
+			realRateSeries(
+				macro,
+				realRateScope,
+				macro?.referenceRate?.points ?? [],
+				macro?.cpi?.points ?? [],
+			),
+		[macro, realRateScope],
 	);
 	const realRateDefinition = useMemo(
 		() => (realRatePoints.length > 1 ? realRateChart(realRatePoints) : null),
@@ -542,6 +563,10 @@ export default function MacroCharts({
 					})(),
 				}}
 			>
+				<ChartScope
+					value={rateScope as ChartScopeValue}
+					onChange={(value) => setRateScope(value)}
+				/>
 				{ratesDefinition ? (
 					<Chart
 						definition={ratesDefinition}
@@ -560,11 +585,11 @@ export default function MacroCharts({
 			</ChartCard>
 
 			<ChartCard
-				title="WIBOR 3M i POLSTR"
+				title="WIBOR 3M i POLSTR (ostatnie fixingi)"
 				subtitle={
 					macro?.wibor?.latest !== null && macro?.wibor?.latest !== undefined
 						? `WIBOR 3M ${percent(macro.wibor.latest, 2)} · POLSTR 3M ${percent(macro.polstr?.threeMonth ?? null, 2)} (${macro.polstr?.date ?? macro.wibor.date ?? "—"})`
-						: "WIBOR: ostatnie 30 fixingów · POLSTR: dane GPW Benchmark"
+						: "WIBOR i POLSTR: ostatnie fixingi GPW Benchmark"
 				}
 				hidden={!macro?.wibor && !macro?.polstr}
 				interpretation="WIBOR to stara podstawa rat zmiennych, POLSTR — następca po reformie. Różnica między nimi pokazuje, o ile zmieni się rata po konwersji: POLSTR opiera się na transakcjach overnight, więc bywa niższy niż WIBOR."
@@ -598,6 +623,10 @@ export default function MacroCharts({
 					})(),
 				}}
 			>
+				<ChartScope
+					value={wiborScope as ChartScopeValue}
+					onChange={(value) => setWiborScope(value)}
+				/>
 				{wiborDefinition ? (
 					<Chart
 						definition={wiborDefinition}
@@ -663,6 +692,10 @@ export default function MacroCharts({
 						.map((point) => [monthLabel(point.period), percent(point.value)]),
 				}}
 			>
+				<ChartScope
+					value={bondScope as ChartScopeValue}
+					onChange={(value) => setBondScope(value)}
+				/>
 				{bondDefinition ? (
 					<Chart
 						definition={bondDefinition}
@@ -690,6 +723,10 @@ export default function MacroCharts({
 						.map((point) => [monthLabel(point.period), percent(point.value)]),
 				}}
 			>
+				<ChartScope
+					value={cpiScope as ChartScopeValue}
+					onChange={(value) => setCpiScope(value)}
+				/>
 				{cpiDefinition ? (
 					<Chart
 						definition={cpiDefinition}
@@ -719,6 +756,10 @@ export default function MacroCharts({
 						.map((point) => [monthLabel(point.period), percent(point.value)]),
 				}}
 			>
+				<ChartScope
+					value={realRateScope as ChartScopeValue}
+					onChange={(value) => setRealRateScope(value)}
+				/>
 				<Chart
 					definition={realRateDefinition ?? realRateChart(realRatePoints)}
 					height={HEIGHT}
