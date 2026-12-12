@@ -49,7 +49,7 @@ describe("analytics search parsing", () => {
 		expect(parseAnalyticsInput(null)).toEqual(DEFAULT_ANALYTICS_SEARCH);
 		expect(parseAnalyticsInput({ months: 60 }).months).toBe(60);
 		expect(parseAnalyticsInput({ months: 0 }).months).toBe(0);
-		expect(parseAnalyticsInput({ months: 6 }).months).toBe(0);
+		expect(parseAnalyticsInput({ months: 6 }).months).toBe(6);
 	});
 
 	test("omits default values from shareable URLs", () => {

@@ -408,7 +408,7 @@ async function buildPayload(): Promise<MacroPayload> {
 			"CPI",
 			async () => {
 				const payload = await fetchJson(
-					`${FINWIRE}/v1/series/cpi?type=monthly&limit=240`,
+					`${FINWIRE}/v1/series/cpi?type=monthly&limit=600`,
 				);
 				const entries = dataOf(payload).entries;
 				const list = Array.isArray(entries) ? entries : [];
@@ -448,8 +448,7 @@ async function buildPayload(): Promise<MacroPayload> {
 						.filter(
 							(point): point is MacroSeriesPoint =>
 								point.period.length === 7 && point.value !== null,
-						)
-						.slice(-120);
+						);
 				} catch {
 					// Fall through to FRED below.
 				}
@@ -779,8 +778,7 @@ async function buildPayload(): Promise<MacroPayload> {
 								value: Math.round((point.value - de) * 100) / 100,
 							};
 				})
-				.filter((point): point is MacroSeriesPoint => point !== null)
-				.slice(-120);
+				.filter((point): point is MacroSeriesPoint => point !== null);
 		}
 	}
 

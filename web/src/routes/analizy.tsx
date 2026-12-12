@@ -35,10 +35,15 @@ export const Route = createFileRoute("/analizy")({
 	},
 	loaderDeps: ({ search }) => search,
 	loader: async ({ context, deps }) => {
+		// No global time filter: main payloads always carry the full history;
+		// each chart slices or refetches by its own range switch.
+		const mainFilters = { ...deps, months: 0 as const };
 		const [offers, rcn, gap] = await Promise.all([
-			context.queryClient.ensureQueryData(offersQueryOptions(deps)),
-			context.queryClient.ensureQueryData(rcnQueryOptions(deps)),
-			context.queryClient.ensureQueryData(gapQueryOptions(deps)),
+			context.queryClient.ensureQueryData(offersQueryOptions(mainFilters)),
+			context.queryClient.ensureQueryData(rcnQueryOptions(mainFilters)),
+			context.queryClient.ensureQueryData(
+				gapQueryOptions({ ...mainFilters, months: 12 as const }),
+			),
 		]);
 		return { offers, rcn, gap };
 	},
@@ -103,9 +108,12 @@ function AnalyticsPage() {
 		setMounted(true);
 	}, []);
 
-	const offersQuery = useQuery(offersQueryOptions(filters));
-	const rcnQuery = useQuery(rcnQueryOptions(filters));
-	const gapQuery = useQuery(gapQueryOptions(filters));
+	const mainFilters = { ...filters, months: 0 as const };
+	const offersQuery = useQuery(offersQueryOptions(mainFilters));
+	const rcnQuery = useQuery(rcnQueryOptions(mainFilters));
+	const gapQuery = useQuery(
+		gapQueryOptions({ ...mainFilters, months: 12 as const }),
+	);
 	const macroQuery = useQuery({ ...macroQueryOptions(), enabled: mounted });
 
 	const offers = offersQuery.data ?? loaderData.offers;
@@ -187,12 +195,12 @@ function AnalyticsPage() {
 
 			<Section
 				title="Rynek ofert"
-				description="Nasze ogłoszenia: mieszkania, domy, działki, lokale i garaże — sprzedaż, najem, aukcje i dzierżawa. Historia ofert jest krótka, więc sekcja pokazuje przekrój rynku, a nie trendy czasowe."
+				description="Nasze ogłoszenia: mieszkania, domy, działki, lokale i garaże — sprzedaż, najem, aukcje i dzierżawa. Każdy wykres ma własny zakres liczony od daty publikacji oferty; im dłuższy zakres, tym większa próba i stabilniejsza mediana."
 			>
 				{offersQuery.isPending ? (
 					<ChartsSkeleton count={4} />
 				) : (
-					<OfferCharts data={offers} />
+					<OfferCharts data={offers} filters={mainFilters} />
 				)}
 			</Section>
 
@@ -203,7 +211,7 @@ function AnalyticsPage() {
 				{rcnQuery.isPending ? (
 					<ChartsSkeleton count={4} />
 				) : (
-					<RcnCharts data={rcn} gap={gap} />
+					<RcnCharts data={rcn} gap={gap} filters={mainFilters} />
 				)}
 			</Section>
 
@@ -211,7 +219,7 @@ function AnalyticsPage() {
 				title="Otoczenie makro"
 				description="Stopy NBP, WIBOR i POLSTR, obligacje, inflacja, realna stopa i dostępność kredytu. Te wskaźniki nie są częścią ogłoszeń, ale wyznaczają popyt, zdolność kredytową i opłacalność najmu."
 			>
-				<MacroCharts macro={macro} months={filters.months} />
+				<MacroCharts macro={macro} months={mainFilters.months} />
 			</Section>
 
 			<footer className="flex flex-col gap-2 border-t pt-4 text-xs text-muted-foreground">

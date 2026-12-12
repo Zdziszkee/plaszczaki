@@ -30,7 +30,7 @@ export const ANALYTICS_MARKETS = ["primary", "secondary"] as const;
 export type AnalyticsMarket = (typeof ANALYTICS_MARKETS)[number];
 
 /** Time scopes offered by the page; 0 means the whole available history. */
-export const ANALYTICS_MONTH_OPTIONS = [1, 12, 36, 60, 120, 0] as const;
+export const ANALYTICS_MONTH_OPTIONS = [1, 3, 6, 12, 36, 60, 120, 0] as const;
 export type AnalyticsMonths = (typeof ANALYTICS_MONTH_OPTIONS)[number];
 
 export const ANALYTICS_ROOM_OPTIONS = ["1", "2", "3", "4", "5+"] as const;

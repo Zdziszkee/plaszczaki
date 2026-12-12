@@ -635,7 +635,7 @@ export default function MacroCharts({
 				title="WIBOR 3M i POLSTR (ostatnie fixingi)"
 				subtitle={
 					macro?.wibor?.latest !== null && macro?.wibor?.latest !== undefined
-						? `WIBOR 3M ${percent(macro.wibor.latest, 2)} · POLSTR 3M ${percent(macro.polstr?.threeMonth ?? null, 2)} (${macro.polstr?.date ?? macro.wibor.date ?? "—"}) · wspólny zakres od ${macro.wibor.points[0]?.period ?? "—"}`
+						? `WIBOR 3M ${percent(macro.wibor.latest, 2)} · POLSTR 3M ${percent(macro.polstr?.threeMonth ?? null, 2)} (${macro.polstr?.date ?? macro.wibor.date ?? "—"}) · wspólny zakres od ${macro.wibor.points[0]?.period ?? "—"} do ${macro.wibor.points.at(-1)?.period ?? "—"}`
 						: "WIBOR i POLSTR: ostatnie fixingi GPW Benchmark"
 				}
 				hidden={!macro?.wibor && !macro?.polstr}
@@ -807,11 +807,15 @@ export default function MacroCharts({
 					value={realRateScope as ChartScopeValue}
 					onChange={(value) => setRealRateScope(value)}
 				/>
-				<Chart
-					definition={realRateDefinition ?? realRateChart(realRatePoints)}
-					height={HEIGHT}
-					ariaLabel="Realna stopa procentowa: stopa NBP minus inflacja"
-				/>
+				{realRateDefinition ? (
+					<Chart
+						definition={realRateDefinition}
+						height={HEIGHT}
+						ariaLabel="Realna stopa procentowa: stopa NBP minus inflacja"
+					/>
+				) : (
+					<ChartEmpty message="Brak danych do policzenia realnej stopy." />
+				)}
 			</ChartCard>
 
 			<ChartCard

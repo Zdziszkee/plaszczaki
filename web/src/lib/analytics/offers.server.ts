@@ -20,6 +20,7 @@ import {
 	histogram,
 	MIN_SAMPLE,
 	medianRows,
+	monthsCutoffIso,
 	scalarCount,
 	toNumber,
 } from "./sql";
@@ -90,7 +91,42 @@ function areaExpression(propertyType: AnalyticsPropertyType): SQL {
 		: sql`${listing.areaM2}`;
 }
 
-function baseConditions(filters: AnalyticsSearch): SQL[] {
+/** Inclusive published_at bounds worth trusting; outside them first_seen_at wins. */
+const PUBLISHED_AT_MIN_MS = Date.UTC(2000, 0, 1);
+const PUBLISHED_AT_FUTURE_SKEW_MS = 32 * 24 * 60 * 60 * 1000;
+
+/**
+ * Timestamp a listing belongs to for time windows. published_at is the offer's
+ * real publication date (back to 2017), but it can be missing (about a fifth
+ * of rows; first_seen_at is then only days old because scraping started
+ * recently) or, defensively, corrupted. Trust published_at only inside
+ * [2000-01-01, now + 32 days] and fall back to first_seen_at otherwise, so a
+ * missing/garbage publication date never silently drops the row from recent
+ * windows or admits it into every window.
+ */
+function effectiveListingTimeSql(nowMs: number): SQL {
+	const maxMs = nowMs + PUBLISHED_AT_FUTURE_SKEW_MS;
+	return sql`case when ${listing.publishedAt} >= ${PUBLISHED_AT_MIN_MS} and ${listing.publishedAt} <= ${maxMs} then ${listing.publishedAt} else ${listing.firstSeenAt} end`;
+}
+
+/**
+ * Lookback window for filters.months; 0 ("Max") adds no condition, keeping
+ * the unscoped payload byte-identical to the pre-window behavior.
+ * monthsCutoffIso is day-granular, so convert its YYYY-MM-DD to epoch ms to
+ * compare against the timestamp_ms columns.
+ */
+function timeWindowCondition(filters: AnalyticsSearch, nowMs: number): SQL[] {
+	if (!filters.months) return [];
+	const cutoffMs = Date.parse(
+		`${monthsCutoffIso(filters.months)}T00:00:00.000Z`,
+	);
+	return [sql`${effectiveListingTimeSql(nowMs)} >= ${cutoffMs}`];
+}
+
+function baseConditions(
+	filters: AnalyticsSearch,
+	nowMs: number = Date.now(),
+): SQL[] {
 	const guardrail = isRentLike(filters)
 		? RENT_GUARDRAILS[filters.propertyType]
 		: SALE_GUARDRAILS[filters.propertyType];
@@ -119,6 +155,7 @@ function baseConditions(filters: AnalyticsSearch): SQL[] {
 				: eq(listing.rooms, Number(filters.rooms)),
 		);
 	}
+	conditions.push(...timeWindowCondition(filters, nowMs));
 	return conditions;
 }
 
@@ -162,12 +199,17 @@ async function offersPayloadDeduped(
 ): Promise<OffersPayload> {
 	/** Deduplicated rows for every market aggregate: one representative per key. */
 	const OFFERS_FROM = sql`${listing} inner join ${sql.identifier(representatives)} as reps on reps.id = ${listing.id} inner join ${sourceCatalog} on ${sourceCatalog.id} = ${listing.sourceId}`;
-	const where = and(...baseConditions(filters)) as SQL;
+	const nowMs = Date.now();
+	const where = and(...baseConditions(filters, nowMs)) as SQL;
 	const cityListWhere = and(
-		...baseConditions({ ...filters, city: undefined, rooms: undefined }),
+		...baseConditions({ ...filters, city: undefined, rooms: undefined }, nowMs),
 		isNotNull(listing.city),
 		sql`${CITY_KEY} <> ''`,
 	) as SQL;
+	// Coverage deliberately honors the same months window as the market
+	// aggregates, so per-source volumes describe the selected period rather
+	// than all history. It keeps counting raw (non-deduplicated) rows via
+	// RAW_OFFERS_FROM: folding cross-posts would understate syndicated sources.
 	const coverageWhere = and(
 		eq(listing.offerType, filters.offerType),
 		eq(listing.propertyType, filters.propertyType),
@@ -176,6 +218,7 @@ async function offersPayloadDeduped(
 			? [sql`${effectiveMarketExpression()} = ${filters.market}`]
 			: []),
 		...publicSourceConditions,
+		...timeWindowCondition(filters, nowMs),
 	) as SQL;
 	const supportsRooms =
 		filters.propertyType === "flat" || filters.propertyType === "house";
@@ -291,6 +334,8 @@ async function offersPayloadDeduped(
 							? [sql`${CITY_KEY} = ${foldCity(filters.city)}`]
 							: []),
 						...publicSourceConditions,
+						// Same lookback window as every other aggregate.
+						...timeWindowCondition(filters, nowMs),
 					) as SQL,
 					minCount: MIN_SAMPLE.group,
 					orderBy: sql`key asc`,

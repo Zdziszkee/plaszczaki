@@ -11,6 +11,7 @@ import { Chart } from "@tanstack/charts/react";
 import { scaleBand } from "@tanstack/charts/scales/band";
 import { scaleLinear } from "@tanstack/charts/scales/linear";
 import { tooltip } from "@tanstack/charts/tooltip";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import ChartCard, {
 	ChartEmpty,
@@ -28,7 +29,9 @@ import {
 	roomLabel,
 	signedPercent,
 } from "#/lib/analytics/format";
+import { gapQueryOptions, rcnQueryOptions } from "#/lib/analytics/queries";
 import type {
+	AnalyticsSearch,
 	GapPayload,
 	HistogramPayload,
 	MedianPoint,
@@ -424,9 +427,11 @@ function yoyChart(rows: { label: string; value: number }[]) {
 export default function RcnCharts({
 	data,
 	gap,
+	filters,
 }: {
 	data: RcnPayload;
 	gap: GapPayload;
+	filters: AnalyticsSearch;
 }) {
 	const [histogramMode, setHistogramMode] = useState<"m2" | "total">("m2");
 	const [monthlyScope, setMonthlyScope] = useState<number>(12);
@@ -453,6 +458,69 @@ export default function RcnCharts({
 	const [volumeScope, setVolumeScope] = useState<number>(12);
 	const [plotScope, setPlotScope] = useState<number>(120);
 	const [yoyScope, setYoyScope] = useState<number>(12);
+	// Cross-section cards aggregate over the payload window, so they cannot
+	// be sliced client-side: a non-Max scope refetches the RCN payload for
+	// that window and reads only its own slice. Max (0) reuses the main
+	// payload and fetches nothing. Queries sharing filters+months dedupe
+	// into one cache entry in TanStack Query.
+	const [roomsScope, setRoomsScope] = useState<ChartScopeValue>(0);
+	const [areaScope, setAreaScope] = useState<ChartScopeValue>(0);
+	const [countiesScope, setCountiesScope] = useState<ChartScopeValue>(0);
+	const [histogramScope, setHistogramScope] = useState<ChartScopeValue>(0);
+	const [gapScope, setGapScope] = useState<ChartScopeValue>(12);
+	const roomsQuery = useQuery({
+		...rcnQueryOptions({
+			...filters,
+			months: roomsScope as AnalyticsSearch["months"],
+		}),
+		enabled: roomsScope !== 0,
+	});
+	const areaQuery = useQuery({
+		...rcnQueryOptions({
+			...filters,
+			months: areaScope as AnalyticsSearch["months"],
+		}),
+		enabled: areaScope !== 0,
+	});
+	const countiesQuery = useQuery({
+		...rcnQueryOptions({
+			...filters,
+			months: countiesScope as AnalyticsSearch["months"],
+		}),
+		enabled: countiesScope !== 0,
+	});
+	const histogramQuery = useQuery({
+		...rcnQueryOptions({
+			...filters,
+			months: histogramScope as AnalyticsSearch["months"],
+		}),
+		enabled: histogramScope !== 0,
+	});
+	const gapQuery = useQuery(
+		gapQueryOptions({
+			...filters,
+			months: gapScope as AnalyticsSearch["months"],
+		}),
+	);
+	const roomsRows =
+		roomsScope !== 0 && roomsQuery.data ? roomsQuery.data.rooms : data.rooms;
+	const areaRows =
+		areaScope !== 0 && areaQuery.data
+			? areaQuery.data.areaBuckets
+			: data.areaBuckets;
+	const countiesRows =
+		countiesScope !== 0 && countiesQuery.data
+			? countiesQuery.data.counties
+			: data.counties;
+	const effectiveHistogram =
+		histogramScope !== 0 && histogramQuery.data
+			? histogramQuery.data.histogram
+			: data.histogram;
+	const effectiveHistogramTotal =
+		histogramScope !== 0 && histogramQuery.data
+			? histogramQuery.data.histogramTotal
+			: data.histogramTotal;
+	const effectiveGap = gapQuery.data ?? gap;
 	const totalRows = useMemo(
 		() => sliceMonthly(data.monthlyTotal, totalScope),
 		[data.monthlyTotal, totalScope],
@@ -471,18 +539,18 @@ export default function RcnCharts({
 	);
 	const volumeDefinition = useMemo(() => volumeChart(volumeRows), [volumeRows]);
 	const priceHistogramDefinition = useMemo(
-		() => histogramChart(data.histogram.bins),
-		[data.histogram.bins],
+		() => histogramChart(effectiveHistogram.bins),
+		[effectiveHistogram.bins],
 	);
 	const totalHistogramDefinition = useMemo(
-		() => histogramChart(data.histogramTotal.bins),
-		[data.histogramTotal.bins],
+		() => histogramChart(effectiveHistogramTotal.bins),
+		[effectiveHistogramTotal.bins],
 	);
 	const countyDefinition = useMemo(
-		() => countyChart(data.counties),
-		[data.counties],
+		() => countyChart(countiesRows),
+		[countiesRows],
 	);
-	const roomsDefinition = useMemo(() => roomsChart(data.rooms), [data.rooms]);
+	const roomsDefinition = useMemo(() => roomsChart(roomsRows), [roomsRows]);
 	const totalDefinition = useMemo(
 		() => monthlyTotalChart(totalRows),
 		[totalRows],
@@ -492,29 +560,29 @@ export default function RcnCharts({
 		[shareRows],
 	);
 	const plotDefinition = useMemo(() => plotChart(plotRows), [plotRows]);
-	const gapDefinition = useMemo(() => gapChart(gap.rows), [gap.rows]);
+	const gapDefinition = useMemo(
+		() => gapChart(effectiveGap.rows),
+		[effectiveGap.rows],
+	);
 	const yoyRows = useMemo(() => yoySeries(data.monthly), [data.monthly]);
 	const yoyScopedRows = useMemo(
 		() => sliceMonthly(yoyRows, yoyScope),
 		[yoyRows, yoyScope],
 	);
 	const yoyDefinition = useMemo(() => yoyChart(yoyScopedRows), [yoyScopedRows]);
-	const areaDefinition = useMemo(
-		() => roomsChart(data.areaBuckets),
-		[data.areaBuckets],
-	);
+	const areaDefinition = useMemo(() => roomsChart(areaRows), [areaRows]);
 
 	const lastMonth = data.monthly.at(-1);
 	const lastQuarter = data.quarterly.at(-1);
 	const histogram =
-		histogramMode === "m2" ? data.histogram : data.histogramTotal;
+		histogramMode === "m2" ? effectiveHistogram : effectiveHistogramTotal;
 	const histogramRows =
 		histogramMode === "m2"
-			? data.histogram.bins.map((bin) => [
+			? effectiveHistogram.bins.map((bin) => [
 					`${int(bin.from)}–${int(bin.to)} zł/m²`,
 					int(bin.count),
 				])
-			: data.histogramTotal.bins.map((bin) => [
+			: effectiveHistogramTotal.bins.map((bin) => [
 					`${int(bin.from)}–${int(bin.to)} zł`,
 					int(bin.count),
 				]);
@@ -615,17 +683,21 @@ export default function RcnCharts({
 			<ChartCard
 				title="Mediana zł/m² według liczby pokoi"
 				subtitle="Akty notarialne"
-				hidden={data.rooms.length === 0}
+				hidden={roomsRows.length === 0}
 				interpretation="Cena metra spada z liczbą pokoi, ale cena całkowita rośnie. To tłumaczy, dlaczego duże mieszkania są relatywnie tańsze za metr, a jednocześnie trudniejsze do sfinansowania."
 				table={{
 					columns: ["Pokoje", "Akty", "Mediana"],
-					rows: data.rooms.map((row) => [
+					rows: roomsRows.map((row) => [
 						roomLabel(row.key),
 						int(row.count),
 						plnM2(row.median),
 					]),
 				}}
 			>
+				<ChartScope
+					value={roomsScope}
+					onChange={(value) => setRoomsScope(value)}
+				/>
 				<Chart
 					definition={roomsDefinition}
 					height={HEIGHT}
@@ -636,17 +708,21 @@ export default function RcnCharts({
 			<ChartCard
 				title="Mediana zł/m² według powierzchni"
 				subtitle="Akty notarialne · przedziały metrażu"
-				hidden={data.areaBuckets.length === 0}
+				hidden={areaRows.length === 0}
 				interpretation="Mniejsze lokale mają zwykle wyższą cenę za metr, bo płaci się za lokalizację i sprawność, a nie tylko za powierzchnię. Duże mieszkania są tańsze jednostkowo, ale droższe łącznie."
 				table={{
 					columns: ["Powierzchnia", "Akty", "Mediana"],
-					rows: data.areaBuckets.map((row) => [
+					rows: areaRows.map((row) => [
 						row.label,
 						int(row.count),
 						plnM2(row.median),
 					]),
 				}}
 			>
+				<ChartScope
+					value={areaScope}
+					onChange={(value) => setAreaScope(value)}
+				/>
 				<Chart
 					definition={areaDefinition}
 					height={HEIGHT}
@@ -785,6 +861,10 @@ export default function RcnCharts({
 					rows: histogramRows,
 				}}
 			>
+				<ChartScope
+					value={histogramScope}
+					onChange={(value) => setHistogramScope(value)}
+				/>
 				<div className="flex gap-2">
 					<Button
 						size="xs"
@@ -822,14 +902,18 @@ export default function RcnCharts({
 				interpretation="Powiaty z małą liczbą aktów mają niestabilną medianę. Porównuj sąsiednie powiaty o podobnej liczbie transakcji, a nie skrajne wartości."
 				table={{
 					columns: ["Powiat", "Akty", "Mediana"],
-					rows: data.counties.map((row) => [
+					rows: countiesRows.map((row) => [
 						row.label,
 						int(row.count),
 						plnM2(row.median),
 					]),
 				}}
 			>
-				{data.counties.length > 0 ? (
+				<ChartScope
+					value={countiesScope}
+					onChange={(value) => setCountiesScope(value)}
+				/>
+				{countiesRows.length > 0 ? (
 					<Chart
 						definition={countyDefinition}
 						height={420}
@@ -871,11 +955,11 @@ export default function RcnCharts({
 
 			<ChartCard
 				title="Luka ofertowa: oferta vs transakcja"
-				subtitle={`Ceny ofertowe mieszkań (wtórny) vs mediana RCN (${gap.months === 0 ? "cała historia" : `${gap.months} mies.`}) · wykres: 10 miast, tabela: wszystkie`}
+				subtitle={`Ceny ofertowe mieszkań (wtórny) vs mediana RCN (${effectiveGap.months === 0 ? "cała historia" : `${effectiveGap.months} mies.`}) · wykres: 10 miast, tabela: wszystkie`}
 				interpretation="Dodatnia luka oznacza, że sprzedający chcą więcej, niż płacą kupujący — jest pole do negocjacji. Ujemna luka to rynek, na którym oferty są już wycenione ostrożnie lub dane RCN obejmują inny zasób."
 				table={{
 					columns: ["Miasto", "Oferta", "RCN", "Luka"],
-					rows: gap.rows.map((row) => [
+					rows: effectiveGap.rows.map((row) => [
 						row.city,
 						plnM2(row.offerMedian),
 						plnM2(row.rcnMedian),
@@ -883,7 +967,8 @@ export default function RcnCharts({
 					]),
 				}}
 			>
-				{gap.rows.length > 0 ? (
+				<ChartScope value={gapScope} onChange={(value) => setGapScope(value)} />
+				{effectiveGap.rows.length > 0 ? (
 					<Chart
 						definition={gapDefinition}
 						height={340}
