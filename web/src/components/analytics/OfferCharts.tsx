@@ -27,6 +27,7 @@ import {
 	roomLabel,
 } from "#/lib/analytics/format";
 import { offersQueryOptions } from "#/lib/analytics/queries";
+import { countDomain } from "#/lib/analytics/scale";
 import type {
 	AnalyticsSearch,
 	MedianPoint,
@@ -99,7 +100,7 @@ function keptYearElevatorRows(rows: OffersPayload["byYearElevator"]) {
 		);
 }
 
-function cityChart(rows: MedianPoint[], maxMedianFull: number) {
+function cityChart(rows: MedianPoint[]) {
 	return defineChart({
 		marks: [
 			barX(rows, {
@@ -111,10 +112,10 @@ function cityChart(rows: MedianPoint[], maxMedianFull: number) {
 			}),
 		],
 		scales: {
-			// Fixed from the fallback (Max) payload so the axis does not
-			// rescale when a shorter scope is selected.
+			// Quantized from the displayed rows: a short scope still fills the
+			// chart, but the axis only moves in coarse steps.
 			x: {
-				scale: scaleLinear().domain([0, maxMedianFull * 1.05 || 1]),
+				scale: scaleLinear().domain(countDomain(rows.map((row) => row.median))),
 				nice: false,
 				grid: true,
 				axis: { ticks: { format: (value: number) => int(value) } },
@@ -128,7 +129,7 @@ function cityChart(rows: MedianPoint[], maxMedianFull: number) {
 function verticalBarChart(
 	rows: { label: string; value: number }[],
 	color: string,
-	options?: { rotateLabels?: boolean; yMaxFull?: number },
+	options?: { rotateLabels?: boolean },
 ) {
 	return defineChart({
 		marks: [
@@ -154,32 +155,20 @@ function verticalBarChart(
 						},
 					}
 				: categoryAxis,
-			// With yMaxFull the domain is fixed from the fallback (Max)
-			// payload ([0, yMaxFull * 1.05]); without it the axis auto-scales
-			// to the (always unscoped) rows.
-			y:
-				options?.yMaxFull !== undefined
-					? {
-							scale: scaleLinear().domain([0, options.yMaxFull * 1.05 || 1]),
-							nice: false,
-							grid: true,
-							axis: { ticks: { format: (value: number) => int(value) } },
-						}
-					: {
-							scale: scaleLinear,
-							nice: true,
-							grid: true,
-							axis: { ticks: { format: (value: number) => int(value) } },
-						},
+			// Quantized from the displayed rows, so a year slice keeps readable
+			// bar heights without the axis jittering on every toggle.
+			y: {
+				scale: scaleLinear().domain(countDomain(rows.map((row) => row.value))),
+				nice: false,
+				grid: true,
+				axis: { ticks: { format: (value: number) => int(value) } },
+			},
 		},
 		tooltip,
 	});
 }
 
-function histogramChart(
-	rows: { label: string; count: number }[],
-	maxBinCountFull: number,
-) {
+function histogramChart(rows: { label: string; count: number }[]) {
 	return defineChart({
 		marks: [
 			barY(rows, {
@@ -198,7 +187,7 @@ function histogramChart(
 				},
 			},
 			y: {
-				scale: scaleLinear().domain([0, maxBinCountFull * 1.05 || 1]),
+				scale: scaleLinear().domain(countDomain(rows.map((row) => row.count))),
 				nice: false,
 				grid: true,
 				axis: { ticks: { format: (value: number) => int(value) } },
@@ -446,16 +435,7 @@ export default function OfferCharts({
 	const offerLabel = OFFER_LABELS[data.offerType];
 	const isPlot = data.propertyType === "plot";
 	const cityRows = cityScope.payload.cityMedians;
-	// Fixed-domain sources: maxima of the fallback (Max) payload (`data`),
-	// never of the scoped payload, so switching scope cannot move an axis.
-	const maxCityMedianFull = Math.max(
-		0,
-		...data.cityMedians.map((row) => row.median),
-	);
-	const cityDefinition = useMemo(
-		() => cityChart(cityRows, maxCityMedianFull),
-		[cityRows, maxCityMedianFull],
-	);
+	const cityDefinition = useMemo(() => cityChart(cityRows), [cityRows]);
 	const histogramRows = useMemo(
 		() =>
 			histogramScope.payload.histogram.bins.map((bin) => ({
@@ -464,13 +444,9 @@ export default function OfferCharts({
 			})),
 		[histogramScope.payload.histogram.bins],
 	);
-	const maxHistogramFull = Math.max(
-		0,
-		...data.histogram.bins.map((bin) => bin.count),
-	);
 	const histogramDefinition = useMemo(
-		() => histogramChart(histogramRows, maxHistogramFull),
-		[histogramRows, maxHistogramFull],
+		() => histogramChart(histogramRows),
+		[histogramRows],
 	);
 	const scatterRows = scatterScope.payload.scatter;
 	// Display window from the full (Max) sample only, so the axes stay fixed
@@ -488,7 +464,6 @@ export default function OfferCharts({
 		[scatterRows, scatterAreaDomain, scatterPriceDomain],
 	);
 	const roomsRows = roomsScope.payload.byRooms;
-	const maxRoomsFull = Math.max(0, ...data.byRooms.map((row) => row.median));
 	const roomsDefinition = useMemo(
 		() =>
 			verticalBarChart(
@@ -497,15 +472,10 @@ export default function OfferCharts({
 					value: row.median,
 				})),
 				CHART_COLORS[0],
-				{ yMaxFull: maxRoomsFull },
 			),
-		[roomsRows, maxRoomsFull],
+		[roomsRows],
 	);
 	const rentRows = rentRoomsScope.payload.rentByRooms;
-	const maxRentRoomsFull = Math.max(
-		0,
-		...data.rentByRooms.map((row) => row.median),
-	);
 	const rentDefinition = useMemo(
 		() =>
 			verticalBarChart(
@@ -514,9 +484,8 @@ export default function OfferCharts({
 					value: row.median,
 				})),
 				CHART_COLORS[1],
-				{ yMaxFull: maxRentRoomsFull },
 			),
-		[rentRows, maxRentRoomsFull],
+		[rentRows],
 	);
 	const conditionRows = useMemo(
 		() =>

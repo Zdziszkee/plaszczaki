@@ -24,6 +24,7 @@ import {
 	monthLabel,
 	percent,
 } from "#/lib/analytics/format";
+import { countDomain, percentDomain } from "#/lib/analytics/scale";
 import type {
 	MacroEntryThreshold,
 	MacroHousingSupply,
@@ -91,18 +92,10 @@ function minMax(values: Iterable<number>): { min: number; max: number } | null {
 }
 
 /**
- * Fixed percent domain from the FULL (unsliced) series: [0, max * 1.05],
- * extended below zero only when the series itself goes negative (e.g. CPI
- * deflation), so the zero rule never clips a real value.
+ * Percent domain from the displayed rows, quantized to stable steps (see
+ * `percentDomain` in lib/analytics/scale): it follows the visible window but
+ * does not jitter on every small change.
  */
-function percentDomain(values: Iterable<number>): [number, number] {
-	const range = minMax(values);
-	if (!range) return [0, 1];
-	const high = range.max > 0 ? range.max * 1.05 : 0;
-	const low = range.min < 0 ? range.min * 1.05 : 0;
-	return high > low ? [low, high] : [0, 1];
-}
-
 function fixedPercentAxis(values: Iterable<number>) {
 	return {
 		scale: scaleLinear().domain(percentDomain(values)),
@@ -112,7 +105,7 @@ function fixedPercentAxis(values: Iterable<number>) {
 	};
 }
 
-/** Symmetric domain around zero for the real rate, from the full series. */
+/** Symmetric domain around zero for the real rate, from the displayed rows. */
 function symmetricPercentAxis(values: Iterable<number>) {
 	const range = minMax(values);
 	const bound = range
@@ -128,7 +121,7 @@ function symmetricPercentAxis(values: Iterable<number>) {
 
 function fixedCountAxis(maxValue: number) {
 	return {
-		scale: scaleLinear().domain([0, maxValue > 0 ? maxValue * 1.05 : 1]),
+		scale: scaleLinear().domain(countDomain([maxValue])),
 		nice: false,
 		grid: true,
 		axis: { ticks: { format: (value: number) => int(value) } },
@@ -318,8 +311,9 @@ function rateChart(macro: MacroPayload, months: number) {
 		],
 		scales: {
 			x: monthlyTimeAxis(start, end),
-			// Fixed from the full expanded series, identical for every scope.
-			y: fixedPercentAxis(reference.map((row) => row.value)),
+			// Follows the visible window, quantized so switching scopes does not
+			// jitter the axis.
+			y: fixedPercentAxis(rows.map((row) => row.value)),
 		},
 		tooltip: timeTooltip,
 	});
@@ -347,8 +341,7 @@ function bondChart(points: MacroSeriesPoint[], months: number) {
 		],
 		scales: {
 			x: monthlyTimeAxis(start, end),
-			// Fixed from the full unsliced series, identical for every scope.
-			y: fixedPercentAxis(points.map((point) => point.value)),
+			y: fixedPercentAxis(rows.map((row) => row.value)),
 		},
 		tooltip: timeTooltip,
 	});
@@ -438,7 +431,7 @@ function benchmarkChart(
 	const polstrSorted = [...polstrPoints].sort((a, b) =>
 		a.period.localeCompare(b.period),
 	);
-	const { start, end, overlapStart, overlapEnd } = window;
+	const { start, end } = window;
 	const wibor = wiborSorted.filter(
 		(point) => point.period >= start && point.period <= end,
 	);
@@ -477,22 +470,12 @@ function benchmarkChart(
 		return value === undefined ? [] : [{ x: timeMs(date), value, label: date }];
 	});
 
-	// Fixed Y domain from the full WIBOR+POLSTR overlap (never the scope
-	// slice): WIBOR fixings inside the overlap, POLSTR fixings inside it, plus
-	// the POLSTR value carried into the overlap start by the fill above.
-	const overlapValues: number[] = wiborSorted
-		.filter(
-			(point) => point.period >= overlapStart && point.period <= overlapEnd,
-		)
-		.map((point) => point.value);
-	let carried: number | null = null;
-	for (const point of polstrSorted) {
-		if (point.period < overlapStart) carried = point.value;
-		if (point.period >= overlapStart && point.period <= overlapEnd) {
-			overlapValues.push(point.value);
-		}
-	}
-	if (carried !== null) overlapValues.push(carried);
+	// Y domain from the visible rows, quantized: the shared WIBOR/POLSTR window
+	// is short, and a fixed full-history domain would flatten the two lines.
+	const visibleValues = [
+		...wiborRows.map((row) => row.value),
+		...polstrRows.map((row) => row.value),
+	];
 
 	return {
 		window,
@@ -515,27 +498,23 @@ function benchmarkChart(
 			],
 			scales: {
 				x: dailyTimeAxis(timeMs(start), timeMs(end)),
-				y: fixedPercentAxis(overlapValues),
+				y: fixedPercentAxis(visibleValues),
 			},
 			tooltip: timeTooltip,
 		}),
 	};
 }
 
-function realRateChart(
-	points: MacroSeriesPoint[],
-	fullPoints: MacroSeriesPoint[],
-	months: number,
-) {
+function realRateChart(points: MacroSeriesPoint[], months: number) {
 	const rows = points.map((point) => ({
 		x: timeMs(point.period),
 		value: point.value,
 		label: monthLabel(point.period.slice(0, 7)),
 	}));
-	const cutoff = cutoffMonth(months, fullPoints.at(-1)?.period);
+	const cutoff = cutoffMonth(months, points.at(-1)?.period);
 	const start =
 		months <= 0
-			? (rows[0]?.x ?? timeMs(fullPoints[0]?.period ?? cutoff))
+			? (rows[0]?.x ?? timeMs(points[0]?.period ?? cutoff))
 			: timeMs(cutoff);
 	const end = rows.at(-1)?.x ?? start;
 	return defineChart({
@@ -555,9 +534,7 @@ function realRateChart(
 		],
 		scales: {
 			x: monthlyTimeAxis(start, end),
-			// Symmetric domain from the full real-rate series (months=0),
-			// identical for every scope.
-			y: symmetricPercentAxis(fullPoints.map((point) => point.value)),
+			y: symmetricPercentAxis(rows.map((row) => row.value)),
 		},
 		tooltip: timeTooltip,
 	});
@@ -591,8 +568,7 @@ function cpiChart(points: MacroSeriesPoint[], months: number) {
 		],
 		scales: {
 			x: monthlyTimeAxis(start, end),
-			// Fixed from the full unsliced series, identical for every scope.
-			y: fixedPercentAxis(points.map((point) => point.value)),
+			y: fixedPercentAxis(rows.map((row) => row.value)),
 		},
 		tooltip: timeTooltip,
 	});
@@ -715,14 +691,6 @@ function supplyChart(supply: MacroHousingSupply, years: number) {
 		{ label: String(row.year), series: "oddane", value: row.completed ?? 0 },
 		{ label: String(row.year), series: "pozwolenia", value: row.permits ?? 0 },
 	]);
-	// Fixed Y domain from the full history max, identical for every scope.
-	const fullMax = minMax(
-		supply.history.flatMap((row) =>
-			[row.completed, row.permits].filter(
-				(value): value is number => value !== null,
-			),
-		),
-	)?.max;
 	return defineChart({
 		marks: [
 			barY(data, {
@@ -737,7 +705,7 @@ function supplyChart(supply: MacroHousingSupply, years: number) {
 				scale: () => scaleBand<string>().padding(0.12),
 				axis: { tickLabels: { thin: { minGap: 20 }, fontSize: 10 } },
 			},
-			y: fixedCountAxis(fullMax ?? 0),
+			y: fixedCountAxis(Math.max(0, ...data.map((row) => row.value))),
 		},
 		color: {
 			range: [CHART_COLORS[0], CHART_COLORS[2]],
@@ -832,23 +800,12 @@ export default function MacroCharts({
 			),
 		[macro, realRateScope],
 	);
-	// Full series (months=0) used only for the fixed symmetric Y domain.
-	const realRateFullPoints = useMemo(
-		() =>
-			realRateSeries(
-				macro,
-				0,
-				macro?.referenceRate?.points ?? [],
-				macro?.cpi?.points ?? [],
-			),
-		[macro],
-	);
 	const realRateDefinition = useMemo(
 		() =>
 			realRatePoints.length > 1
-				? realRateChart(realRatePoints, realRateFullPoints, realRateScope)
+				? realRateChart(realRatePoints, realRateScope)
 				: null,
-		[realRatePoints, realRateFullPoints, realRateScope],
+		[realRatePoints, realRateScope],
 	);
 	const stressDefinition = useMemo(
 		() => (macro?.creditStress ? stressChart(macro.creditStress) : null),

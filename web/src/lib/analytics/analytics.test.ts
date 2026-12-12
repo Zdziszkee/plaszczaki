@@ -7,6 +7,7 @@ import {
 	parseAnalyticsInput,
 	parseAnalyticsSearch,
 } from "./params";
+import { countDomain, niceCeil, percentDomain } from "./scale";
 import {
 	analyticsUpperBoundIso,
 	countyLabel,
@@ -120,6 +121,30 @@ describe("wibor fixing merge", () => {
 
 	test("empty inputs merge to an empty series", () => {
 		expect(mergeWiborPoints([], [])).toEqual([]);
+	});
+});
+
+describe("quantized axis domains", () => {
+	test("rounds maxima up to stable 1/2/2.5/5 steps", () => {
+		expect(niceCeil(0)).toBe(1);
+		expect(niceCeil(0.8)).toBe(0.8);
+		expect(niceCeil(1.2)).toBe(1.5);
+		expect(niceCeil(2.1)).toBe(2.5);
+		expect(niceCeil(4.4)).toBe(5);
+		expect(niceCeil(7.3)).toBe(8);
+		expect(niceCeil(11)).toBe(15);
+		expect(niceCeil(1200)).toBe(1500);
+	});
+
+	test("count domains keep a zero baseline and handle empties", () => {
+		expect(countDomain([])).toEqual([0, 1]);
+		expect(countDomain([3, 120, 40])).toEqual([0, 150]);
+	});
+
+	test("percent domains extend below zero only for negative data", () => {
+		expect(percentDomain([3.1])).toEqual([0, 4]);
+		expect(percentDomain([-2, 4])).toEqual([-2.5, 5]);
+		expect(percentDomain([])).toEqual([0, 1]);
 	});
 });
 

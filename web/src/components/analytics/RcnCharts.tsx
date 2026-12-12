@@ -31,6 +31,7 @@ import {
 	signedPercent,
 } from "#/lib/analytics/format";
 import { gapQueryOptions, rcnQueryOptions } from "#/lib/analytics/queries";
+import { countDomain, niceCeil } from "#/lib/analytics/scale";
 import type {
 	AnalyticsSearch,
 	GapPayload,
@@ -41,26 +42,17 @@ import type {
 
 const HEIGHT = 280;
 
-function maxOf(values: Iterable<number>): number {
-	let max = 0;
-	for (const value of values) {
-		if (Number.isFinite(value) && value > max) max = value;
-	}
-	return max;
-}
-
 /**
- * Fixed value axis. The caller derives `maxFull` once from the full (Max)
- * payload and passes it for every scope selection, so the domain is always
- * [0, maxFull * 1.05] — never recomputed (niced) from the displayed slice —
- * and `nice` stays off to keep that exact domain.
+ * Quantized value axis for the displayed rows. The domain follows the visible
+ * slice (a single year must still fill the chart), but only in coarse
+ * 1/2/2.5/5 steps (see `countDomain`), so switching scopes does not jitter it.
  */
 function valueAxis(
-	maxFull: number,
+	values: Iterable<number>,
 	format: (value: number) => string = (value) => int(value),
 ) {
 	return {
-		scale: scaleLinear().domain([0, maxFull > 0 ? maxFull * 1.05 : 1]),
+		scale: scaleLinear().domain(countDomain(values)),
 		nice: false,
 		grid: true,
 		axis: { ticks: { format } },
@@ -199,7 +191,7 @@ function timeTooltip(formatTime: (time: number) => string) {
 	};
 }
 
-function monthlyChart(points: MedianPoint[], maxFull: number) {
+function monthlyChart(points: MedianPoint[], values: Iterable<number>) {
 	const rows = points.flatMap((point) => {
 		const time = monthTime(point.key);
 		return time === null
@@ -221,13 +213,16 @@ function monthlyChart(points: MedianPoint[], maxFull: number) {
 				rows.map((row) => row.time),
 				24,
 			),
-			y: valueAxis(maxFull),
+			y: valueAxis(values),
 		},
 		tooltip: timeTooltip(monthTimeLabel),
 	});
 }
 
-function quarterlyChart(points: RcnPayload["quarterly"], maxFull: number) {
+function quarterlyChart(
+	points: RcnPayload["quarterly"],
+	values: Iterable<number>,
+) {
 	const rows = points.flatMap((point) => {
 		const time = quarterTime(point.key);
 		return time === null ? [] : [{ ...point, time }];
@@ -266,7 +261,7 @@ function quarterlyChart(points: RcnPayload["quarterly"], maxFull: number) {
 				rows.map((row) => row.time),
 				30,
 			),
-			y: valueAxis(maxFull),
+			y: valueAxis(values),
 		},
 		tooltip: timeTooltip(quarterTimeLabel),
 	});
@@ -281,7 +276,7 @@ function quarterlyChart(points: RcnPayload["quarterly"], maxFull: number) {
  * each bar spans [0, value] and the per-series max keeps every series
  * comparable across scopes without compressing them under a summed total.
  */
-function volumeChart(points: RcnPayload["volume"], maxFull: number) {
+function volumeChart(points: RcnPayload["volume"], values: Iterable<number>) {
 	const labels: Array<[keyof RcnPayload["volume"][number], string]> = [
 		["flat", "mieszkania"],
 		["plot", "działki"],
@@ -310,7 +305,7 @@ function volumeChart(points: RcnPayload["volume"], maxFull: number) {
 				scale: () => scaleBand<string>().padding(0.12),
 				axis: { tickLabels: { thin: { minGap: 24 }, fontSize: 10 } },
 			},
-			y: valueAxis(maxFull),
+			y: valueAxis(values),
 		},
 		color: {
 			range: CHART_COLORS.slice(0, 4),
@@ -320,7 +315,10 @@ function volumeChart(points: RcnPayload["volume"], maxFull: number) {
 	});
 }
 
-function histogramChart(bins: HistogramPayload["bins"], maxFull: number) {
+function histogramChart(
+	bins: HistogramPayload["bins"],
+	values: Iterable<number>,
+) {
 	const rows = bins.map((bin) => ({
 		label: `${int(bin.from)}–${int(bin.to)}`,
 		count: bin.count,
@@ -339,13 +337,13 @@ function histogramChart(bins: HistogramPayload["bins"], maxFull: number) {
 				scale: () => scaleBand<string>().padding(0.06),
 				axis: { tickLabels: { thin: { minGap: 16 }, fontSize: 10 } },
 			},
-			y: valueAxis(maxFull),
+			y: valueAxis(values),
 		},
 		tooltip,
 	});
 }
 
-function countyChart(rows: MedianPoint[], maxFull: number) {
+function countyChart(rows: MedianPoint[], values: Iterable<number>) {
 	const data = rows.map((row) => ({ label: row.label, value: row.median }));
 	return defineChart({
 		marks: [
@@ -357,14 +355,17 @@ function countyChart(rows: MedianPoint[], maxFull: number) {
 			}),
 		],
 		scales: {
-			x: valueAxis(maxFull),
+			x: valueAxis(values),
 			y: { scale: () => scaleBand<string>().padding(0.22) },
 		},
 		tooltip,
 	});
 }
 
-function plotChart(points: RcnPayload["plotQuarterly"], maxFull: number) {
+function plotChart(
+	points: RcnPayload["plotQuarterly"],
+	values: Iterable<number>,
+) {
 	const rows = points.flatMap((point) => {
 		const time = quarterTime(point.key);
 		return point.median === null || time === null
@@ -387,13 +388,13 @@ function plotChart(points: RcnPayload["plotQuarterly"], maxFull: number) {
 		],
 		scales: {
 			x: timeXAxis(times, 30),
-			y: valueAxis(maxFull),
+			y: valueAxis(values),
 		},
 		tooltip: timeTooltip(quarterTimeLabel),
 	});
 }
 
-function roomsChart(rows: MedianPoint[], maxFull: number) {
+function roomsChart(rows: MedianPoint[], values: Iterable<number>) {
 	const data = rows.map((row) => ({
 		label: row.label,
 		value: row.median,
@@ -409,13 +410,13 @@ function roomsChart(rows: MedianPoint[], maxFull: number) {
 		],
 		scales: {
 			x: { scale: () => scaleBand<string>().padding(0.16) },
-			y: valueAxis(maxFull),
+			y: valueAxis(values),
 		},
 		tooltip,
 	});
 }
 
-function monthlyTotalChart(points: MedianPoint[], maxFull: number) {
+function monthlyTotalChart(points: MedianPoint[], values: Iterable<number>) {
 	const data = points.flatMap((point) => {
 		const time = monthTime(point.key);
 		return time === null ? [] : [{ time, value: point.median }];
@@ -435,7 +436,7 @@ function monthlyTotalChart(points: MedianPoint[], maxFull: number) {
 				data.map((row) => row.time),
 				24,
 			),
-			y: valueAxis(maxFull),
+			y: valueAxis(values),
 		},
 		tooltip: timeTooltip(monthTimeLabel),
 	});
@@ -472,7 +473,7 @@ function marketShareChart(rows: RcnPayload["marketShare"]) {
 	});
 }
 
-function gapChart(rows: GapPayload["rows"], maxFull: number) {
+function gapChart(rows: GapPayload["rows"], values: Iterable<number>) {
 	const top = rows.slice(0, 10);
 	const data = top.flatMap((row) => [
 		{ city: row.city, series: "oferta", value: row.offerMedian },
@@ -489,7 +490,7 @@ function gapChart(rows: GapPayload["rows"], maxFull: number) {
 			}),
 		],
 		scales: {
-			x: valueAxis(maxFull),
+			x: valueAxis(values),
 			y: { scale: () => scaleBand<string>().padding(0.22) },
 		},
 		color: {
@@ -560,7 +561,7 @@ function yoySeries(points: MedianPoint[]) {
 }
 
 function yoyChart(rows: { time: number; value: number }[], boundFull: number) {
-	const bound = boundFull > 0 ? boundFull * 1.05 : 1;
+	const bound = boundFull > 0 ? niceCeil(boundFull * 1.05) : 1;
 	return defineChart({
 		marks: [
 			ruleY([{}], {
@@ -621,49 +622,26 @@ export default function RcnCharts({
 	 * of the refetched scoped rows it displays. Volume uses the per-series
 	 * maximum (see volumeChart).
 	 */
-	const monthlyMaxFull = maxOf(data.monthly.map((point) => point.median));
-	const monthlyTotalMaxFull = maxOf(
-		data.monthlyTotal.map((point) => point.median),
-	);
-	const quarterlyMaxFull = maxOf(
-		data.quarterly.flatMap((point) => [
-			...(point.primary === null ? [] : [point.primary]),
-			...(point.secondary === null ? [] : [point.secondary]),
-		]),
-	);
-	const plotMaxFull = maxOf(
-		data.plotQuarterly.flatMap((point) =>
-			point.median === null ? [] : [point.median],
-		),
-	);
-	const volumeMaxFull = maxOf(
-		data.volume.flatMap((point) => [
-			point.flat,
-			point.plot,
-			point.building,
-			point.premises,
-		]),
-	);
-	const roomsMaxFull = maxOf(data.rooms.map((point) => point.median));
-	const areaMaxFull = maxOf(data.areaBuckets.map((point) => point.median));
-	const countiesMaxFull = maxOf(data.counties.map((point) => point.median));
-	const histogramMaxFull = maxOf(data.histogram.bins.map((bin) => bin.count));
-	const histogramTotalMaxFull = maxOf(
-		data.histogramTotal.bins.map((bin) => bin.count),
-	);
-	const gapMaxFull = maxOf(
-		gap.rows.flatMap((row) => [row.offerMedian, row.rcnMedian]),
-	);
 	const yoyRows = useMemo(() => yoySeries(data.monthly), [data.monthly]);
-	const yoyBoundFull = maxOf(yoyRows.map((row) => Math.abs(row.value)));
 
 	const monthlyDefinition = useMemo(
-		() => monthlyChart(monthlyRows, monthlyMaxFull),
-		[monthlyRows, monthlyMaxFull],
+		() =>
+			monthlyChart(
+				monthlyRows,
+				monthlyRows.map((point) => point.median),
+			),
+		[monthlyRows],
 	);
 	const quarterlyDefinition = useMemo(
-		() => quarterlyChart(quarterlyRows, quarterlyMaxFull),
-		[quarterlyRows, quarterlyMaxFull],
+		() =>
+			quarterlyChart(
+				quarterlyRows,
+				quarterlyRows.flatMap((point) => [
+					...(point.primary === null ? [] : [point.primary]),
+					...(point.secondary === null ? [] : [point.secondary]),
+				]),
+			),
+		[quarterlyRows],
 	);
 	const [totalScope, setTotalScope] = useState<number>(12);
 	const [shareScope, setShareScope] = useState<number>(120);
@@ -741,52 +719,97 @@ export default function RcnCharts({
 		[data.plotQuarterly, plotScope],
 	);
 	const volumeDefinition = useMemo(
-		() => volumeChart(volumeRows, volumeMaxFull),
-		[volumeRows, volumeMaxFull],
+		() =>
+			volumeChart(
+				volumeRows,
+				volumeRows.flatMap((point) => [
+					point.flat,
+					point.plot,
+					point.building,
+					point.premises,
+				]),
+			),
+		[volumeRows],
 	);
 	const priceHistogramDefinition = useMemo(
-		() => histogramChart(effectiveHistogram.bins, histogramMaxFull),
-		[effectiveHistogram.bins, histogramMaxFull],
+		() =>
+			histogramChart(
+				effectiveHistogram.bins,
+				effectiveHistogram.bins.map((bin) => bin.count),
+			),
+		[effectiveHistogram.bins],
 	);
 	const totalHistogramDefinition = useMemo(
-		() => histogramChart(effectiveHistogramTotal.bins, histogramTotalMaxFull),
-		[effectiveHistogramTotal.bins, histogramTotalMaxFull],
+		() =>
+			histogramChart(
+				effectiveHistogramTotal.bins,
+				effectiveHistogramTotal.bins.map((bin) => bin.count),
+			),
+		[effectiveHistogramTotal.bins],
 	);
 	const countyDefinition = useMemo(
-		() => countyChart(countiesRows, countiesMaxFull),
-		[countiesRows, countiesMaxFull],
+		() =>
+			countyChart(
+				countiesRows,
+				countiesRows.map((row) => row.median),
+			),
+		[countiesRows],
 	);
 	const roomsDefinition = useMemo(
-		() => roomsChart(roomsRows, roomsMaxFull),
-		[roomsRows, roomsMaxFull],
+		() =>
+			roomsChart(
+				roomsRows,
+				roomsRows.map((row) => row.median),
+			),
+		[roomsRows],
 	);
 	const totalDefinition = useMemo(
-		() => monthlyTotalChart(totalRows, monthlyTotalMaxFull),
-		[totalRows, monthlyTotalMaxFull],
+		() =>
+			monthlyTotalChart(
+				totalRows,
+				totalRows.map((row) => row.median),
+			),
+		[totalRows],
 	);
 	const shareDefinition = useMemo(
 		() => marketShareChart(shareRows),
 		[shareRows],
 	);
 	const plotDefinition = useMemo(
-		() => plotChart(plotRows, plotMaxFull),
-		[plotRows, plotMaxFull],
+		() =>
+			plotChart(
+				plotRows,
+				plotRows.flatMap((row) => (row.median === null ? [] : [row.median])),
+			),
+		[plotRows],
 	);
 	const gapDefinition = useMemo(
-		() => gapChart(effectiveGap.rows, gapMaxFull),
-		[effectiveGap.rows, gapMaxFull],
+		() =>
+			gapChart(
+				effectiveGap.rows,
+				effectiveGap.rows.flatMap((row) => [row.offerMedian, row.rcnMedian]),
+			),
+		[effectiveGap.rows],
 	);
 	const yoyScopedRows = useMemo(
 		() => sliceMonthly(yoyRows, yoyScope),
 		[yoyRows, yoyScope],
 	);
 	const yoyDefinition = useMemo(
-		() => yoyChart(yoyScopedRows, yoyBoundFull),
-		[yoyScopedRows, yoyBoundFull],
+		() =>
+			yoyChart(
+				yoyScopedRows,
+				Math.max(0, ...yoyScopedRows.map((row) => Math.abs(row.value))),
+			),
+		[yoyScopedRows],
 	);
 	const areaDefinition = useMemo(
-		() => roomsChart(areaRows, areaMaxFull),
-		[areaRows, areaMaxFull],
+		() =>
+			roomsChart(
+				areaRows,
+				areaRows.map((row) => row.median),
+			),
+		[areaRows],
 	);
 
 	const lastMonth = data.monthly.at(-1);
