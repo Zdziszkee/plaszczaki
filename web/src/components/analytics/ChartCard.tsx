@@ -8,6 +8,7 @@ import {
 	CardHeader,
 	CardTitle,
 } from "#/components/ui/card";
+import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
 import { cn } from "#/lib/utils";
 
 export type ChartTable = {
@@ -130,27 +131,27 @@ export function ChartScope({
 	scopes?: readonly { value: ChartScopeValue; label: string }[];
 }) {
 	return (
-		<fieldset
-			className="flex flex-wrap gap-1 border-0 p-0"
+		<ToggleGroup
+			type="single"
+			variant="outline"
+			size="sm"
+			spacing={1}
+			value={String(value)}
+			onValueChange={(next) => {
+				if (next) onChange(Number(next) as ChartScopeValue);
+			}}
 			aria-label="Zakres czasu wykresu"
 		>
 			{scopes.map((scope) => (
-				<button
+				<ToggleGroupItem
 					key={scope.value}
-					type="button"
-					aria-pressed={value === scope.value}
-					onClick={() => onChange(scope.value)}
-					className={cn(
-						"rounded-md border px-2 py-0.5 text-[11px] font-medium",
-						value === scope.value
-							? "border-primary bg-primary text-primary-foreground"
-							: "border-input bg-background text-muted-foreground hover:text-foreground",
-					)}
+					value={String(scope.value)}
+					className="px-2 text-[11px]"
 				>
 					{scope.label}
-				</button>
+				</ToggleGroupItem>
 			))}
-		</fieldset>
+		</ToggleGroup>
 	);
 }
 

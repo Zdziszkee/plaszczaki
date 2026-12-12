@@ -40,23 +40,175 @@ import type {
 
 const HEIGHT = 280;
 
-const numberAxis = {
-	scale: scaleLinear,
-	nice: true,
-	grid: true,
-	axis: { ticks: { format: (value: number) => int(value) } },
-} as const;
+function maxOf(values: Iterable<number>): number {
+	let max = 0;
+	for (const value of values) {
+		if (Number.isFinite(value) && value > max) max = value;
+	}
+	return max;
+}
 
-function monthlyChart(points: MedianPoint[]) {
-	const rows = points.map((point) => ({
-		label: monthLabel(point.key),
-		median: point.median,
-		count: point.count,
-	}));
+/**
+ * Fixed value axis. The caller derives `maxFull` once from the full (Max)
+ * payload and passes it for every scope selection, so the domain is always
+ * [0, maxFull * 1.05] — never recomputed (niced) from the displayed slice —
+ * and `nice` stays off to keep that exact domain.
+ */
+function valueAxis(
+	maxFull: number,
+	format: (value: number) => string = (value) => int(value),
+) {
+	return {
+		scale: scaleLinear().domain([0, maxFull > 0 ? maxFull * 1.05 : 1]),
+		nice: false,
+		grid: true,
+		axis: { ticks: { format } },
+	};
+}
+
+/** Epoch ms of the first day of a `YYYY-MM` month key, or null if malformed. */
+function monthTime(key: string): number | null {
+	const match = /^(\d{4})-(\d{2})$/.exec(key);
+	if (!match) return null;
+	const month = Number(match[2]);
+	if (month < 1 || month > 12) return null;
+	return Date.UTC(Number(match[1]), month - 1, 1);
+}
+
+/** Epoch ms of the first month of a `YYYY Qn` quarter key, or null if malformed. */
+function quarterTime(key: string): number | null {
+	const match = /^(\d{4}) Q([1-4])$/.exec(key);
+	if (!match) return null;
+	return Date.UTC(Number(match[1]), (Number(match[2]) - 1) * 3, 1);
+}
+
+function addMonths(time: number, delta: number): number {
+	const date = new Date(time);
+	return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + delta, 1);
+}
+
+/** Calendar months between two month-aligned timestamps. */
+function monthSpan(start: number, end: number): number {
+	const first = new Date(start);
+	const last = new Date(end);
+	return (
+		(last.getUTCFullYear() - first.getUTCFullYear()) * 12 +
+		(last.getUTCMonth() - first.getUTCMonth())
+	);
+}
+
+function monthKeyFromTime(time: number): string {
+	const date = new Date(time);
+	return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function quarterKeyFromTime(time: number): string {
+	const date = new Date(time);
+	return `${date.getUTCFullYear()} Q${Math.floor(date.getUTCMonth() / 3) + 1}`;
+}
+
+function monthTimeLabel(time: number): string {
+	return monthLabel(monthKeyFromTime(time));
+}
+
+function quarterTimeLabel(time: number): string {
+	return quarterLabel(quarterKeyFromTime(time));
+}
+
+/**
+ * Linear time axis over epoch-ms point times. The domain is the selected
+ * slice's own window [first point, last point] (for Max that is the full
+ * history), so points sit at their real time and missing months stay gaps.
+ * Tick candidates are actual point times on a calendar-aligned step
+ * (epoch-month index divisible by the step): monthly for short spans,
+ * quarterly steps mid-span, yearly (January) beyond 36 months. Labels are
+ * year-only beyond 36 months and monthLabel (short month + 2-digit year)
+ * at or below that.
+ */
+function timeAxis(times: readonly number[]) {
+	const points = [
+		...new Set(times.filter((time) => Number.isFinite(time))),
+	].sort((a, b) => a - b);
+	const start = points.at(0);
+	if (start === undefined) {
+		return {
+			domain: [0, 1] as [number, number],
+			ticks: [0, 1],
+			format: (value: number) => monthTimeLabel(value),
+		};
+	}
+	const last = points.at(-1) ?? start;
+	const domain: [number, number] = [
+		start,
+		last > start ? last : addMonths(start, 1),
+	];
+	const span = monthSpan(start, last);
+	const format =
+		span > 36
+			? (value: number) => String(new Date(value).getUTCFullYear())
+			: (value: number) => monthTimeLabel(value);
+	const stepMonths = span > 36 ? 12 : Math.max(1, Math.ceil(span / 12));
+	const aligned = points.filter((time) => {
+		const date = new Date(time);
+		return (date.getUTCFullYear() * 12 + date.getUTCMonth()) % stepMonths === 0;
+	});
+	const ticks = aligned.length >= 2 ? aligned : [start];
+	if (ticks.length < 2 && points.length > 1) {
+		let next = addMonths(start, stepMonths);
+		for (const time of points) {
+			if (time >= next) {
+				ticks.push(time);
+				next = addMonths(time, stepMonths);
+			}
+		}
+	}
+	return { domain, ticks, format };
+}
+
+function timeXAxis(times: readonly number[], minGap = 24) {
+	const axis = timeAxis(times);
+	return {
+		scale: scaleLinear().domain(axis.domain),
+		nice: false,
+		axis: {
+			ticks: { values: axis.ticks, format: axis.format },
+			tickLabels: { thin: { minGap }, fontSize: 10 },
+		},
+	};
+}
+
+/**
+ * Tooltip for time-x charts: the default tooltip would print the raw
+ * epoch-ms x value, so the x channel formats the timestamp back to a
+ * month/quarter label. The y channel keeps its default raw-value row.
+ */
+function timeTooltip(formatTime: (time: number) => string) {
+	return {
+		use: tooltip,
+		items: [
+			{
+				channel: "x" as const,
+				text: (point: { xValue: unknown }) =>
+					typeof point.xValue === "number"
+						? formatTime(point.xValue)
+						: undefined,
+			},
+			{ channel: "y" as const },
+		],
+	};
+}
+
+function monthlyChart(points: MedianPoint[], maxFull: number) {
+	const rows = points.flatMap((point) => {
+		const time = monthTime(point.key);
+		return time === null
+			? []
+			: [{ time, median: point.median, count: point.count }];
+	});
 	return defineChart({
 		marks: [
 			lineY(rows, {
-				x: "label",
+				x: "time",
 				y: "median",
 				stroke: CHART_COLORS[0],
 				strokeWidth: 2.5,
@@ -64,41 +216,44 @@ function monthlyChart(points: MedianPoint[]) {
 			}),
 		],
 		scales: {
-			x: {
-				scale: () => scaleBand<string>().padding(0),
-				axis: { tickLabels: { thin: { minGap: 24 }, fontSize: 10 } },
-			},
-			y: numberAxis,
+			x: timeXAxis(
+				rows.map((row) => row.time),
+				24,
+			),
+			y: valueAxis(maxFull),
 		},
-		tooltip,
+		tooltip: timeTooltip(monthTimeLabel),
 	});
 }
 
-function quarterlyChart(points: RcnPayload["quarterly"]) {
-	const labels = points.map((point) => quarterLabel(point.key));
-	const primary = points
+function quarterlyChart(points: RcnPayload["quarterly"], maxFull: number) {
+	const rows = points.flatMap((point) => {
+		const time = quarterTime(point.key);
+		return time === null ? [] : [{ ...point, time }];
+	});
+	const primary = rows
 		.filter((point) => point.primary !== null)
 		.map((point) => ({
-			label: quarterLabel(point.key),
+			time: point.time,
 			value: point.primary as number,
 		}));
-	const secondary = points
+	const secondary = rows
 		.filter((point) => point.secondary !== null)
 		.map((point) => ({
-			label: quarterLabel(point.key),
+			time: point.time,
 			value: point.secondary as number,
 		}));
 	return defineChart({
 		marks: [
 			lineY(primary, {
-				x: "label",
+				x: "time",
 				y: "value",
 				stroke: CHART_COLORS[1],
 				strokeWidth: 2.5,
 				points: true,
 			}),
 			lineY(secondary, {
-				x: "label",
+				x: "time",
 				y: "value",
 				stroke: CHART_COLORS[0],
 				strokeWidth: 2.5,
@@ -106,17 +261,26 @@ function quarterlyChart(points: RcnPayload["quarterly"]) {
 			}),
 		],
 		scales: {
-			x: {
-				scale: scaleBand<string>().domain(labels).padding(0),
-				axis: { tickLabels: { thin: { minGap: 30 }, fontSize: 10 } },
-			},
-			y: numberAxis,
+			x: timeXAxis(
+				rows.map((row) => row.time),
+				30,
+			),
+			y: valueAxis(maxFull),
 		},
-		tooltip,
+		tooltip: timeTooltip(quarterTimeLabel),
 	});
 }
 
-function volumeChart(points: RcnPayload["volume"]) {
+/**
+ * Volume keeps a band x by month label (one group of bars per month), but
+ * the y domain is fixed from the full volume payload. Choice: the
+ * per-series maximum — the tallest single-series month over the full
+ * history — not the per-month sum. Bars are grouped per series (explicit
+ * `group` layout; the library would otherwise stack them by default), so
+ * each bar spans [0, value] and the per-series max keeps every series
+ * comparable across scopes without compressing them under a summed total.
+ */
+function volumeChart(points: RcnPayload["volume"], maxFull: number) {
 	const labels: Array<[keyof RcnPayload["volume"][number], string]> = [
 		["flat", "mieszkania"],
 		["plot", "działki"],
@@ -136,6 +300,7 @@ function volumeChart(points: RcnPayload["volume"]) {
 				x: "label",
 				y: "value",
 				color: "series",
+				layout: group({ padding: 0.12 }),
 				radius: { end: 1 },
 			}),
 		],
@@ -144,7 +309,7 @@ function volumeChart(points: RcnPayload["volume"]) {
 				scale: () => scaleBand<string>().padding(0.12),
 				axis: { tickLabels: { thin: { minGap: 24 }, fontSize: 10 } },
 			},
-			y: numberAxis,
+			y: valueAxis(maxFull),
 		},
 		color: {
 			range: CHART_COLORS.slice(0, 4),
@@ -154,7 +319,7 @@ function volumeChart(points: RcnPayload["volume"]) {
 	});
 }
 
-function histogramChart(bins: HistogramPayload["bins"]) {
+function histogramChart(bins: HistogramPayload["bins"], maxFull: number) {
 	const rows = bins.map((bin) => ({
 		label: `${int(bin.from)}–${int(bin.to)}`,
 		count: bin.count,
@@ -173,13 +338,13 @@ function histogramChart(bins: HistogramPayload["bins"]) {
 				scale: () => scaleBand<string>().padding(0.06),
 				axis: { tickLabels: { thin: { minGap: 16 }, fontSize: 10 } },
 			},
-			y: numberAxis,
+			y: valueAxis(maxFull),
 		},
 		tooltip,
 	});
 }
 
-function countyChart(rows: MedianPoint[]) {
+function countyChart(rows: MedianPoint[], maxFull: number) {
 	const data = rows.map((row) => ({ label: row.label, value: row.median }));
 	return defineChart({
 		marks: [
@@ -191,24 +356,28 @@ function countyChart(rows: MedianPoint[]) {
 			}),
 		],
 		scales: {
-			x: numberAxis,
+			x: valueAxis(maxFull),
 			y: { scale: () => scaleBand<string>().padding(0.22) },
 		},
 		tooltip,
 	});
 }
 
-function plotChart(points: RcnPayload["plotQuarterly"]) {
-	const rows = points
-		.filter((point) => point.median !== null)
-		.map((point) => ({
-			label: quarterLabel(point.key),
-			value: point.median as number,
-		}));
+function plotChart(points: RcnPayload["plotQuarterly"], maxFull: number) {
+	const rows = points.flatMap((point) => {
+		const time = quarterTime(point.key);
+		return point.median === null || time === null
+			? []
+			: [{ time, value: point.median }];
+	});
+	const times = points.flatMap((point) => {
+		const time = quarterTime(point.key);
+		return time === null ? [] : [time];
+	});
 	return defineChart({
 		marks: [
 			lineY(rows, {
-				x: "label",
+				x: "time",
 				y: "value",
 				stroke: CHART_COLORS[4],
 				strokeWidth: 2.5,
@@ -216,17 +385,14 @@ function plotChart(points: RcnPayload["plotQuarterly"]) {
 			}),
 		],
 		scales: {
-			x: {
-				scale: () => scaleBand<string>().padding(0),
-				axis: { tickLabels: { thin: { minGap: 30 }, fontSize: 10 } },
-			},
-			y: numberAxis,
+			x: timeXAxis(times, 30),
+			y: valueAxis(maxFull),
 		},
-		tooltip,
+		tooltip: timeTooltip(quarterTimeLabel),
 	});
 }
 
-function roomsChart(rows: MedianPoint[]) {
+function roomsChart(rows: MedianPoint[], maxFull: number) {
 	const data = rows.map((row) => ({
 		label: row.label,
 		value: row.median,
@@ -242,21 +408,21 @@ function roomsChart(rows: MedianPoint[]) {
 		],
 		scales: {
 			x: { scale: () => scaleBand<string>().padding(0.16) },
-			y: numberAxis,
+			y: valueAxis(maxFull),
 		},
 		tooltip,
 	});
 }
 
-function monthlyTotalChart(points: MedianPoint[]) {
-	const data = points.map((point) => ({
-		label: monthLabel(point.key),
-		value: point.median,
-	}));
+function monthlyTotalChart(points: MedianPoint[], maxFull: number) {
+	const data = points.flatMap((point) => {
+		const time = monthTime(point.key);
+		return time === null ? [] : [{ time, value: point.median }];
+	});
 	return defineChart({
 		marks: [
 			lineY(data, {
-				x: "label",
+				x: "time",
 				y: "value",
 				stroke: CHART_COLORS[2],
 				strokeWidth: 2.5,
@@ -264,25 +430,25 @@ function monthlyTotalChart(points: MedianPoint[]) {
 			}),
 		],
 		scales: {
-			x: {
-				scale: () => scaleBand<string>().padding(0),
-				axis: { tickLabels: { thin: { minGap: 24 }, fontSize: 10 } },
-			},
-			y: numberAxis,
+			x: timeXAxis(
+				data.map((row) => row.time),
+				24,
+			),
+			y: valueAxis(maxFull),
 		},
-		tooltip,
+		tooltip: timeTooltip(monthTimeLabel),
 	});
 }
 
 function marketShareChart(rows: RcnPayload["marketShare"]) {
-	const data = rows.map((row) => ({
-		label: quarterLabel(row.key),
-		value: row.sharePrimaryPct,
-	}));
+	const data = rows.flatMap((row) => {
+		const time = quarterTime(row.key);
+		return time === null ? [] : [{ time, value: row.sharePrimaryPct }];
+	});
 	return defineChart({
 		marks: [
 			lineY(data, {
-				x: "label",
+				x: "time",
 				y: "value",
 				stroke: CHART_COLORS[1],
 				strokeWidth: 2.5,
@@ -290,10 +456,10 @@ function marketShareChart(rows: RcnPayload["marketShare"]) {
 			}),
 		],
 		scales: {
-			x: {
-				scale: () => scaleBand<string>().padding(0),
-				axis: { tickLabels: { thin: { minGap: 30 }, fontSize: 10 } },
-			},
+			x: timeXAxis(
+				data.map((row) => row.time),
+				30,
+			),
 			y: {
 				scale: scaleLinear().domain([0, 100]),
 				nice: false,
@@ -301,11 +467,11 @@ function marketShareChart(rows: RcnPayload["marketShare"]) {
 				axis: { ticks: { format: (value: number) => `${int(value)}%` } },
 			},
 		},
-		tooltip,
+		tooltip: timeTooltip(quarterTimeLabel),
 	});
 }
 
-function gapChart(rows: GapPayload["rows"]) {
+function gapChart(rows: GapPayload["rows"], maxFull: number) {
 	const top = rows.slice(0, 10);
 	const data = top.flatMap((row) => [
 		{ city: row.city, series: "oferta", value: row.offerMedian },
@@ -322,7 +488,7 @@ function gapChart(rows: GapPayload["rows"]) {
 			}),
 		],
 		scales: {
-			x: numberAxis,
+			x: valueAxis(maxFull),
 			y: { scale: () => scaleBand<string>().padding(0.22) },
 		},
 		color: {
@@ -380,18 +546,20 @@ function yoySeries(points: MedianPoint[]) {
 	);
 	return points.flatMap((point) => {
 		const previous = medianByMonth.get(shiftMonth(point.key, -12));
-		if (previous === undefined || previous === 0) return [];
+		const time = monthTime(point.key);
+		if (previous === undefined || previous === 0 || time === null) return [];
 		return [
 			{
 				key: point.key,
-				label: monthLabel(point.key),
+				time,
 				value: Math.round((point.median / previous - 1) * 1000) / 10,
 			},
 		];
 	});
 }
 
-function yoyChart(rows: { label: string; value: number }[]) {
+function yoyChart(rows: { time: number; value: number }[], boundFull: number) {
+	const bound = boundFull > 0 ? boundFull * 1.05 : 1;
 	return defineChart({
 		marks: [
 			ruleY([{}], {
@@ -401,7 +569,7 @@ function yoyChart(rows: { label: string; value: number }[]) {
 				strokeDasharray: "3 3",
 			}),
 			lineY(rows, {
-				x: "label",
+				x: "time",
 				y: "value",
 				stroke: CHART_COLORS[3],
 				strokeWidth: 2.5,
@@ -409,18 +577,18 @@ function yoyChart(rows: { label: string; value: number }[]) {
 			}),
 		],
 		scales: {
-			x: {
-				scale: () => scaleBand<string>().padding(0),
-				axis: { tickLabels: { thin: { minGap: 24 }, fontSize: 10 } },
-			},
+			x: timeXAxis(
+				rows.map((row) => row.time),
+				24,
+			),
 			y: {
-				scale: scaleLinear,
-				nice: true,
+				scale: scaleLinear().domain([-bound, bound]),
+				nice: false,
 				grid: true,
 				axis: { ticks: { format: (value: number) => `${int(value)}%` } },
 			},
 		},
-		tooltip,
+		tooltip: timeTooltip(monthTimeLabel),
 	});
 }
 
@@ -444,14 +612,57 @@ export default function RcnCharts({
 		() => sliceQuarterly(data.quarterly, quarterlyScope),
 		[data.quarterly, quarterlyScope],
 	);
+	/**
+	 * Fixed value domains, each derived once from the full (Max) payload in
+	 * `data` — never from a sliced or refetched scoped payload — so switching
+	 * a card's range cannot rescale its axis. The gap chart has no slice in
+	 * `data`; its domain is frozen from the supplied `gap` payload instead
+	 * of the refetched scoped rows it displays. Volume uses the per-series
+	 * maximum (see volumeChart).
+	 */
+	const monthlyMaxFull = maxOf(data.monthly.map((point) => point.median));
+	const monthlyTotalMaxFull = maxOf(
+		data.monthlyTotal.map((point) => point.median),
+	);
+	const quarterlyMaxFull = maxOf(
+		data.quarterly.flatMap((point) => [
+			...(point.primary === null ? [] : [point.primary]),
+			...(point.secondary === null ? [] : [point.secondary]),
+		]),
+	);
+	const plotMaxFull = maxOf(
+		data.plotQuarterly.flatMap((point) =>
+			point.median === null ? [] : [point.median],
+		),
+	);
+	const volumeMaxFull = maxOf(
+		data.volume.flatMap((point) => [
+			point.flat,
+			point.plot,
+			point.building,
+			point.premises,
+		]),
+	);
+	const roomsMaxFull = maxOf(data.rooms.map((point) => point.median));
+	const areaMaxFull = maxOf(data.areaBuckets.map((point) => point.median));
+	const countiesMaxFull = maxOf(data.counties.map((point) => point.median));
+	const histogramMaxFull = maxOf(data.histogram.bins.map((bin) => bin.count));
+	const histogramTotalMaxFull = maxOf(
+		data.histogramTotal.bins.map((bin) => bin.count),
+	);
+	const gapMaxFull = maxOf(
+		gap.rows.flatMap((row) => [row.offerMedian, row.rcnMedian]),
+	);
+	const yoyRows = useMemo(() => yoySeries(data.monthly), [data.monthly]);
+	const yoyBoundFull = maxOf(yoyRows.map((row) => Math.abs(row.value)));
 
 	const monthlyDefinition = useMemo(
-		() => monthlyChart(monthlyRows),
-		[monthlyRows],
+		() => monthlyChart(monthlyRows, monthlyMaxFull),
+		[monthlyRows, monthlyMaxFull],
 	);
 	const quarterlyDefinition = useMemo(
-		() => quarterlyChart(quarterlyRows),
-		[quarterlyRows],
+		() => quarterlyChart(quarterlyRows, quarterlyMaxFull),
+		[quarterlyRows, quarterlyMaxFull],
 	);
 	const [totalScope, setTotalScope] = useState<number>(12);
 	const [shareScope, setShareScope] = useState<number>(120);
@@ -537,40 +748,54 @@ export default function RcnCharts({
 		() => sliceQuarterly(data.plotQuarterly, plotScope),
 		[data.plotQuarterly, plotScope],
 	);
-	const volumeDefinition = useMemo(() => volumeChart(volumeRows), [volumeRows]);
+	const volumeDefinition = useMemo(
+		() => volumeChart(volumeRows, volumeMaxFull),
+		[volumeRows, volumeMaxFull],
+	);
 	const priceHistogramDefinition = useMemo(
-		() => histogramChart(effectiveHistogram.bins),
-		[effectiveHistogram.bins],
+		() => histogramChart(effectiveHistogram.bins, histogramMaxFull),
+		[effectiveHistogram.bins, histogramMaxFull],
 	);
 	const totalHistogramDefinition = useMemo(
-		() => histogramChart(effectiveHistogramTotal.bins),
-		[effectiveHistogramTotal.bins],
+		() => histogramChart(effectiveHistogramTotal.bins, histogramTotalMaxFull),
+		[effectiveHistogramTotal.bins, histogramTotalMaxFull],
 	);
 	const countyDefinition = useMemo(
-		() => countyChart(countiesRows),
-		[countiesRows],
+		() => countyChart(countiesRows, countiesMaxFull),
+		[countiesRows, countiesMaxFull],
 	);
-	const roomsDefinition = useMemo(() => roomsChart(roomsRows), [roomsRows]);
+	const roomsDefinition = useMemo(
+		() => roomsChart(roomsRows, roomsMaxFull),
+		[roomsRows, roomsMaxFull],
+	);
 	const totalDefinition = useMemo(
-		() => monthlyTotalChart(totalRows),
-		[totalRows],
+		() => monthlyTotalChart(totalRows, monthlyTotalMaxFull),
+		[totalRows, monthlyTotalMaxFull],
 	);
 	const shareDefinition = useMemo(
 		() => marketShareChart(shareRows),
 		[shareRows],
 	);
-	const plotDefinition = useMemo(() => plotChart(plotRows), [plotRows]);
-	const gapDefinition = useMemo(
-		() => gapChart(effectiveGap.rows),
-		[effectiveGap.rows],
+	const plotDefinition = useMemo(
+		() => plotChart(plotRows, plotMaxFull),
+		[plotRows, plotMaxFull],
 	);
-	const yoyRows = useMemo(() => yoySeries(data.monthly), [data.monthly]);
+	const gapDefinition = useMemo(
+		() => gapChart(effectiveGap.rows, gapMaxFull),
+		[effectiveGap.rows, gapMaxFull],
+	);
 	const yoyScopedRows = useMemo(
 		() => sliceMonthly(yoyRows, yoyScope),
 		[yoyRows, yoyScope],
 	);
-	const yoyDefinition = useMemo(() => yoyChart(yoyScopedRows), [yoyScopedRows]);
-	const areaDefinition = useMemo(() => roomsChart(areaRows), [areaRows]);
+	const yoyDefinition = useMemo(
+		() => yoyChart(yoyScopedRows, yoyBoundFull),
+		[yoyScopedRows, yoyBoundFull],
+	);
+	const areaDefinition = useMemo(
+		() => roomsChart(areaRows, areaMaxFull),
+		[areaRows, areaMaxFull],
+	);
 
 	const lastMonth = data.monthly.at(-1);
 	const lastQuarter = data.quarterly.at(-1);

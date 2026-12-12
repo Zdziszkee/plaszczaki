@@ -106,8 +106,8 @@ export type OffersPayload = {
 	byLandCategory: MedianPoint[];
 	byCondition: MedianPoint[];
 	byDecade: MedianPoint[];
-	byBuilding: {
-		label: string;
+	byYearElevator: {
+		year: number;
 		elevator: boolean | null;
 		count: number;
 		median: number;

@@ -11,7 +11,7 @@ import {
 import { db } from "#/db";
 import { listing, source, sourceCatalog } from "#/db/schema";
 import { effectiveMarketExpression } from "#/lib/listing-filters";
-import { BUILDING_TYPE_LABELS, CONDITION_LABELS } from "#/lib/listing-labels";
+import { CONDITION_LABELS } from "#/lib/listing-labels";
 import { publicSourceConditions } from "#/lib/queries/public-sources";
 import { createRepresentatives, dropRepresentatives } from "./offers-dedupe";
 import {
@@ -110,6 +110,16 @@ function effectiveListingTimeSql(nowMs: number): SQL {
 }
 
 /**
+ * Composite `year·elevator` key (year + '·' + 1/0/?). The year is the
+ * publication year from the same effective-time CASE above, extracted with
+ * strftime on the epoch-ms value (converted to epoch seconds for SQLite's
+ * 'unixepoch' modifier).
+ */
+function yearElevatorKey(nowMs: number): SQL {
+	return sql`strftime('%Y', (${effectiveListingTimeSql(nowMs)}) / 1000, 'unixepoch') || '·' || case when ${listing.elevator} is null then '?' when ${listing.elevator} then '1' else '0' end`;
+}
+
+/**
  * Lookback window for filters.months; 0 ("Max") adds no condition, keeping
  * the unscoped payload byte-identical to the pre-window behavior.
  * monthsCutoffIso is day-granular, so convert its YYYY-MM-DD to epoch ms to
@@ -174,7 +184,6 @@ function canonicalLabelKey(
 const ROOM_KEY = sql`case when ${listing.rooms} is null then '?' when ${listing.rooms} >= 5 then '5+' else cast(${listing.rooms} as text) end`;
 const DECADE_KEY = sql`cast((${listing.buildYear} / 10) * 10 as text)`;
 const CONDITION_KEY = canonicalLabelKey(listing.condition, CONDITION_LABELS);
-const BUILDING_KEY = sql`${canonicalLabelKey(listing.buildingType, BUILDING_TYPE_LABELS)} || '·' || case when ${listing.elevator} is null then '?' when ${listing.elevator} then '1' else '0' end`;
 const PLOT_BUCKET_KEY = sql`case
 	when coalesce(${listing.areaM2}, ${listing.landAreaM2}) < 500 then '1'
 	when coalesce(${listing.areaM2}, ${listing.landAreaM2}) < 1000 then '2'
@@ -247,7 +256,7 @@ async function offersPayloadDeduped(
 		byLandCategory,
 		byCondition,
 		byDecade,
-		byBuilding,
+		byYearElevator,
 		coverage,
 	] = await Promise.all([
 		scalarCount(OFFERS_FROM, where),
@@ -395,13 +404,13 @@ async function offersPayloadDeduped(
 			: Promise.resolve([]),
 		supportsBuilding
 			? medianRows({
-					key: BUILDING_KEY,
+					key: yearElevatorKey(nowMs),
 					value: sql`${listing.pricePerM2Pln}`,
 					from: OFFERS_FROM,
-					where: and(where, isNotNull(listing.buildingType)) as SQL,
+					where,
+					// MIN_SAMPLE.group is 20: thin year×elevator cells are dropped.
 					minCount: MIN_SAMPLE.group,
-					orderBy: sql`count desc`,
-					limit: 12,
+					orderBy: sql`key asc`,
 				})
 			: Promise.resolve([]),
 		db.all(sql`
@@ -462,17 +471,17 @@ async function offersPayloadDeduped(
 		byLandCategory,
 		byCondition,
 		byDecade,
-		byBuilding: byBuilding
+		byYearElevator: byYearElevator
 			.map((row) => {
-				const [label, elevator] = row.key.split("·");
+				const [year, elevator] = row.key.split("·");
 				return {
-					label,
+					year: Number(year),
 					elevator: elevator === "1" ? true : elevator === "0" ? false : null,
 					count: row.count,
 					median: row.median,
 				};
 			})
-			.sort((a, b) => b.count - a.count),
+			.sort((a, b) => a.year - b.year),
 		coverage: (coverage as unknown as Record<string, unknown>[]).map((row) => {
 			const id = String(row.id ?? "");
 			return {

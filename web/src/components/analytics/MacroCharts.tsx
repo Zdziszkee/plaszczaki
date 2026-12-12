@@ -54,12 +54,194 @@ const percentAxis = {
 	axis: { ticks: { format: (value: number) => `${dec(value, 2)}%` } },
 } as const;
 
-const countAxis = {
-	scale: scaleLinear,
-	nice: true,
-	grid: true,
-	axis: { ticks: { format: (value: number) => int(value) } },
-} as const;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MONTH_MS = 30.44 * DAY_MS;
+
+/** "YYYY-MM" -> first of month, "YYYY-MM-DD" -> that day, both UTC ms. */
+function timeMs(period: string): number {
+	const year = Number(period.slice(0, 4));
+	const month = Number(period.slice(5, 7));
+	const day = period.length >= 10 ? Number(period.slice(8, 10)) : 1;
+	return Date.UTC(year, month - 1, day);
+}
+
+function minMax(values: Iterable<number>): { min: number; max: number } | null {
+	let min = Number.POSITIVE_INFINITY;
+	let max = Number.NEGATIVE_INFINITY;
+	for (const value of values) {
+		if (!Number.isFinite(value)) continue;
+		if (value < min) min = value;
+		if (value > max) max = value;
+	}
+	return Number.isFinite(min) ? { min, max } : null;
+}
+
+/**
+ * Fixed percent domain from the FULL (unsliced) series: [0, max * 1.05],
+ * extended below zero only when the series itself goes negative (e.g. CPI
+ * deflation), so the zero rule never clips a real value.
+ */
+function percentDomain(values: Iterable<number>): [number, number] {
+	const range = minMax(values);
+	if (!range) return [0, 1];
+	const high = range.max > 0 ? range.max * 1.05 : 0;
+	const low = range.min < 0 ? range.min * 1.05 : 0;
+	return high > low ? [low, high] : [0, 1];
+}
+
+function fixedPercentAxis(values: Iterable<number>) {
+	return {
+		scale: scaleLinear().domain(percentDomain(values)),
+		nice: false,
+		grid: true,
+		axis: { ticks: { format: (value: number) => `${dec(value, 2)}%` } },
+	};
+}
+
+/** Symmetric domain around zero for the real rate, from the full series. */
+function symmetricPercentAxis(values: Iterable<number>) {
+	const range = minMax(values);
+	const bound = range
+		? Math.max(Math.abs(range.min), Math.abs(range.max)) * 1.05
+		: 0;
+	return {
+		scale: scaleLinear().domain(bound > 0 ? [-bound, bound] : [-1, 1]),
+		nice: false,
+		grid: true,
+		axis: { ticks: { format: (value: number) => `${dec(value, 2)}%` } },
+	};
+}
+
+function fixedCountAxis(maxValue: number) {
+	return {
+		scale: scaleLinear().domain([0, maxValue > 0 ? maxValue * 1.05 : 1]),
+		nice: false,
+		grid: true,
+		axis: { ticks: { format: (value: number) => int(value) } },
+	};
+}
+
+function ensureWindow(
+	start: number,
+	end: number,
+	minSpanMs: number,
+): [number, number] {
+	return end > start ? [start, end] : [start, start + minSpanMs];
+}
+
+function spanMonths(start: number, end: number): number {
+	const s = new Date(start);
+	const e = new Date(end);
+	const wholeMonths =
+		(e.getUTCFullYear() - s.getUTCFullYear()) * 12 +
+		(e.getUTCMonth() - s.getUTCMonth());
+	return wholeMonths + (e.getUTCDate() - s.getUTCDate()) / 30.44;
+}
+
+function monthLabelFromMs(ts: number): string {
+	const date = new Date(ts);
+	return monthLabel(
+		`${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`,
+	);
+}
+
+function monthTicks(start: number, end: number, yearly: boolean): number[] {
+	const ticks: number[] = [];
+	if (yearly) {
+		const firstYear = new Date(start).getUTCFullYear();
+		const lastYear = new Date(end).getUTCFullYear();
+		for (let year = firstYear; year <= lastYear; year += 1) {
+			const ts = Date.UTC(year, 0, 1);
+			if (ts >= start && ts <= end) ticks.push(ts);
+		}
+	} else {
+		const first = new Date(start);
+		let year = first.getUTCFullYear();
+		let month = first.getUTCMonth();
+		for (;;) {
+			const ts = Date.UTC(year, month, 1);
+			if (ts > end) break;
+			if (ts >= start) ticks.push(ts);
+			month += 1;
+			if (month > 11) {
+				month = 0;
+				year += 1;
+			}
+		}
+	}
+	return ticks.length > 0 ? ticks : [start];
+}
+
+/**
+ * Linear time x-axis for monthly series. Ticks: year only over >36 months,
+ * otherwise short month + 2-digit year (the `monthLabel` equivalent).
+ */
+function monthlyTimeAxis(start: number, end: number) {
+	const [from, to] = ensureWindow(start, end, MONTH_MS);
+	const yearly = spanMonths(from, to) > 36;
+	return {
+		scale: scaleLinear().domain([from, to]),
+		nice: false,
+		axis: {
+			ticks: {
+				values: monthTicks(from, to, yearly),
+				format: (value: number) =>
+					yearly
+						? String(new Date(value).getUTCFullYear())
+						: monthLabelFromMs(value),
+			},
+			tickLabels: { thin: { minGap: 34 }, fontSize: 10 },
+		},
+	};
+}
+
+/**
+ * Linear time x-axis for daily WIBOR/POLSTR fixings. Ticks: month + year
+ * over >90 days, otherwise DD.MM on a weekly step from the window start.
+ */
+function dailyTimeAxis(start: number, end: number) {
+	const [from, to] = ensureWindow(start, end, DAY_MS);
+	const monthly = to - from > 90 * DAY_MS;
+	const values: number[] = [];
+	if (monthly) {
+		values.push(...monthTicks(from, to, false));
+	} else {
+		for (let ts = from; ts <= to; ts += 7 * DAY_MS) values.push(ts);
+		if (values.length === 0) values.push(from);
+	}
+	return {
+		scale: scaleLinear().domain([from, to]),
+		nice: false,
+		axis: {
+			ticks: {
+				values,
+				format: (value: number) => {
+					if (monthly) return monthLabelFromMs(value);
+					const date = new Date(value);
+					const day = String(date.getUTCDate()).padStart(2, "0");
+					const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+					return `${day}.${month}`;
+				},
+			},
+			tickLabels: { thin: { minGap: 26 }, fontSize: 10 },
+		},
+	};
+}
+
+// X values are epoch ms, so point the tooltip at the readable `label`
+// field kept on every time-series datum instead of the raw timestamp.
+const timeTooltip = {
+	use: tooltip,
+	items: [
+		{
+			channel: "x" as const,
+			label: "Data",
+			text: (point: { datum: unknown }) =>
+				(point.datum as { label?: string }).label,
+		},
+		{ channel: "y" as const },
+	],
+};
 
 function monthKeyOf(point: MacroSeriesPoint): string {
 	return point.period.slice(0, 7);
@@ -100,25 +282,32 @@ function rateChart(macro: MacroPayload, months: number) {
 	const cutoff = cutoffMonth(months);
 	const rows = reference
 		.filter((row) => row.month >= cutoff)
-		.map((row) => ({ label: monthLabel(row.month), value: row.value }));
+		.map((row) => ({
+			x: timeMs(row.month),
+			value: row.value,
+			label: monthLabel(row.month),
+		}));
+	const start =
+		months <= 0
+			? (rows[0]?.x ?? timeMs(reference[0]?.month ?? cutoff))
+			: timeMs(cutoff);
+	const end = rows.at(-1)?.x ?? start;
 
 	return defineChart({
 		marks: [
 			lineY(rows, {
-				x: "label",
+				x: "x",
 				y: "value",
 				stroke: CHART_COLORS[0],
 				strokeWidth: 2.5,
 			}),
 		],
 		scales: {
-			x: {
-				scale: () => scaleBand<string>().padding(0),
-				axis: { tickLabels: { thin: { minGap: 34 }, fontSize: 10 } },
-			},
-			y: percentAxis,
+			x: monthlyTimeAxis(start, end),
+			// Fixed from the full expanded series, identical for every scope.
+			y: fixedPercentAxis(reference.map((row) => row.value)),
 		},
-		tooltip,
+		tooltip: timeTooltip,
 	});
 }
 
@@ -127,26 +316,27 @@ function bondChart(points: MacroSeriesPoint[], months: number) {
 	const rows = points
 		.filter((point) => point.period >= cutoff)
 		.map((point) => ({
-			label: monthLabel(point.period),
+			x: timeMs(point.period),
 			value: point.value,
+			label: monthLabel(point.period.slice(0, 7)),
 		}));
+	const start = months <= 0 ? (rows[0]?.x ?? timeMs(cutoff)) : timeMs(cutoff);
+	const end = rows.at(-1)?.x ?? start;
 	return defineChart({
 		marks: [
 			lineY(rows, {
-				x: "label",
+				x: "x",
 				y: "value",
 				stroke: CHART_COLORS[1],
 				strokeWidth: 2.5,
 			}),
 		],
 		scales: {
-			x: {
-				scale: () => scaleBand<string>().padding(0),
-				axis: { tickLabels: { thin: { minGap: 34 }, fontSize: 10 } },
-			},
-			y: percentAxis,
+			x: monthlyTimeAxis(start, end),
+			// Fixed from the full unsliced series, identical for every scope.
+			y: fixedPercentAxis(points.map((point) => point.value)),
 		},
-		tooltip,
+		tooltip: timeTooltip,
 	});
 }
 
@@ -190,12 +380,6 @@ function benchmarkChart(
 	const dates = [
 		...new Set([...wiborByDate.keys(), ...polstrByDate.keys()]),
 	].sort();
-	const labels = dates.map(
-		(date) => `${date.slice(8, 10)}.${date.slice(5, 7)}`,
-	);
-	const labelByDate = new Map(
-		dates.map((date, index) => [date, labels[index]]),
-	);
 
 	const filledPolstr = new Map<string, number>();
 	let lastPolstr: number | null = null;
@@ -211,28 +395,47 @@ function benchmarkChart(
 
 	const wiborRows = dates.flatMap((date) => {
 		const value = wiborByDate.get(date);
-		return value === undefined
-			? []
-			: [{ label: labelByDate.get(date) as string, value }];
+		return value === undefined ? [] : [{ x: timeMs(date), value, label: date }];
 	});
 	const polstrRows = dates.flatMap((date) => {
 		const value = filledPolstr.get(date);
-		return value === undefined
-			? []
-			: [{ label: labelByDate.get(date) as string, value }];
+		return value === undefined ? [] : [{ x: timeMs(date), value, label: date }];
 	});
+
+	// Fixed Y domain from the full merged WIBOR+POLSTR overlap (never the
+	// scope slice): every WIBOR fixing, POLSTR fixings inside the overlap,
+	// plus the POLSTR value carried into the overlap start by the fill above.
+	const overlapValues: number[] = wiborSorted.map((point) => point.value);
+	if (overlapStart !== null) {
+		let carried: number | null = null;
+		for (const point of polstrSorted) {
+			if (point.period < overlapStart) carried = point.value;
+			if (
+				point.period >= overlapStart &&
+				(overlapEnd === null || point.period <= overlapEnd)
+			) {
+				overlapValues.push(point.value);
+			}
+		}
+		if (carried !== null) overlapValues.push(carried);
+	} else {
+		for (const point of polstrSorted) overlapValues.push(point.value);
+	}
+
+	const windowStart = timeMs(start);
+	const windowEnd = timeMs(overlapEnd ?? polstrSorted.at(-1)?.period ?? start);
 
 	return defineChart({
 		marks: [
 			lineY(polstrRows, {
-				x: "label",
+				x: "x",
 				y: "value",
 				stroke: CHART_COLORS[0],
 				strokeWidth: 2,
 				strokeDasharray: "4 3",
 			}),
 			lineY(wiborRows, {
-				x: "label",
+				x: "x",
 				y: "value",
 				stroke: CHART_COLORS[3],
 				strokeWidth: 2.5,
@@ -240,21 +443,29 @@ function benchmarkChart(
 			}),
 		],
 		scales: {
-			x: {
-				scale: scaleBand<string>().domain(labels).padding(0),
-				axis: { tickLabels: { thin: { minGap: 26 }, fontSize: 10 } },
-			},
-			y: percentAxis,
+			x: dailyTimeAxis(windowStart, windowEnd),
+			y: fixedPercentAxis(overlapValues),
 		},
-		tooltip,
+		tooltip: timeTooltip,
 	});
 }
 
-function realRateChart(points: MacroSeriesPoint[]) {
+function realRateChart(
+	points: MacroSeriesPoint[],
+	fullPoints: MacroSeriesPoint[],
+	months: number,
+) {
 	const rows = points.map((point) => ({
-		label: monthLabel(point.period),
+		x: timeMs(point.period),
 		value: point.value,
+		label: monthLabel(point.period.slice(0, 7)),
 	}));
+	const cutoff = cutoffMonth(months);
+	const start =
+		months <= 0
+			? (rows[0]?.x ?? timeMs(fullPoints[0]?.period ?? cutoff))
+			: timeMs(cutoff);
+	const end = rows.at(-1)?.x ?? start;
 	return defineChart({
 		marks: [
 			ruleY([{}], {
@@ -264,20 +475,19 @@ function realRateChart(points: MacroSeriesPoint[]) {
 				strokeDasharray: "3 3",
 			}),
 			lineY(rows, {
-				x: "label",
+				x: "x",
 				y: "value",
 				stroke: CHART_COLORS[2],
 				strokeWidth: 2.5,
 			}),
 		],
 		scales: {
-			x: {
-				scale: () => scaleBand<string>().padding(0),
-				axis: { tickLabels: { thin: { minGap: 34 }, fontSize: 10 } },
-			},
-			y: percentAxis,
+			x: monthlyTimeAxis(start, end),
+			// Symmetric domain from the full real-rate series (months=0),
+			// identical for every scope.
+			y: symmetricPercentAxis(fullPoints.map((point) => point.value)),
 		},
-		tooltip,
+		tooltip: timeTooltip,
 	});
 }
 
@@ -286,9 +496,12 @@ function cpiChart(points: MacroSeriesPoint[], months: number) {
 	const rows = points
 		.filter((point) => point.period >= cutoff)
 		.map((point) => ({
-			label: monthLabel(point.period),
+			x: timeMs(point.period),
 			value: point.value,
+			label: monthLabel(point.period.slice(0, 7)),
 		}));
+	const start = months <= 0 ? (rows[0]?.x ?? timeMs(cutoff)) : timeMs(cutoff);
+	const end = rows.at(-1)?.x ?? start;
 	return defineChart({
 		marks: [
 			ruleY([{}], {
@@ -298,20 +511,18 @@ function cpiChart(points: MacroSeriesPoint[], months: number) {
 				strokeDasharray: "3 3",
 			}),
 			lineY(rows, {
-				x: "label",
+				x: "x",
 				y: "value",
 				stroke: CHART_COLORS[4],
 				strokeWidth: 2.5,
 			}),
 		],
 		scales: {
-			x: {
-				scale: () => scaleBand<string>().padding(0),
-				axis: { tickLabels: { thin: { minGap: 34 }, fontSize: 10 } },
-			},
-			y: percentAxis,
+			x: monthlyTimeAxis(start, end),
+			// Fixed from the full unsliced series, identical for every scope.
+			y: fixedPercentAxis(points.map((point) => point.value)),
 		},
-		tooltip,
+		tooltip: timeTooltip,
 	});
 }
 
@@ -431,6 +642,14 @@ function supplyChart(supply: MacroHousingSupply, years: number) {
 		{ label: String(row.year), series: "oddane", value: row.completed ?? 0 },
 		{ label: String(row.year), series: "pozwolenia", value: row.permits ?? 0 },
 	]);
+	// Fixed Y domain from the full history max, identical for every scope.
+	const fullMax = minMax(
+		supply.history.flatMap((row) =>
+			[row.completed, row.permits].filter(
+				(value): value is number => value !== null,
+			),
+		),
+	)?.max;
 	return defineChart({
 		marks: [
 			barY(data, {
@@ -445,7 +664,7 @@ function supplyChart(supply: MacroHousingSupply, years: number) {
 				scale: () => scaleBand<string>().padding(0.12),
 				axis: { tickLabels: { thin: { minGap: 20 }, fontSize: 10 } },
 			},
-			y: countAxis,
+			y: fixedCountAxis(fullMax ?? 0),
 		},
 		color: {
 			range: [CHART_COLORS[0], CHART_COLORS[2]],
@@ -538,9 +757,23 @@ export default function MacroCharts({
 			),
 		[macro, realRateScope],
 	);
+	// Full series (months=0) used only for the fixed symmetric Y domain.
+	const realRateFullPoints = useMemo(
+		() =>
+			realRateSeries(
+				macro,
+				0,
+				macro?.referenceRate?.points ?? [],
+				macro?.cpi?.points ?? [],
+			),
+		[macro],
+	);
 	const realRateDefinition = useMemo(
-		() => (realRatePoints.length > 1 ? realRateChart(realRatePoints) : null),
-		[realRatePoints],
+		() =>
+			realRatePoints.length > 1
+				? realRateChart(realRatePoints, realRateFullPoints, realRateScope)
+				: null,
+		[realRatePoints, realRateFullPoints, realRateScope],
 	);
 	const stressDefinition = useMemo(
 		() => (macro?.creditStress ? stressChart(macro.creditStress) : null),

@@ -6,6 +6,7 @@ import {
 	dot,
 	group,
 	linearRegressionY,
+	lineY,
 } from "@tanstack/charts";
 import { Chart } from "@tanstack/charts/react";
 import { scaleBand } from "@tanstack/charts/scales/band";
@@ -35,18 +36,19 @@ import { LAND_CATEGORY_LABELS } from "#/lib/parcel-labels";
 
 const BAR_HEIGHT = 260;
 
-const valueAxis = {
-	scale: scaleLinear,
-	nice: true,
-	grid: true,
-	axis: { ticks: { format: (value: number) => int(value) } },
-} as const;
-
 const categoryAxis = {
 	scale: () => scaleBand<string>().padding(0.16),
 } as const;
 
-function cityChart(rows: MedianPoint[]) {
+function elevatorLabel(elevator: boolean | null): string {
+	return elevator === true
+		? "z windą"
+		: elevator === false
+			? "bez windy"
+			: "brak danych";
+}
+
+function cityChart(rows: MedianPoint[], maxMedianFull: number) {
 	return defineChart({
 		marks: [
 			barX(rows, {
@@ -58,7 +60,14 @@ function cityChart(rows: MedianPoint[]) {
 			}),
 		],
 		scales: {
-			x: valueAxis,
+			// Fixed from the fallback (Max) payload so the axis does not
+			// rescale when a shorter scope is selected.
+			x: {
+				scale: scaleLinear().domain([0, maxMedianFull * 1.05 || 1]),
+				nice: false,
+				grid: true,
+				axis: { ticks: { format: (value: number) => int(value) } },
+			},
 			y: { scale: () => scaleBand<string>().padding(0.22) },
 		},
 		tooltip,
@@ -68,7 +77,7 @@ function cityChart(rows: MedianPoint[]) {
 function verticalBarChart(
 	rows: { label: string; value: number }[],
 	color: string,
-	options?: { rotateLabels?: boolean },
+	options?: { rotateLabels?: boolean; yMaxFull?: number },
 ) {
 	return defineChart({
 		marks: [
@@ -94,18 +103,32 @@ function verticalBarChart(
 						},
 					}
 				: categoryAxis,
-			y: {
-				scale: scaleLinear,
-				nice: true,
-				grid: true,
-				axis: { ticks: { format: (value: number) => int(value) } },
-			},
+			// With yMaxFull the domain is fixed from the fallback (Max)
+			// payload ([0, yMaxFull * 1.05]); without it the axis auto-scales
+			// to the (always unscoped) rows.
+			y:
+				options?.yMaxFull !== undefined
+					? {
+							scale: scaleLinear().domain([0, options.yMaxFull * 1.05 || 1]),
+							nice: false,
+							grid: true,
+							axis: { ticks: { format: (value: number) => int(value) } },
+						}
+					: {
+							scale: scaleLinear,
+							nice: true,
+							grid: true,
+							axis: { ticks: { format: (value: number) => int(value) } },
+						},
 		},
 		tooltip,
 	});
 }
 
-function histogramChart(rows: { label: string; count: number }[]) {
+function histogramChart(
+	rows: { label: string; count: number }[],
+	maxBinCountFull: number,
+) {
 	return defineChart({
 		marks: [
 			barY(rows, {
@@ -124,8 +147,8 @@ function histogramChart(rows: { label: string; count: number }[]) {
 				},
 			},
 			y: {
-				scale: scaleLinear,
-				nice: true,
+				scale: scaleLinear().domain([0, maxBinCountFull * 1.05 || 1]),
+				nice: false,
 				grid: true,
 				axis: { ticks: { format: (value: number) => int(value) } },
 			},
@@ -134,7 +157,11 @@ function histogramChart(rows: { label: string; count: number }[]) {
 	});
 }
 
-function scatterChart(rows: { area: number; pricePerM2: number }[]) {
+function scatterChart(
+	rows: { area: number; pricePerM2: number }[],
+	maxAreaFull: number,
+	maxPricePerM2Full: number,
+) {
 	const data = rows.map((row, index) => ({ ...row, id: index }));
 	return defineChart({
 		marks: [
@@ -155,17 +182,19 @@ function scatterChart(rows: { area: number; pricePerM2: number }[]) {
 			}),
 		],
 		scales: {
+			// Fixed from the fallback (Max) scatter sample so both axes stay
+			// put when a shorter scope is selected.
 			x: {
-				scale: scaleLinear,
-				nice: true,
+				scale: scaleLinear().domain([0, maxAreaFull || 1]),
+				nice: false,
 				axis: {
 					label: "metraż (m²)",
 					ticks: { format: (v: number) => int(v) },
 				},
 			},
 			y: {
-				scale: scaleLinear,
-				nice: true,
+				scale: scaleLinear().domain([0, maxPricePerM2Full || 1]),
+				nice: false,
 				grid: true,
 				axis: { label: "zł/m²", ticks: { format: (v: number) => int(v) } },
 			},
@@ -174,51 +203,54 @@ function scatterChart(rows: { area: number; pricePerM2: number }[]) {
 	});
 }
 
-function buildingChart(
-	rows: {
-		label: string;
-		elevator: boolean | null;
-		median: number;
-		count: number;
-	}[],
-) {
-	const elevatorLabel = (elevator: boolean | null) =>
-		elevator === true
-			? "z windą"
-			: elevator === false
-				? "bez windy"
-				: "brak danych";
+function yearElevatorChart(rows: OffersPayload["byYearElevator"]) {
+	const seriesOrder = ["z windą", "bez windy", "brak danych"] as const;
+	// lineY path order is input order within each group, so sort by series
+	// then year to keep every line chronological.
 	const data = rows
-		.filter((row) => row.count >= 20)
-		.slice(0, 8)
-		.flatMap((row) => [
-			{
-				label: row.label,
-				series: elevatorLabel(row.elevator),
-				value: row.median,
-			},
-		]);
+		.map((row) => ({
+			year: row.year,
+			series: elevatorLabel(row.elevator),
+			value: row.median,
+		}))
+		.sort(
+			(a, b) =>
+				seriesOrder.indexOf(a.series as (typeof seriesOrder)[number]) -
+					seriesOrder.indexOf(b.series as (typeof seriesOrder)[number]) ||
+				a.year - b.year,
+		);
+	const maxMedianFull = Math.max(0, ...rows.map((row) => row.median));
 	return defineChart({
 		marks: [
-			barX(data, {
-				x: "value",
-				y: "label",
+			lineY(data, {
+				x: "year",
+				y: "value",
 				z: "series",
-				layout: group({ padding: 0.15 }),
-				radius: { end: 2 },
+				color: "series",
+				strokeWidth: 2.5,
+				points: true,
 			}),
 		],
 		scales: {
 			x: {
 				scale: scaleLinear,
 				nice: true,
+				axis: {
+					label: "rok publikacji",
+					ticks: { format: (value: number) => int(value) },
+				},
+			},
+			// Fixed from the full (only) payload: this chart has no scope
+			// switch, so the domain is simply the data's maximum median.
+			y: {
+				scale: scaleLinear().domain([0, maxMedianFull * 1.05 || 1]),
+				nice: false,
 				grid: true,
 				axis: { ticks: { format: (value: number) => int(value) } },
 			},
-			y: { scale: () => scaleBand<string>().padding(0.2) },
 		},
 		color: {
-			range: [CHART_COLORS[0], CHART_COLORS[2]],
+			range: [CHART_COLORS[0], CHART_COLORS[2], CHART_COLORS[4]],
 			legend: colorLegend({ placement: "bottom" }),
 		},
 		tooltip,
@@ -305,24 +337,30 @@ export default function OfferCharts({
 	data: OffersPayload;
 	filters: AnalyticsSearch;
 }) {
+	// Only these cards keep a per-chart range switch. The structural
+	// cross-section cards (byDecade, byCondition, plot buckets/buildability/
+	// land category, coverage and the per-year elevator trend) always read
+	// the main (Max) payload from `data` and mount no scoped query at all.
 	const cityScope = useScopedOffers(filters, data);
 	const histogramScope = useScopedOffers(filters, data);
 	const scatterScope = useScopedOffers(filters, data);
-	const plotBucketsScope = useScopedOffers(filters, data);
-	const plotBuildabilityScope = useScopedOffers(filters, data);
-	const landCategoryScope = useScopedOffers(filters, data);
 	const roomsScope = useScopedOffers(filters, data);
 	const rentRoomsScope = useScopedOffers(filters, data);
-	const conditionScope = useScopedOffers(filters, data);
-	const decadeScope = useScopedOffers(filters, data);
-	const buildingScope = useScopedOffers(filters, data);
-	const coverageScope = useScopedOffers(filters, data);
 
 	const propertyLabel = PROPERTY_LABELS[data.propertyType];
 	const offerLabel = OFFER_LABELS[data.offerType];
 	const isPlot = data.propertyType === "plot";
 	const cityRows = cityScope.payload.cityMedians;
-	const cityDefinition = useMemo(() => cityChart(cityRows), [cityRows]);
+	// Fixed-domain sources: maxima of the fallback (Max) payload (`data`),
+	// never of the scoped payload, so switching scope cannot move an axis.
+	const maxCityMedianFull = Math.max(
+		0,
+		...data.cityMedians.map((row) => row.median),
+	);
+	const cityDefinition = useMemo(
+		() => cityChart(cityRows, maxCityMedianFull),
+		[cityRows, maxCityMedianFull],
+	);
 	const histogramRows = useMemo(
 		() =>
 			histogramScope.payload.histogram.bins.map((bin) => ({
@@ -331,16 +369,29 @@ export default function OfferCharts({
 			})),
 		[histogramScope.payload.histogram.bins],
 	);
+	const maxHistogramFull = Math.max(
+		0,
+		...data.histogram.bins.map((bin) => bin.count),
+	);
 	const histogramDefinition = useMemo(
-		() => histogramChart(histogramRows),
-		[histogramRows],
+		() => histogramChart(histogramRows, maxHistogramFull),
+		[histogramRows, maxHistogramFull],
 	);
 	const scatterRows = scatterScope.payload.scatter;
+	const maxScatterAreaFull = Math.max(
+		0,
+		...data.scatter.map((row) => row.area),
+	);
+	const maxScatterPriceFull = Math.max(
+		0,
+		...data.scatter.map((row) => row.pricePerM2),
+	);
 	const scatterDefinition = useMemo(
-		() => scatterChart(scatterRows),
-		[scatterRows],
+		() => scatterChart(scatterRows, maxScatterAreaFull, maxScatterPriceFull),
+		[scatterRows, maxScatterAreaFull, maxScatterPriceFull],
 	);
 	const roomsRows = roomsScope.payload.byRooms;
+	const maxRoomsFull = Math.max(0, ...data.byRooms.map((row) => row.median));
 	const roomsDefinition = useMemo(
 		() =>
 			verticalBarChart(
@@ -349,10 +400,15 @@ export default function OfferCharts({
 					value: row.median,
 				})),
 				CHART_COLORS[0],
+				{ yMaxFull: maxRoomsFull },
 			),
-		[roomsRows],
+		[roomsRows, maxRoomsFull],
 	);
 	const rentRows = rentRoomsScope.payload.rentByRooms;
+	const maxRentRoomsFull = Math.max(
+		0,
+		...data.rentByRooms.map((row) => row.median),
+	);
 	const rentDefinition = useMemo(
 		() =>
 			verticalBarChart(
@@ -361,16 +417,17 @@ export default function OfferCharts({
 					value: row.median,
 				})),
 				CHART_COLORS[1],
+				{ yMaxFull: maxRentRoomsFull },
 			),
-		[rentRows],
+		[rentRows, maxRentRoomsFull],
 	);
 	const conditionRows = useMemo(
 		() =>
-			conditionScope.payload.byCondition.map((row) => ({
+			data.byCondition.map((row) => ({
 				label: row.label,
 				value: row.median,
 			})),
-		[conditionScope.payload.byCondition],
+		[data.byCondition],
 	);
 	const conditionDefinition = useMemo(
 		() =>
@@ -379,17 +436,17 @@ export default function OfferCharts({
 	);
 	const decadeRows = useMemo(
 		() =>
-			decadeScope.payload.byDecade.map((row) => ({
+			data.byDecade.map((row) => ({
 				label: `${row.key}s`,
 				value: row.median,
 			})),
-		[decadeScope.payload.byDecade],
+		[data.byDecade],
 	);
 	const decadeDefinition = useMemo(
 		() => verticalBarChart(decadeRows, CHART_COLORS[4]),
 		[decadeRows],
 	);
-	const plotBucketData = plotBucketsScope.payload.plotBuckets;
+	const plotBucketData = data.plotBuckets;
 	const plotBucketRows = useMemo(
 		() =>
 			plotBucketData.map((row) => ({
@@ -402,10 +459,10 @@ export default function OfferCharts({
 		() => verticalBarChart(plotBucketRows, CHART_COLORS[2]),
 		[plotBucketRows],
 	);
-	const buildingRows = buildingScope.payload.byBuilding;
-	const buildingDefinition = useMemo(
-		() => buildingChart(buildingRows),
-		[buildingRows],
+	const yearElevatorRows = data.byYearElevator;
+	const yearElevatorDefinition = useMemo(
+		() => yearElevatorChart(yearElevatorRows),
+		[yearElevatorRows],
 	);
 	const totalByRoom = useMemo(
 		() =>
@@ -414,7 +471,7 @@ export default function OfferCharts({
 			),
 		[roomsScope.payload.byRoomsTotal],
 	);
-	const plotBuildabilityData = plotBuildabilityScope.payload.byPlotBuildability;
+	const plotBuildabilityData = data.byPlotBuildability;
 	const plotBuildabilityRows = useMemo(
 		() =>
 			plotBuildabilityData.map((row) => ({
@@ -427,7 +484,7 @@ export default function OfferCharts({
 		() => verticalBarChart(plotBuildabilityRows, CHART_COLORS[1]),
 		[plotBuildabilityRows],
 	);
-	const landCategoryData = landCategoryScope.payload.byLandCategory;
+	const landCategoryData = data.byLandCategory;
 	const landCategoryRows = useMemo(
 		() =>
 			landCategoryData.map((row) => ({
@@ -442,7 +499,7 @@ export default function OfferCharts({
 		() => verticalBarChart(landCategoryRows, CHART_COLORS[2]),
 		[landCategoryRows],
 	);
-	const coverageRows = coverageScope.payload.coverage;
+	const coverageRows = data.coverage;
 
 	const maxHistogram = Math.max(
 		...histogramScope.payload.histogram.bins.map((bin) => bin.count),
@@ -548,28 +605,17 @@ export default function OfferCharts({
 				<ChartCard
 					title="Działki: cena metra według wielkości"
 					subtitle={`${offerLabel} · mediana zł/m² w przedziałach powierzchni`}
-					action={
-						<ChartScope
-							value={plotBucketsScope.scope}
-							onChange={plotBucketsScope.setScope}
-						/>
-					}
 					interpretation="Duże działki mają niższą cenę za metr, bo kupujący płaci za całość, a nie za każdy metr. Porównuj stawkę tylko między działkami o podobnej powierzchni."
 					table={{
 						columns: ["Powierzchnia", "Ofert", "Mediana"],
-						rows:
-							plotBucketsScope.pending || plotBucketsScope.failed
-								? []
-								: plotBucketData.map((row) => [
-										row.label,
-										int(row.count),
-										plnM2(row.median),
-									]),
+						rows: plotBucketData.map((row) => [
+							row.label,
+							int(row.count),
+							plnM2(row.median),
+						]),
 					}}
 				>
-					{plotBucketsScope.pending || plotBucketsScope.failed ? (
-						<ScopedFallback scoped={plotBucketsScope} />
-					) : plotBucketRows.length > 0 ? (
+					{plotBucketRows.length > 0 ? (
 						<Chart
 							definition={plotBucketDefinition}
 							height={BAR_HEIGHT}
@@ -585,28 +631,17 @@ export default function OfferCharts({
 				<ChartCard
 					title="Działki: cena metra według możliwości zabudowy"
 					subtitle={`${offerLabel} · mediana zł/m² z oceny planistycznej`}
-					action={
-						<ChartScope
-							value={plotBuildabilityScope.scope}
-							onChange={plotBuildabilityScope.setScope}
-						/>
-					}
 					interpretation="Działka budowlana ma potwierdzone przeznaczenie (opis, MPZP, plan ogólny lub plan w opracowaniu), więc jej metr jest droższy od gruntu bez takiej oceny. Różnica to w przybliżeniu premia za gotowość do budowy."
 					table={{
 						columns: ["Możliwość zabudowy", "Ofert", "Mediana"],
-						rows:
-							plotBuildabilityScope.pending || plotBuildabilityScope.failed
-								? []
-								: plotBuildabilityData.map((row) => [
-										PLOT_BUILDABILITY_LABELS[row.key] ?? row.key,
-										int(row.count),
-										plnM2(row.median),
-									]),
+						rows: plotBuildabilityData.map((row) => [
+							PLOT_BUILDABILITY_LABELS[row.key] ?? row.key,
+							int(row.count),
+							plnM2(row.median),
+						]),
 					}}
 				>
-					{plotBuildabilityScope.pending || plotBuildabilityScope.failed ? (
-						<ScopedFallback scoped={plotBuildabilityScope} />
-					) : plotBuildabilityRows.length > 0 ? (
+					{plotBuildabilityRows.length > 0 ? (
 						<Chart
 							definition={plotBuildabilityDefinition}
 							height={BAR_HEIGHT}
@@ -622,30 +657,19 @@ export default function OfferCharts({
 				<ChartCard
 					title="Działki: cena metra według klasy gruntu"
 					subtitle={`${offerLabel} · kategoria z ewidencji gruntów (EGiB)`}
-					action={
-						<ChartScope
-							value={landCategoryScope.scope}
-							onChange={landCategoryScope.setScope}
-						/>
-					}
 					interpretation="Grunt rolny czy leśny wymaga wyłączenia z produkcji i uzyskania zgody na budowę, więc jest tańszy od gruntu zabudowanego. Porównuj oferty w tej samej kategorii, bo inaczej porównujesz różne drogi do pozwolenia."
 					table={{
 						columns: ["Klasa gruntu", "Ofert", "Mediana"],
-						rows:
-							landCategoryScope.pending || landCategoryScope.failed
-								? []
-								: landCategoryData.map((row) => [
-										LAND_CATEGORY_LABELS[
-											row.key as keyof typeof LAND_CATEGORY_LABELS
-										] ?? row.key,
-										int(row.count),
-										plnM2(row.median),
-									]),
+						rows: landCategoryData.map((row) => [
+							LAND_CATEGORY_LABELS[
+								row.key as keyof typeof LAND_CATEGORY_LABELS
+							] ?? row.key,
+							int(row.count),
+							plnM2(row.median),
+						]),
 					}}
 				>
-					{landCategoryScope.pending || landCategoryScope.failed ? (
-						<ScopedFallback scoped={landCategoryScope} />
-					) : landCategoryRows.length > 0 ? (
+					{landCategoryRows.length > 0 ? (
 						<Chart
 							definition={landCategoryDefinition}
 							height={BAR_HEIGHT}
@@ -735,28 +759,17 @@ export default function OfferCharts({
 				title="Mediana zł/m² według stanu"
 				hidden={data.byCondition.length === 0}
 				subtitle="Tylko oferty z podanym stanem"
-				action={
-					<ChartScope
-						value={conditionScope.scope}
-						onChange={conditionScope.setScope}
-					/>
-				}
 				interpretation="Standard podnosi cenę za metr. Różnica między „do remontu” a „wysokim standardem” w przybliżeniu pokazuje, ile rynek wycenia remont — porównuj ją z kosztem faktycznej modernizacji."
 				table={{
 					columns: ["Stan", "Ofert", "Mediana"],
-					rows:
-						conditionScope.pending || conditionScope.failed
-							? []
-							: conditionScope.payload.byCondition.map((row) => [
-									row.label,
-									int(row.count),
-									plnM2(row.median),
-								]),
+					rows: data.byCondition.map((row) => [
+						row.label,
+						int(row.count),
+						plnM2(row.median),
+					]),
 				}}
 			>
-				{conditionScope.pending || conditionScope.failed ? (
-					<ScopedFallback scoped={conditionScope} />
-				) : conditionScope.payload.byCondition.length > 0 ? (
+				{data.byCondition.length > 0 ? (
 					<Chart
 						definition={conditionDefinition}
 						height={BAR_HEIGHT}
@@ -771,28 +784,17 @@ export default function OfferCharts({
 				title="Mediana zł/m² według dekady budowy"
 				hidden={data.byDecade.length === 0}
 				subtitle={`${offerLabel} · ${propertyLabel}`}
-				action={
-					<ChartScope
-						value={decadeScope.scope}
-						onChange={decadeScope.setScope}
-					/>
-				}
 				interpretation="Najstarsze i najnowsze budynki wyceniane są inaczej: kamienice za lokalizację, nowe za standard i energooszczędność. Skok między dekadami pomaga ocenić premię za wiek budynku."
 				table={{
 					columns: ["Dekada", "Ofert", "Mediana"],
-					rows:
-						decadeScope.pending || decadeScope.failed
-							? []
-							: decadeScope.payload.byDecade.map((row) => [
-									`${row.key}s`,
-									int(row.count),
-									plnM2(row.median),
-								]),
+					rows: data.byDecade.map((row) => [
+						`${row.key}s`,
+						int(row.count),
+						plnM2(row.median),
+					]),
 				}}
 			>
-				{decadeScope.pending || decadeScope.failed ? (
-					<ScopedFallback scoped={decadeScope} />
-				) : decadeScope.payload.byDecade.length > 0 ? (
+				{data.byDecade.length > 0 ? (
 					<Chart
 						definition={decadeDefinition}
 						height={220}
@@ -804,76 +806,64 @@ export default function OfferCharts({
 			</ChartCard>
 
 			<ChartCard
-				title="Mediana zł/m² według typu budynku i windy"
-				hidden={data.byBuilding.length === 0}
-				subtitle={`${offerLabel} · ${propertyLabel} · najczęstsze typy`}
-				action={
-					<ChartScope
-						value={buildingScope.scope}
-						onChange={buildingScope.setScope}
-					/>
-				}
-				interpretation="Winda i typ zabudowy różnicują cenę za metr. Brak windy obniża atrakcyjność najwyższych pięter, więc mieszkania na 4. piętrze bez windy bywają wyceniane z dyskontem."
+				title="Mediana zł/m² wg roku publikacji i windy"
+				hidden={data.byYearElevator.length === 0}
+				subtitle={`${offerLabel} · ${propertyLabel} · rok publikacji oferty`}
+				interpretation="Rozjazd linii „z windą” i „bez windy” to premia za windę w danym roku publikacji — rosnąca premia oznacza, że rynek coraz mocniej wycenia wygodę, malejąca, że różnica się zaciera. Seria „brak danych” pokazuje oferty bez informacji o windzie i nie powinna być czytana jako osobny segment budynku."
 				table={{
-					columns: ["Typ", "Winda", "Ofert", "Mediana"],
-					rows:
-						buildingScope.pending || buildingScope.failed
-							? []
-							: buildingRows.map((row) => [
-									row.label,
-									row.elevator === null
-										? "brak danych"
-										: row.elevator
-											? "tak"
-											: "nie",
-									int(row.count),
-									plnM2(row.median),
-								]),
+					columns: ["Rok", "Winda", "Ofert", "Mediana"],
+					rows: [...yearElevatorRows]
+						.sort(
+							(a, b) =>
+								a.year - b.year ||
+								(a.elevator === b.elevator
+									? 0
+									: a.elevator === true
+										? -1
+										: a.elevator === null
+											? 1
+											: 0),
+						)
+						.map((row) => [
+							String(row.year),
+							row.elevator === null
+								? "brak danych"
+								: row.elevator
+									? "tak"
+									: "nie",
+							int(row.count),
+							plnM2(row.median),
+						]),
 				}}
 			>
-				{buildingScope.pending || buildingScope.failed ? (
-					<ScopedFallback scoped={buildingScope} />
-				) : buildingRows.length > 0 ? (
+				{yearElevatorRows.length > 0 ? (
 					<Chart
-						definition={buildingDefinition}
+						definition={yearElevatorDefinition}
 						height={300}
-						ariaLabel="Mediana ceny za metr według typu budynku i windy"
+						ariaLabel="Mediana ceny za metr według roku publikacji oferty i windy"
 					/>
 				) : (
-					<ChartEmpty message="Za mało danych o typie budynku." />
+					<ChartEmpty message="Za mało ofert z rokiem publikacji i informacją o windzie." />
 				)}
 			</ChartCard>
 
 			<ChartCard
 				title="Pokrycie danych według źródła"
 				subtitle={`${offerLabel} · ${propertyLabel} w bazie`}
-				action={
-					<ChartScope
-						value={coverageScope.scope}
-						onChange={coverageScope.setScope}
-					/>
-				}
 				interpretation="Więcej ofert z danego źródła oznacza większą reprezentację w medianach. Porównuj tylko źródła z wysokim udziałem ceny i geolokalizacji — inaczej wykresy mogą być przekrzywione."
 				table={{
 					columns: ["Źródło", "Ofert", "Geo", "Cena"],
-					rows:
-						coverageScope.pending || coverageScope.failed
-							? []
-							: coverageRows.map((row) => [
-									row.label,
-									int(row.count),
-									row.count
-										? `${Math.round((row.geocoded / row.count) * 100)}%`
-										: "—",
-									row.count
-										? `${Math.round((row.priced / row.count) * 100)}%`
-										: "—",
-								]),
+					rows: coverageRows.map((row) => [
+						row.label,
+						int(row.count),
+						row.count
+							? `${Math.round((row.geocoded / row.count) * 100)}%`
+							: "—",
+						row.count ? `${Math.round((row.priced / row.count) * 100)}%` : "—",
+					]),
 				}}
 			>
-				{coverageScope.pending || coverageScope.failed ? (
-					<ScopedFallback scoped={coverageScope} />
-				) : coverageRows.length > 0 ? (
+				{coverageRows.length > 0 ? (
 					<CoverageChart rows={coverageRows} />
 				) : (
 					<ChartEmpty message="Brak danych o źródłach." />
