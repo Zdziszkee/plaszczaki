@@ -1806,14 +1806,17 @@ class Database:
             f"UPDATE listing SET {assignments}, last_seen_at = ?, listing_facts_at = NULL WHERE id = ?",
             params,
         )
-        if old["price_pln"] != values["price_pln"]:
+        # A snapshot is the PREVIOUS observation: ``listing`` already holds the
+        # new price, so writing it here would make a price cut undetectable.
+        # Skip when there was no old price (new listing or first priced scrape).
+        if old["price_pln"] is not None and old["price_pln"] != values["price_pln"]:
             self.conn.execute(
                 """
                 INSERT INTO listing_snapshot
                     (listing_id, observed_at, price_pln, changed)
                 VALUES (?, ?, ?, ?)
                 """,
-                (old["id"], now, values["price_pln"], _json(sorted(changed))),
+                (old["id"], now, old["price_pln"], _json(sorted(changed))),
             )
         return UpsertResult.UPDATED
 
@@ -2824,11 +2827,19 @@ class Database:
         }
 
     def price_history_stats(self) -> dict[int, dict[str, Any]]:
-        """Per-listing peak price and drop count from snapshot observations."""
+        """Per-listing peak price and drop count from snapshot observations.
+
+        Snapshots hold the price *before* each change, so the current price in
+        ``listing`` is appended as the final observation.
+        """
         rows = self.conn.execute(
             """
             SELECT listing_id, price_pln, observed_at
             FROM listing_snapshot
+            WHERE price_pln IS NOT NULL
+            UNION ALL
+            SELECT id AS listing_id, price_pln, last_seen_at AS observed_at
+            FROM listing
             WHERE price_pln IS NOT NULL
             ORDER BY listing_id, observed_at
             """,

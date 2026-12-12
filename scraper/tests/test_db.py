@@ -187,8 +187,37 @@ def test_schema_and_upsert_round_trip(tmp_path: Path) -> None:
         assert db.upsert_listing(updated) is UpsertResult.UPDATED
         snapshots = db.conn.execute("SELECT * FROM listing_snapshot").fetchall()
         assert len(snapshots) == 1
-        assert snapshots[0]["price_pln"] == 480_000
+        # The snapshot keeps the previous observation; listing holds the new price.
+        assert snapshots[0]["price_pln"] == 500_000
         assert "price_pln" in snapshots[0]["changed"]
+        current = db.conn.execute("SELECT price_pln FROM listing").fetchone()
+        assert current is not None
+        assert current["price_pln"] == 480_000
+        listing_id = int(snapshots[0]["listing_id"])
+        stats = db.price_history_stats()[listing_id]
+        assert stats["peak"] == 500_000
+        assert stats["drops"] == 1
+        assert stats["last"] == 480_000
+
+        # A change that is not a price change writes no snapshot.
+        renamed = replace(updated, title="Renamed flat")
+        assert db.upsert_listing(renamed) is UpsertResult.UPDATED
+        snapshots = db.conn.execute("SELECT * FROM listing_snapshot").fetchall()
+        assert len(snapshots) == 1
+
+
+def test_price_snapshot_skips_missing_old_price(tmp_path: Path) -> None:
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="otodom",
+            label="Otodom",
+            homepage_url="https://www.otodom.pl",
+            adapter="otodom",
+        )
+        assert db.upsert_listing(_listing(price=None)) is UpsertResult.INSERTED
+        assert db.upsert_listing(_listing(price=500_000)) is UpsertResult.UPDATED
+        snapshots = db.conn.execute("SELECT * FROM listing_snapshot").fetchall()
+        assert snapshots == []
 
 
 def test_batch_upsert(tmp_path: Path) -> None:
