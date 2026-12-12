@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { monthLabel, quarterLabel, signedPercent } from "./format";
+import { mergeWiborPoints } from "./macro.server";
 import {
 	analyticsQueryKey,
 	analyticsSearchParams,
@@ -95,6 +96,30 @@ describe("city folding", () => {
 		expect(countyLabel("1261")).toBe("Kraków (miasto)");
 		expect(countyLabel("1215")).toBe("suski");
 		expect(countyLabel("9999")).toBe("9999");
+	});
+});
+
+describe("wibor fixing merge", () => {
+	test("finwire wins ties and the result is sorted by date", () => {
+		const merged = mergeWiborPoints(
+			[
+				{ period: "2026-01-02", value: 3.97 },
+				{ period: "2026-12-10", value: 3.87 },
+			],
+			[
+				{ period: "2026-12-11", value: 3.85 },
+				{ period: "2026-12-10", value: 3.9 },
+			],
+		);
+		expect(merged).toEqual([
+			{ period: "2026-01-02", value: 3.97 },
+			{ period: "2026-12-10", value: 3.9 },
+			{ period: "2026-12-11", value: 3.85 },
+		]);
+	});
+
+	test("empty inputs merge to an empty series", () => {
+		expect(mergeWiborPoints([], [])).toEqual([]);
 	});
 });
 

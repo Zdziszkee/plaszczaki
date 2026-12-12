@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { resolveDatabaseUrl } from "#/db/database-url";
 import { cached, readJsonCache, writeJsonCache } from "./cache";
 import type { MacroPayload, MacroSeriesPoint } from "./types";
 
@@ -25,6 +28,58 @@ function metricValue(value: unknown): number | null {
 
 function textValue(value: unknown): string | null {
 	return typeof value === "string" && value.trim() ? value : null;
+}
+
+const WIBOR_HISTORY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Merge GPW delayed fixings with Finwire's freshest ones (Finwire wins ties). */
+export function mergeWiborPoints(
+	gpwPoints: MacroSeriesPoint[],
+	finwirePoints: MacroSeriesPoint[],
+): MacroSeriesPoint[] {
+	const byPeriod = new Map<string, number>();
+	for (const point of gpwPoints) byPeriod.set(point.period, point.value);
+	for (const point of finwirePoints) byPeriod.set(point.period, point.value);
+	return [...byPeriod.entries()]
+		.map(([period, value]) => ({ period, value }))
+		.sort((a, b) => a.period.localeCompare(b.period));
+}
+
+/**
+ * WIBOR 3M fixings fetched by the scraper (`wibor-history` command, stealth
+ * browser) into the shared cache. GPW blocks plain HTTP from some egress
+ * paths, so the history comes from the scraper instead of a web fetch.
+ */
+async function readGpwWiborPoints(): Promise<MacroSeriesPoint[]> {
+	try {
+		const path = join(
+			dirname(resolveDatabaseUrl()),
+			"cache",
+			"wibor-history.json",
+		);
+		const payload = JSON.parse(await readFile(path, "utf8")) as {
+			updatedAt?: unknown;
+			points?: unknown;
+		};
+		const updatedAt = Date.parse(String(payload.updatedAt ?? ""));
+		if (
+			!Number.isFinite(updatedAt) ||
+			Date.now() - updatedAt > WIBOR_HISTORY_MAX_AGE_MS
+		) {
+			return [];
+		}
+		if (!Array.isArray(payload.points)) return [];
+		return payload.points.flatMap((row) => {
+			const item = record(row);
+			const period = String(item.period ?? "");
+			const value = numberValue(item.value);
+			return /^\d{4}-\d{2}-\d{2}$/.test(period) && value !== null
+				? [{ period, value }]
+				: [];
+		});
+	} catch {
+		return [];
+	}
 }
 
 function numberValue(value: unknown): number | null {
@@ -475,7 +530,9 @@ async function buildPayload(): Promise<MacroPayload> {
 				const html = await fetchText(
 					"https://finwire.pl/stopy-procentowe/wibor-3m",
 				);
-				const points = parseWiborPage(html);
+				const finwirePoints = parseWiborPage(html);
+				const gpwPoints = await readGpwWiborPoints();
+				const points = mergeWiborPoints(gpwPoints, finwirePoints);
 				if (points.length === 0) throw new Error("no fixings found");
 				return points;
 			},
@@ -761,7 +818,7 @@ async function buildPayload(): Promise<MacroPayload> {
 			? {
 					latest: wiborRaw.at(-1)?.value ?? null,
 					date: wiborRaw.at(-1)?.period ?? null,
-					points: wiborRaw.slice(-250),
+					points: wiborRaw.slice(-400),
 				}
 			: null,
 		polstr: polstrRaw,

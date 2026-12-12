@@ -56,7 +56,7 @@ export type CachedJson<T> = {
 } | null;
 
 /** Bump when the cached payload shape changes. */
-const CACHE_VERSION = 6;
+const CACHE_VERSION = 7;
 
 export async function readJsonCache<T>(): Promise<CachedJson<T>> {
 	try {

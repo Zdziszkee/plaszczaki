@@ -361,6 +361,11 @@ def _parser() -> argparse.ArgumentParser:
     audit.add_argument("--limit", type=int)
     audit.add_argument("--rps", type=float, default=1.0)
 
+    subparsers.add_parser(
+        "wibor-history",
+        help="fetch GPW Benchmark WIBOR delayed fixings (stealth browser) into the shared cache",
+    )
+
     field_audit = subparsers.add_parser(
         "field-audit",
         help="report canonical field coverage and raw attributes in extra",
@@ -611,6 +616,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_postprocess(args)
         if args.command == "audit":
             return _cmd_audit(args)
+        if args.command == "wibor-history":
+            return _cmd_wibor_history(args)
         if args.command == "field-audit":
             return _cmd_field_audit(args)
         if args.command == "backfill-attributes":
@@ -1493,6 +1500,14 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         "output": report["output"],
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_wibor_history(args: argparse.Namespace) -> int:
+    from plaszczaki_scraper.wibor import run_wibor_history
+
+    path = run_wibor_history()
+    print(f"wibor-history: wrote {path}")
     return 0
 
 

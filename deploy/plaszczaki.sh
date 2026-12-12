@@ -27,6 +27,7 @@ RCN_TIMER=plaszczaki-rcn.timer
 REVIEW_TIMER=plaszczaki-review.timer
 ALERTS_UNIT=plaszczaki-alerts.service
 ALERTS_TIMER=plaszczaki-alerts.timer
+WIBOR_TIMER=plaszczaki-wibor.timer
 
 log() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarn:\033[0m %s\n' "$*" >&2; }
@@ -139,7 +140,7 @@ stop_services() {
 		"$WEB_UNIT" "$SCRAPER_UNIT" "$SCRAPER_TIMER" "$FULL_UNIT" "$FULL_TIMER" \
 		"$POSTPROCESS_UNIT" "$POSTPROCESS_TIMER" \
 		"$RCN_UNIT" "$RCN_TIMER" "$REVIEW_TIMER" \
-		"$ALERTS_UNIT" "$ALERTS_TIMER" \
+		"$ALERTS_UNIT" "$ALERTS_TIMER" "$WIBOR_TIMER" \
 		2>/dev/null || true
 }
 
@@ -202,6 +203,9 @@ start_services() {
 
 	log "enabling $ALERTS_TIMER (alert rules and email delivery)"
 	systemctl --user enable --now "$ALERTS_TIMER"
+
+	log "enabling $WIBOR_TIMER (GPW WIBOR fixing history)"
+	systemctl --user enable --now "$WIBOR_TIMER"
 }
 
 print_status() {
@@ -227,6 +231,9 @@ print_status() {
 	systemctl --user show "$ALERTS_TIMER" -p ActiveState -p SubState -p NextElapseUSecRealtime --value 2>/dev/null |
 		paste -sd' ' - |
 		awk '{printf "\033[1malerts timer:\033[0m %s\n", $0}'
+	systemctl --user show "$WIBOR_TIMER" -p ActiveState -p SubState -p NextElapseUSecRealtime --value 2>/dev/null |
+		paste -sd' ' - |
+		awk '{printf "\033[1mwibor timer:\033[0m %s\n", $0}'
 	podman ps -a --filter name=plaszczaki --format '  {{.Names}}  {{.Status}}  {{.Ports}}' || true
 	local code
 	code=$(curl -fsS -o /dev/null -w '%{http_code}' http://localhost:3000/ 2>/dev/null || true)
