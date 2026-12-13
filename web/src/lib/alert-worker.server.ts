@@ -22,6 +22,7 @@ import {
 import { sendAlertEmail, smtpConfigured } from "#/lib/alert-email.server";
 import { matchesAlert } from "#/lib/alert-engine";
 import { normalizeStoredAlertDefinition } from "#/lib/alert-validation";
+import { formatAreaAr, plotAreaM2, pricePerArPln } from "#/lib/listing-format";
 import { toListingRecord } from "#/lib/listing-record.server";
 import type { ListingPreview, ListingRecord } from "#/lib/listing-types";
 
@@ -308,12 +309,26 @@ function escapeHtml(value: string): string {
 function priceText(snapshot: ListingPreview): string {
 	const parts: string[] = [];
 	if (snapshot.pricePln !== null) {
-		parts.push(`${priceFormatter.format(snapshot.pricePln)} zł`);
+		let price = `${priceFormatter.format(snapshot.pricePln)} zł`;
+		if (snapshot.propertyType === "plot") {
+			const perAr = pricePerArPln(snapshot.pricePln, plotAreaM2(snapshot));
+			if (perAr !== null) {
+				price += ` (${priceFormatter.format(perAr)} zł/ar)`;
+			}
+		}
+		parts.push(price);
 	}
 	if (snapshot.rentPln !== null) {
 		parts.push(`czynsz ${priceFormatter.format(snapshot.rentPln)} zł`);
 	}
 	return parts.length > 0 ? parts.join(" + ") : "cena na zapytanie";
+}
+
+/** Plot area in ar ("8,5 ar"); other types keep their m² area out of emails. */
+function areaText(snapshot: ListingPreview): string | null {
+	return snapshot.propertyType === "plot"
+		? formatAreaAr(plotAreaM2(snapshot))
+		: null;
 }
 
 function locationText(snapshot: ListingPreview): string {
@@ -347,7 +362,11 @@ function buildAlertEmailContent(
 		const snapshot = item.snapshot;
 		const title = titleText(snapshot);
 		const price = priceText(snapshot);
-		const location = locationText(snapshot);
+		const area = areaText(snapshot);
+		const location =
+			area === null
+				? locationText(snapshot)
+				: `${locationText(snapshot)} · ${area}`;
 		const appLink = `${base}/map?listing=${snapshot.id}`;
 		const sourceUrl = safeHttpUrl(snapshot.url);
 

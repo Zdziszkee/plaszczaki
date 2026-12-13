@@ -7,6 +7,11 @@ import {
 	MapPinIcon,
 } from "lucide-react";
 import { Badge } from "#/components/ui/badge";
+import {
+	formatAreaAr,
+	formatPricePerAr,
+	plotAreaM2,
+} from "#/lib/listing-format";
 import { OFFER_LABELS, PROPERTY_LABELS } from "#/lib/listing-labels";
 import type { ListingPreview } from "#/lib/listing-types";
 import { cn } from "#/lib/utils";
@@ -43,9 +48,12 @@ export default function ListingPreviewCard({
 	const location = [listing.street, listing.district, listing.city]
 		.filter(Boolean)
 		.join(" · ");
-	const area =
-		listing.propertyType === "plot" ? listing.landAreaM2 : listing.areaM2;
+	const isPlot = listing.propertyType === "plot";
+	const area = isPlot ? plotAreaM2(listing) : listing.areaM2;
 	const price = listing.pricePln ?? listing.rentPln;
+	// Plots are quoted per ar; rent/lease prices are per month, so the
+	// per-ar rate only applies to the sale/auction price.
+	const pricePerAr = isPlot ? formatPricePerAr(listing.pricePln, area) : null;
 	const propertyLabel =
 		PROPERTY_LABELS[listing.propertyType] ?? listing.propertyType;
 	const title = listing.title ?? "Oferta nieruchomości";
@@ -104,9 +112,18 @@ export default function ListingPreviewCard({
 								/ mies.
 							</span>
 						) : null}
+						{pricePerAr !== null ? (
+							<span className="ml-1.5 font-normal text-muted-foreground">
+								({pricePerAr})
+							</span>
+						) : null}
 					</span>
 					<span className="text-muted-foreground">
-						{area !== null ? formatArea(area) : null}
+						{area !== null
+							? isPlot
+								? formatAreaAr(area)
+								: formatArea(area)
+							: null}
 						{area !== null && listing.rooms !== null ? " · " : null}
 						{listing.rooms !== null ? `${listing.rooms} pok.` : null}
 					</span>
