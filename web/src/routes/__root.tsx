@@ -56,7 +56,7 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
 			},
 			{
 				name: "theme-color",
-				content: "#09090b",
+				content: "#0a0a0a",
 			},
 		],
 		links: [
@@ -81,7 +81,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 	const adminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
 
 	return (
-		<html lang="pl" className="dark" suppressHydrationWarning>
+		<html lang="pl" className="dark scrollbar-sleek" suppressHydrationWarning>
 			<head>
 				{/* biome-ignore lint/security/noDangerouslySetInnerHtml: static theme bootstrap */}
 				<script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />

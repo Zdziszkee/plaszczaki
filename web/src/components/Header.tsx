@@ -38,22 +38,19 @@ function NavLinks({ className }: { className?: string }) {
 			{NAV_LINKS.map((link) => {
 				const Icon = link.icon;
 				return (
-					<Button
+					<Link
 						key={link.to}
-						asChild
-						variant="ghost"
-						size="sm"
-						className="w-full justify-center max-md:h-10 md:w-auto"
+						to={link.to}
+						activeOptions={{ exact: link.exact }}
+						className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground md:h-6.5 md:justify-start"
+						activeProps={{
+							className:
+								"bg-foreground/[0.14] text-foreground hover:bg-foreground/[0.14] hover:text-foreground dark:bg-foreground/20 dark:hover:bg-foreground/20",
+						}}
 					>
-						<Link
-							to={link.to}
-							activeOptions={{ exact: link.exact }}
-							activeProps={{ className: "bg-accent text-accent-foreground" }}
-						>
-							<Icon data-icon="inline-start" />
-							{link.label}
-						</Link>
-					</Button>
+						<Icon className="size-4 md:size-3.5" />
+						{link.label}
+					</Link>
 				);
 			})}
 		</div>
@@ -83,19 +80,16 @@ export default function Header() {
 	};
 
 	return (
-		<header className="sticky top-0 z-50 border-b bg-background/80 backdrop-blur-lg">
+		<header className="sticky top-0 z-50 border-b border-sidebar-border bg-background/80 backdrop-blur-lg">
 			<div className="mx-auto w-full max-w-5xl px-4 pt-[env(safe-area-inset-top)]">
-				<nav className="flex items-center gap-2 py-2.5 md:py-3">
-					<Button
-						asChild
-						variant="ghost"
-						className="gap-2 px-2 font-semibold max-md:h-10"
+				<nav className="flex items-center gap-2 py-2 md:h-9 md:gap-1 md:py-0">
+					<Link
+						to="/"
+						className="inline-flex h-9 items-center gap-2 rounded-md px-2 text-[13px] font-semibold tracking-tight md:h-6.5"
 					>
-						<Link to="/">
-							<span className="size-2 rounded-full bg-primary" />
-							Plaszczaki
-						</Link>
-					</Button>
+						<span className="size-2 rounded-full bg-primary" />
+						Plaszczaki
+					</Link>
 					<NavLinks className="hidden items-center gap-1 md:flex" />
 					<div className="ml-auto flex items-center gap-1.5 sm:gap-2">
 						{isPending && <span aria-hidden className="size-10 md:hidden" />}

@@ -1,15 +1,20 @@
 import {
 	createFileRoute,
+	Link,
 	notFound,
 	Outlet,
 	redirect,
 	useNavigate,
 	useRouter,
 } from "@tanstack/react-router";
-import { LogOutIcon, ShieldCheckIcon } from "lucide-react";
+import {
+	ActivityIcon,
+	HomeIcon,
+	LogOutIcon,
+	ShieldCheckIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { Alert, AlertDescription } from "#/components/ui/alert";
-import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { getAdminSession } from "#/lib/admin.functions";
@@ -25,6 +30,9 @@ export const Route = createFileRoute("/admin")({
 			});
 		}
 		if (!session.isAdmin) throw notFound();
+		if (location.pathname === "/admin") {
+			throw redirect({ to: "/admin/scraper" });
+		}
 		return { adminSession: session };
 	},
 	head: () => ({
@@ -35,6 +43,9 @@ export const Route = createFileRoute("/admin")({
 	}),
 	component: AdminLayout,
 });
+
+const NAV_ITEM_CLASS =
+	"flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground";
 
 function AdminLayout() {
 	const { adminSession } = Route.useRouteContext();
@@ -65,38 +76,64 @@ function AdminLayout() {
 	};
 
 	return (
-		<main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-10">
-			<header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-				<div className="flex min-w-0 items-center gap-2">
-					<Badge
-						variant="outline"
-						className="font-mono uppercase tracking-[0.16em]"
-					>
-						<ShieldCheckIcon />
-						Panel administracyjny
-					</Badge>
-					<span className="hidden max-w-56 truncate text-xs text-muted-foreground sm:inline">
-						{adminSession.user.email}
-					</span>
-				</div>
-				<Button
-					type="button"
-					variant="ghost"
-					size="sm"
-					onClick={signOut}
-					disabled={signingOut}
-				>
-					{signingOut ? <Spinner /> : <LogOutIcon data-icon="inline-start" />}
-					Wyloguj
-				</Button>
-			</header>
-			{error && (
-				<Alert variant="destructive" className="mt-5">
-					<AlertDescription>{error}</AlertDescription>
-				</Alert>
-			)}
-			<div className="pt-6">
-				<Outlet />
+		<main className="w-full bg-sidebar">
+			<div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-6 sm:px-6 sm:py-8 lg:flex-row lg:gap-6">
+				<aside className="flex w-full shrink-0 flex-col gap-4 lg:w-60">
+					<div className="flex flex-col gap-2">
+						<div className="flex h-7 items-center gap-2 px-2">
+							<ShieldCheckIcon className="size-4 text-muted-foreground" />
+							<span className="text-3xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+								Panel administracyjny
+							</span>
+						</div>
+						<nav className="flex flex-col gap-0.5">
+							<Link
+								to="/admin/scraper"
+								className={NAV_ITEM_CLASS}
+								activeProps={{
+									className: "bg-accent font-medium text-accent-foreground",
+								}}
+							>
+								<ActivityIcon className="size-4" />
+								Monitor źródeł
+							</Link>
+							<Link to="/" className={NAV_ITEM_CLASS}>
+								<HomeIcon className="size-4" />
+								Wróć do serwisu
+							</Link>
+						</nav>
+					</div>
+					<div className="flex flex-col gap-2 border-t pt-4 lg:mt-auto">
+						<span className="truncate px-2 text-xs text-muted-foreground">
+							{adminSession.user.email}
+						</span>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							className="justify-start"
+							onClick={signOut}
+							disabled={signingOut}
+						>
+							{signingOut ? (
+								<Spinner />
+							) : (
+								<LogOutIcon data-icon="inline-start" />
+							)}
+							Wyloguj
+						</Button>
+					</div>
+				</aside>
+				<section className="min-w-0 flex-1">
+					{error && (
+						<Alert variant="destructive" className="mb-4">
+							<AlertDescription>{error}</AlertDescription>
+						</Alert>
+					)}
+					<div className="rounded-xl border border-border/50 bg-card p-4 shadow-sm sm:p-6">
+						<Outlet />
+					</div>
+				</section>
 			</div>
 		</main>
 	);
