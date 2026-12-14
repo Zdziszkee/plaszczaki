@@ -31,6 +31,7 @@ from plaszczaki_scraper.facts import extract_facts_database
 from plaszczaki_scraper.http import HostDelayStore, HttpClient, user_agent
 from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.ratelimit import HostRateLimiter
+from plaszczaki_scraper.recheck import recheck_source
 from plaszczaki_scraper.regions import RegionRegistry
 from plaszczaki_scraper.robots import default_cache_dir
 from plaszczaki_scraper.runner import RunMode, Runner, RunOptions
@@ -1140,6 +1141,19 @@ def _perform_source_cycle(
             timed_out = True
         results.append((job, result))
 
+    # Re-observe known offers inside the same source cycle and the same
+    # per-host pace. It gets its own run row and never changes the lanes'
+    # status: a recheck failure must not fail discovery.
+    if not dry_run and not _cycle_over(deadline_at, stop_event) and source.hydrate_details:
+        _recheck_source_cycle(
+            source,
+            db=db,
+            regions=regions,
+            limiter=limiter,
+            delay_store=delay_store,
+            deadline_at=deadline_at,
+        )
+
     if not dry_run:
         status = (
             "interrupted"
@@ -1154,6 +1168,82 @@ def _perform_source_cycle(
         )
 
     return results, timed_out
+
+
+def _recheck_source_cycle(
+    source: SourceConfig,
+    *,
+    db: Database,
+    regions: RegionRegistry,
+    limiter: HostRateLimiter,
+    delay_store: HostDelayStore,
+    deadline_at: float,
+) -> dict[str, Any] | None:
+    """Re-observe the stalest offers of one source within the cycle budget."""
+    remaining_ms = int(_remaining_seconds(deadline_at) * 1000)
+    if remaining_ms <= 0:
+        return None
+    now_ms = _now_ms()
+    run_id = db.start_run(
+        source_id=source.id,
+        mode="recheck",
+        lane="recheck",
+        deadline_at=now_ms + remaining_ms,
+    )
+    if run_id is None:
+        return None
+
+    client: HttpClient | None = None
+    try:
+        adapter = build_adapter(source, regions=regions)
+        client = HttpClient(
+            rps=source.rps,
+            ua=source.user_agent or user_agent(),
+            fetch_mode=source.fetch_mode,
+            browser_headless=source.browser_headless,
+            browser_solve_cloudflare=source.browser_solve_cloudflare,
+            browser_wait_ms=source.browser_wait_ms,
+            crawl_delay_mode=source.crawl_delay_mode,
+            limiter=limiter,
+            delay_store=delay_store,
+        )
+        stats = recheck_source(
+            db,
+            source,
+            adapter,
+            client,
+            limit=source.recheck_limit,
+            now_ms=now_ms,
+            stale_before_ms=now_ms - source.recheck_hours * 3600_000,
+            deadline_at_ms=now_ms + remaining_ms,
+        )
+        status = "partial" if stats["failed"] or stats["parse_failed"] or stats["blocked"] else "ok"
+        db.finish_run(run_id=run_id, status=status, stats=stats)
+        logger.info(
+            "recheck source=%s candidates=%s updated=%s gone=%s not_modified=%s",
+            source.id,
+            stats["candidates"],
+            stats["updated"],
+            stats["gone"],
+            stats["not_modified"],
+        )
+        return stats
+    except Exception as exc:
+        logger.exception("recheck failed: %s", source.id)
+        db.finish_run(
+            run_id=run_id,
+            status="failed",
+            stats={"source_id": source.id, "mode": "recheck"},
+            error=f"{type(exc).__name__}: {exc}",
+            trace=traceback.format_exc()[:20_000],
+        )
+        return None
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                logger.exception("recheck client close failed: %s", source.id)
 
 
 def _run_source_in_worker(

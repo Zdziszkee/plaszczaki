@@ -7,6 +7,7 @@ import {
 	LogOutIcon,
 	MapIcon,
 	ShieldCheckIcon,
+	TrendingDownIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "#/components/ui/button";
@@ -27,6 +28,7 @@ const NAV_LINKS = [
 	{ to: "/", label: "Start", exact: true, icon: HomeIcon },
 	{ to: "/map", label: "Mapa", exact: false, icon: MapIcon },
 	{ to: "/analizy", label: "Analizy", exact: false, icon: BarChart3Icon },
+	{ to: "/zmiany-cen", label: "Zmiany", exact: false, icon: TrendingDownIcon },
 	{ to: "/alerty", label: "Alerty", exact: false, icon: BellRingIcon },
 ] as const;
 

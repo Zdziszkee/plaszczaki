@@ -374,6 +374,19 @@ export const listing = sqliteTable(
 		firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" }).notNull(),
 		lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
 
+		// Offer lifecycle: "active" while the source still serves the offer,
+		// "gone" once repeated rechecks returned 404/410. A later successful
+		// observation flips it back and records a republished event.
+		status: text("status").default("active").notNull(),
+		goneAt: integer("gone_at", { mode: "timestamp_ms" }),
+		// Last recheck attempt (success, 304, 404 or parse failure), so a broken
+		// detail page is not retried every cycle.
+		lastCheckedAt: integer("last_checked_at", { mode: "timestamp_ms" }),
+		recheckMisses: integer("recheck_misses").default(0).notNull(),
+		lastPriceChangeAt: integer("last_price_change_at", {
+			mode: "timestamp_ms",
+		}),
+
 		extractionMethod: text("extraction_method").default("adapter").notNull(),
 		extractionModel: text("extraction_model"),
 
@@ -447,6 +460,13 @@ export const listing = sqliteTable(
 		index("listing_parcel_pog_idx").on(table.parcelPogStatus),
 		index("listing_parcel_id_idx").on(table.parcelId),
 		index("listing_parcel_checked_idx").on(table.parcelCheckedAt),
+		// Recheck lane: oldest unchecked active offers of one source first.
+		index("listing_recheck_idx").on(
+			table.sourceId,
+			table.status,
+			table.lastCheckedAt,
+		),
+		index("listing_price_change_idx").on(table.lastPriceChangeAt),
 	],
 );
 
@@ -580,15 +600,59 @@ export const alertNotification = sqliteTable(
 	],
 );
 
-export const listingSnapshot = sqliteTable("listing_snapshot", {
-	id: integer("id").primaryKey({ autoIncrement: true }),
-	listingId: integer("listing_id")
-		.notNull()
-		.references(() => listing.id, { onDelete: "cascade" }),
-	observedAt: integer("observed_at", { mode: "timestamp_ms" }).notNull(),
-	pricePln: integer("price_pln"),
-	changed: text("changed", { mode: "json" }).$type<string[]>().notNull(),
-});
+export const listingSnapshot = sqliteTable(
+	"listing_snapshot",
+	{
+		id: integer("id").primaryKey({ autoIncrement: true }),
+		listingId: integer("listing_id")
+			.notNull()
+			.references(() => listing.id, { onDelete: "cascade" }),
+		observedAt: integer("observed_at", { mode: "timestamp_ms" }).notNull(),
+		pricePln: integer("price_pln"),
+		changed: text("changed", { mode: "json" }).$type<string[]>().notNull(),
+	},
+	(table) => [
+		index("listing_snapshot_listing_observed_idx").on(
+			table.listingId,
+			table.observedAt,
+		),
+	],
+);
+
+/**
+ * Lifecycle journal for an offer: one row per meaningful change.
+ *
+ * `appeared`, `price_up`, `price_down`, `gone` and `republished` are written by
+ * the scraper; the price fields hold the values before and after the change.
+ */
+export const listingEvent = sqliteTable(
+	"listing_event",
+	{
+		id: integer("id").primaryKey({ autoIncrement: true }),
+		listingId: integer("listing_id")
+			.notNull()
+			.references(() => listing.id, { onDelete: "cascade" }),
+		kind: text("kind").notNull(),
+		observedAt: integer("observed_at", { mode: "timestamp_ms" }).notNull(),
+		oldPricePln: integer("old_price_pln"),
+		newPricePln: integer("new_price_pln"),
+		oldRentPln: integer("old_rent_pln"),
+		newRentPln: integer("new_rent_pln"),
+		changed: text("changed", { mode: "json" })
+			.$type<string[]>()
+			.default(sql`'[]'`)
+			.notNull(),
+		meta: text("meta", { mode: "json" })
+			.$type<Record<string, unknown>>()
+			.default(sql`'{}'`)
+			.notNull(),
+	},
+	(table) => [
+		index("listing_event_listing_idx").on(table.listingId, table.observedAt),
+		index("listing_event_kind_idx").on(table.kind, table.observedAt),
+		index("listing_event_observed_idx").on(table.observedAt),
+	],
+);
 
 export const scraperRun = sqliteTable(
 	"scraper_run",

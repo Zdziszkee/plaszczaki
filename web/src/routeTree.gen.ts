@@ -18,6 +18,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as MapRouteImport } from './routes/map'
 import { Route as OfertyRouteImport } from './routes/oferty'
 import { Route as RegisterRouteImport } from './routes/register'
+import { Route as ZmianyCenRouteImport } from './routes/zmiany-cen'
 import { Route as AdminScraperRouteImport } from './routes/admin/scraper'
 import { Route as AdminSourcesRouteImport } from './routes/admin/sources'
 import { Route as ApiListingsRouteImport } from './routes/api/listings'
@@ -72,6 +73,11 @@ const OfertyRoute = OfertyRouteImport.update({
 const RegisterRoute = RegisterRouteImport.update({
   id: '/register',
   path: '/register',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ZmianyCenRoute = ZmianyCenRouteImport.update({
+  id: '/zmiany-cen',
+  path: '/zmiany-cen',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminScraperRoute = AdminScraperRouteImport.update({
@@ -135,6 +141,7 @@ export interface FileRoutesByFullPath {
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
   '/register': typeof RegisterRoute
+  '/zmiany-cen': typeof ZmianyCenRoute
   '/admin/scraper': typeof AdminScraperRoute
   '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
@@ -156,6 +163,7 @@ export interface FileRoutesByTo {
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
   '/register': typeof RegisterRoute
+  '/zmiany-cen': typeof ZmianyCenRoute
   '/admin/scraper': typeof AdminScraperRoute
   '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
@@ -178,6 +186,7 @@ export interface FileRoutesById {
   '/map': typeof MapRoute
   '/oferty': typeof OfertyRoute
   '/register': typeof RegisterRoute
+  '/zmiany-cen': typeof ZmianyCenRoute
   '/admin/scraper': typeof AdminScraperRoute
   '/admin/sources': typeof AdminSourcesRoute
   '/api/listings': typeof ApiListingsRouteWithChildren
@@ -201,6 +210,7 @@ export interface FileRouteTypes {
     | '/map'
     | '/oferty'
     | '/register'
+    | '/zmiany-cen'
     | '/admin/scraper'
     | '/admin/sources'
     | '/api/listings'
@@ -222,6 +232,7 @@ export interface FileRouteTypes {
     | '/map'
     | '/oferty'
     | '/register'
+    | '/zmiany-cen'
     | '/admin/scraper'
     | '/admin/sources'
     | '/api/listings'
@@ -243,6 +254,7 @@ export interface FileRouteTypes {
     | '/map'
     | '/oferty'
     | '/register'
+    | '/zmiany-cen'
     | '/admin/scraper'
     | '/admin/sources'
     | '/api/listings'
@@ -265,6 +277,7 @@ export interface RootRouteChildren {
   MapRoute: typeof MapRoute
   OfertyRoute: typeof OfertyRoute
   RegisterRoute: typeof RegisterRoute
+  ZmianyCenRoute: typeof ZmianyCenRoute
   ApiListingsRoute: typeof ApiListingsRouteWithChildren
   ApiRcnRoute: typeof ApiRcnRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -333,6 +346,13 @@ declare module '@tanstack/react-router' {
       path: '/register'
       fullPath: '/register'
       preLoaderRoute: typeof RegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/zmiany-cen': {
+      id: '/zmiany-cen'
+      path: '/zmiany-cen'
+      fullPath: '/zmiany-cen'
+      preLoaderRoute: typeof ZmianyCenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/scraper': {
@@ -460,6 +480,7 @@ const rootRouteChildren: RootRouteChildren = {
   MapRoute: MapRoute,
   OfertyRoute: OfertyRoute,
   RegisterRoute: RegisterRoute,
+  ZmianyCenRoute: ZmianyCenRoute,
   ApiListingsRoute: ApiListingsRouteWithChildren,
   ApiRcnRoute: ApiRcnRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,

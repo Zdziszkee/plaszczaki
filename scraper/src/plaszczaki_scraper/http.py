@@ -108,6 +108,25 @@ def user_agent() -> str:
     return os.environ.get("SCRAPER_USER_AGENT", DEFAULT_USER_AGENT)
 
 
+def response_html(response: Any) -> str:
+    """Decode a fetched response body into HTML text (JSON bodies included)."""
+    headers = getattr(response, "headers", {}) or {}
+    content_type = str(headers.get("content-type", "")).lower()
+    if "json" in content_type:
+        body = getattr(response, "body", b"")
+        if isinstance(body, bytes):
+            return body.decode(getattr(response, "encoding", None) or "utf-8", "replace")
+    html = getattr(response, "html_content", None)
+    if isinstance(html, str):
+        return html
+
+    body = getattr(response, "body", b"")
+    if isinstance(body, bytes):
+        encoding = getattr(response, "encoding", None) or "utf-8"
+        return body.decode(encoding, errors="replace")
+    return str(body)
+
+
 _CHALLENGE_BODY_MARKERS: tuple[tuple[bytes, str], ...] = (
     (b"_Incapsula_Resource", "Imperva"),
     (b"incident_id", "Imperva"),
@@ -203,9 +222,19 @@ class HttpClient:
             "Accept-Language": "pl-PL,pl;q=0.9,en;q=0.7",
         }
 
-    def get(self, url: str, *, check_robots: bool = True) -> Any:
-        """Fetch a URL with GET and the configured politeness rules."""
-        return self._request("GET", url, None, check_robots=check_robots)
+    def get(
+        self,
+        url: str,
+        *,
+        check_robots: bool = True,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        """Fetch a URL with GET and the configured politeness rules.
+
+        ``headers`` adds per-request headers (for example ``If-None-Match``
+        used by the recheck lane); they never replace the client defaults.
+        """
+        return self._request("GET", url, None, check_robots=check_robots, extra_headers=headers)
 
     def post(self, url: str, body: str, *, check_robots: bool = True) -> Any:
         """Fetch a URL with POST (JSON body) and the configured politeness rules."""
@@ -218,6 +247,7 @@ class HttpClient:
         body: str | None,
         *,
         check_robots: bool = True,
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
         """Execute one request through the same retry and challenge pipeline."""
         if check_robots and not self.robots.can_fetch(url):
@@ -238,7 +268,12 @@ class HttpClient:
         for attempt in range(self.max_retries + 1):
             self.limiter.wait(url, rps=self.rps)
             try:
-                response = self._fetch(url, method=method, body=body)
+                response = self._fetch(
+                    url,
+                    method=method,
+                    body=body,
+                    extra_headers=extra_headers,
+                )
             except Exception as exc:  # Scrapling wraps several transport errors.
                 last_error = exc
                 logger.debug("fetch error for %s (attempt %s): %s", url, attempt + 1, exc)
@@ -274,15 +309,23 @@ class HttpClient:
 
         raise FetchError(f"failed to fetch {url}: {last_error}") from last_error
 
-    def _fetch(self, url: str, *, method: str = "GET", body: str | None = None) -> Any:
+    def _fetch(
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        body: str | None = None,
+        extra_headers: dict[str, str] | None = None,
+    ) -> Any:
         """Fetch with the plain HTTP client or Scrapling's browser engine."""
+        headers = {**self.headers, **(extra_headers or {})}
         if method == "POST":
             if self.fetch_mode == "stealth":
                 return self._stealth_post(url, body or "{}")
             return Fetcher.post(
                 url,
                 data=body or "{}",
-                headers={**self.headers, "Content-Type": "application/json"},
+                headers={**headers, "Content-Type": "application/json"},
                 timeout=self.timeout,
                 retries=0,
                 follow_redirects=True,
@@ -292,7 +335,7 @@ class HttpClient:
             return self._stealth_fetch(url)
         return Fetcher.get(
             url,
-            headers=self.headers,
+            headers=headers,
             timeout=self.timeout,
             retries=0,
             follow_redirects=True,

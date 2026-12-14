@@ -232,6 +232,11 @@ EXPECTED_SCHEMA: dict[str, set[str]] = {
         *LISTING_COLUMNS,
         "first_seen_at",
         "last_seen_at",
+        "status",
+        "gone_at",
+        "last_checked_at",
+        "recheck_misses",
+        "last_price_change_at",
         "listing_facts",
         "listing_facts_version",
         "listing_facts_at",
@@ -244,6 +249,18 @@ EXPECTED_SCHEMA: dict[str, set[str]] = {
         "observed_at",
         "price_pln",
         "changed",
+    },
+    "listing_event": {
+        "id",
+        "listing_id",
+        "kind",
+        "observed_at",
+        "old_price_pln",
+        "new_price_pln",
+        "old_rent_pln",
+        "new_rent_pln",
+        "changed",
+        "meta",
     },
     "listing_plan": {
         "id",
@@ -699,6 +716,15 @@ def _row_to_listing(row: sqlite3.Row) -> Listing:
         extraction_model=row["extraction_model"],
         extra=extra,
     )
+
+
+def _price_event_kind(old: dict[str, Any], values: dict[str, Any]) -> str:
+    """Classify a price/rent change for the lifecycle journal."""
+    old_price = old["price_pln"] if old["price_pln"] is not None else old["rent_pln"]
+    new_price = values["price_pln"] if values["price_pln"] is not None else values["rent_pln"]
+    if old_price is None or new_price is None or new_price == old_price:
+        return "price_changed"
+    return "price_up" if new_price > old_price else "price_down"
 
 
 class Database:
@@ -1782,34 +1808,55 @@ class Database:
         values = _listing_values(listing)
 
         if row is None:
-            columns = [*values, "first_seen_at", "last_seen_at"]
-            params = [*values.values(), now, now]
+            columns = [*values, "first_seen_at", "last_seen_at", "last_checked_at"]
+            params = [*values.values(), now, now, now]
             placeholders = ", ".join("?" for _ in columns)
-            self.conn.execute(
+            cursor = self.conn.execute(
                 f"INSERT INTO listing ({', '.join(columns)}) VALUES ({placeholders})",
                 params,
+            )
+            self._record_event(
+                listing_id=int(cursor.lastrowid or 0),
+                kind="appeared",
+                observed_at=now,
+                new_price_pln=values["price_pln"],
+                new_rent_pln=values["rent_pln"],
             )
             return UpsertResult.INSERTED
 
         old = dict(row)
         changed = [column for column in TRACKED_COLUMNS if old[column] != values[column]]
-        if not changed:
+        was_gone = (old["status"] or "active") == "gone"
+        if not changed and not was_gone:
             self.conn.execute(
-                "UPDATE listing SET last_seen_at = ? WHERE id = ?",
-                (now, old["id"]),
+                """
+                UPDATE listing
+                SET last_seen_at = ?, last_checked_at = ?, recheck_misses = 0
+                WHERE id = ?
+                """,
+                (now, now, old["id"]),
             )
             return UpsertResult.UNCHANGED
 
+        price_changed = old["price_pln"] != values["price_pln"]
+        rent_changed = old["rent_pln"] != values["rent_pln"]
         assignments = ", ".join(f"{column} = ?" for column in values)
-        params: list[Any] = [*values.values(), now, old["id"]]
-        self.conn.execute(
-            f"UPDATE listing SET {assignments}, last_seen_at = ?, listing_facts_at = NULL WHERE id = ?",
-            params,
+        update = (
+            f"UPDATE listing SET {assignments}, last_seen_at = ?, last_checked_at = ?, "
+            "status = 'active', gone_at = NULL, recheck_misses = 0, listing_facts_at = NULL"
         )
+        params: list[Any] = [*values.values(), now, now]
+        if price_changed or rent_changed:
+            update += ", last_price_change_at = ?"
+            params.append(now)
+        update += " WHERE id = ?"
+        params.append(old["id"])
+        self.conn.execute(update, params)
+
         # A snapshot is the PREVIOUS observation: ``listing`` already holds the
         # new price, so writing it here would make a price cut undetectable.
         # Skip when there was no old price (new listing or first priced scrape).
-        if old["price_pln"] is not None and old["price_pln"] != values["price_pln"]:
+        if old["price_pln"] is not None and price_changed:
             self.conn.execute(
                 """
                 INSERT INTO listing_snapshot
@@ -1818,7 +1865,66 @@ class Database:
                 """,
                 (old["id"], now, old["price_pln"], _json(sorted(changed))),
             )
+
+        if was_gone:
+            # The offer disappeared and came back: treat it as republished,
+            # carrying the last known price pair so the UI can show the change.
+            self._record_event(
+                listing_id=old["id"],
+                kind="republished",
+                observed_at=now,
+                old_price_pln=old["price_pln"],
+                new_price_pln=values["price_pln"],
+                old_rent_pln=old["rent_pln"],
+                new_rent_pln=values["rent_pln"],
+                changed=sorted(changed),
+            )
+        elif price_changed or rent_changed:
+            self._record_event(
+                listing_id=old["id"],
+                kind=_price_event_kind(old, values),
+                observed_at=now,
+                old_price_pln=old["price_pln"],
+                new_price_pln=values["price_pln"],
+                old_rent_pln=old["rent_pln"],
+                new_rent_pln=values["rent_pln"],
+                changed=sorted(changed),
+            )
         return UpsertResult.UPDATED
+
+    def _record_event(
+        self,
+        *,
+        listing_id: int,
+        kind: str,
+        observed_at: int,
+        old_price_pln: int | None = None,
+        new_price_pln: int | None = None,
+        old_rent_pln: int | None = None,
+        new_rent_pln: int | None = None,
+        changed: Sequence[str] = (),
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        """Append one lifecycle event; the caller owns the transaction."""
+        self.conn.execute(
+            """
+            INSERT INTO listing_event
+                (listing_id, kind, observed_at, old_price_pln, new_price_pln,
+                 old_rent_pln, new_rent_pln, changed, meta)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                listing_id,
+                kind,
+                observed_at,
+                old_price_pln,
+                new_price_pln,
+                old_rent_pln,
+                new_rent_pln,
+                _json(list(changed)),
+                _json(meta or {}),
+            ),
+        )
 
     def count_listings(self, source_id: str | None = None) -> int:
         if source_id is None:
@@ -2856,3 +2962,76 @@ class Database:
                 entry["drops"] += 1
             entry["last"] = price
         return stats
+
+    def recheck_candidates(
+        self,
+        source_id: str,
+        *,
+        stale_before_ms: int,
+        limit: int,
+    ) -> list[sqlite3.Row]:
+        """Active offers of one source whose last check is due, oldest first."""
+        if limit <= 0:
+            return []
+        return self.conn.execute(
+            """
+            SELECT * FROM listing
+            WHERE source_id = ?
+              AND status = 'active'
+              AND (last_checked_at IS NULL OR last_checked_at <= ?)
+            ORDER BY coalesce(last_checked_at, 0) ASC, id ASC
+            LIMIT ?
+            """,
+            (source_id, stale_before_ms, limit),
+        ).fetchall()
+
+    def mark_listing_checked(self, listing_id: int, *, at_ms: int | None = None) -> None:
+        """Record a recheck attempt so the same offer is not retried immediately."""
+        now = _now_ms() if at_ms is None else at_ms
+        with self.conn:
+            self.conn.execute(
+                "UPDATE listing SET last_checked_at = ?, recheck_misses = 0 WHERE id = ?",
+                (now, listing_id),
+            )
+
+    def record_recheck_miss(
+        self,
+        listing_id: int,
+        *,
+        at_ms: int | None = None,
+        gone_after: int = 2,
+    ) -> str:
+        """Record a 404/410 and mark the offer gone on the ``gone_after`` miss.
+
+        Two consecutive misses guard against one transient error hiding an
+        offer that is still live. Returns ``missing``, ``missed`` or ``gone``.
+        """
+        if gone_after < 1:
+            raise ValueError("gone_after must be positive")
+        now = _now_ms() if at_ms is None else at_ms
+        with self.conn:
+            row = self.conn.execute(
+                "SELECT id, status, recheck_misses, price_pln, rent_pln FROM listing WHERE id = ?",
+                (listing_id,),
+            ).fetchone()
+            if row is None:
+                return "missing"
+            misses = int(row["recheck_misses"] or 0) + 1
+            self.conn.execute(
+                "UPDATE listing SET last_checked_at = ?, recheck_misses = ? WHERE id = ?",
+                (now, misses, listing_id),
+            )
+            if (row["status"] or "active") != "gone" and misses >= gone_after:
+                self.conn.execute(
+                    "UPDATE listing SET status = 'gone', gone_at = ? WHERE id = ?",
+                    (now, listing_id),
+                )
+                self._record_event(
+                    listing_id=listing_id,
+                    kind="gone",
+                    observed_at=now,
+                    old_price_pln=row["price_pln"],
+                    old_rent_pln=row["rent_pln"],
+                )
+                return "gone"
+        return "missed"

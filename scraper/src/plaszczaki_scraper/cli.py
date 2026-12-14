@@ -12,6 +12,7 @@ import queue
 import signal
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -38,7 +39,7 @@ from plaszczaki_scraper.facts import extract_facts_database
 from plaszczaki_scraper.field_audit import audit_fields
 from plaszczaki_scraper.geocode import GeocodeStore, GeocodeWorker
 from plaszczaki_scraper.geodata import fetch_elevation, fetch_gtfs_stations, fetch_nature, fetch_poi
-from plaszczaki_scraper.http import FetchError, HttpClient, user_agent
+from plaszczaki_scraper.http import FetchError, HostDelayStore, HttpClient, user_agent
 from plaszczaki_scraper.llm import LLMConfigError, check_models, models_report
 from plaszczaki_scraper.llm_features import enrich_listings
 from plaszczaki_scraper.parcels import place_parcels, refresh_parcels, watch_plans
@@ -55,9 +56,11 @@ from plaszczaki_scraper.plans.enrich import (
 from plaszczaki_scraper.plans.eziudp import EziudpClient
 from plaszczaki_scraper.plans.sources import build_payload, collect_sources
 from plaszczaki_scraper.probe import probe_sources
+from plaszczaki_scraper.ratelimit import HostRateLimiter
 from plaszczaki_scraper.rcn.config import load_rcn_config
 from plaszczaki_scraper.rcn.importer import import_dataset, sync_datasets
 from plaszczaki_scraper.rcn.rcn_db import RcnDatabase
+from plaszczaki_scraper.recheck import recheck_source
 from plaszczaki_scraper.regions import RegionRegistry
 from plaszczaki_scraper.review import review_sources
 from plaszczaki_scraper.robots import default_cache_dir
@@ -398,6 +401,21 @@ def _parser() -> argparse.ArgumentParser:
     backfill.add_argument("--rps", type=float, help="override rehydration request rate")
     backfill.add_argument("--lock-file", help="override the scraper lock path")
 
+    recheck = subparsers.add_parser(
+        "recheck",
+        help="re-observe stored offers to track price and lifecycle changes",
+    )
+    recheck.add_argument("--source", help="only recheck one source id")
+    recheck.add_argument("--limit", type=int, default=50, help="offers per source")
+    recheck.add_argument(
+        "--stale-hours",
+        type=int,
+        default=None,
+        help="only offers not checked in this many hours (default: source setting)",
+    )
+    recheck.add_argument("--rps", type=float, help="override the request rate")
+    recheck.add_argument("--lock-file", help="override the scraper lock path")
+
     probe = subparsers.add_parser("probe", help="fetch one page per source and report structure")
     probe.add_argument("--source", help="comma-separated source ids from sources.json")
     probe.add_argument("--tier", type=int, help="probe one tier")
@@ -635,6 +653,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_field_audit(args)
         if args.command == "backfill-attributes":
             return _cmd_backfill_attributes(args)
+        if args.command == "recheck":
+            return _cmd_recheck(args)
         if args.command == "probe":
             return _cmd_probe(args)
         if args.command == "geocode":
@@ -891,6 +911,71 @@ def _cmd_backfill_attributes(args: argparse.Namespace) -> int:
     if rehydration is not None:
         report["rehydration"] = rehydration
     print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_recheck(args: argparse.Namespace) -> int:
+    catalog = load_sources_config()
+    if args.source is not None and args.source not in catalog.sources:
+        raise ConfigError(f"unknown source: {args.source}")
+    sources = [
+        source
+        for source in catalog.enabled_adapters()
+        if (args.source is None or source.id == args.source) and source.hydrate_details
+    ]
+    if not sources:
+        raise ConfigError("no recheckable sources selected")
+    if args.limit < 1:
+        raise ConfigError("--limit must be positive")
+    if args.stale_hours is not None and args.stale_hours < 1:
+        raise ConfigError("--stale-hours must be positive")
+
+    regions_config = load_regions_config()
+    registry = RegionRegistry(regions_config)
+    db = Database(default_database_path())
+    results: list[dict[str, Any]] = []
+    try:
+        db.verify_schema()
+        with file_lock(_lock_path(args.lock_file)) as acquired:
+            if not acquired:
+                print("another scraper run is already active; skipping", file=sys.stderr)
+                return 0
+            limiter = HostRateLimiter()
+            delay_store = HostDelayStore()
+            for source in sources:
+                client = HttpClient(
+                    rps=args.rps if args.rps is not None else source.rps,
+                    ua=source.user_agent or user_agent(),
+                    fetch_mode=source.fetch_mode,
+                    browser_headless=source.browser_headless,
+                    browser_solve_cloudflare=source.browser_solve_cloudflare,
+                    browser_wait_ms=source.browser_wait_ms,
+                    crawl_delay_mode=source.crawl_delay_mode,
+                    limiter=limiter,
+                    delay_store=delay_store,
+                )
+                try:
+                    adapter = build_adapter(source, regions=registry)
+                    now_ms = int(time.time() * 1000)
+                    stale_hours = (
+                        args.stale_hours if args.stale_hours is not None else source.recheck_hours
+                    )
+                    results.append(
+                        recheck_source(
+                            db,
+                            source,
+                            adapter,
+                            client,
+                            limit=args.limit,
+                            now_ms=now_ms,
+                            stale_before_ms=now_ms - stale_hours * 3600_000,
+                        ),
+                    )
+                finally:
+                    client.close()
+    finally:
+        db.close()
+    print(json.dumps({"sources": len(results), "results": results}, ensure_ascii=False, indent=2))
     return 0
 
 

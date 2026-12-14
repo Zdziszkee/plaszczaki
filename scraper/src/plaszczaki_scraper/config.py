@@ -51,6 +51,8 @@ ADAPTER_FIELDS = {
     "browser_wait_ms",
     "crawl_delay_mode",
     "user_agent",
+    "recheck_hours",
+    "recheck_limit",
 }
 
 
@@ -95,6 +97,11 @@ class SourceConfig:
     # Some sites reject the project's honest bot user agent with a 403 but
     # serve a normal browser agent; the override stays explicit per source.
     user_agent: str | None = None
+    # Existing offers are re-observed in a budgeted lane that shares the
+    # source's request pace: one pass per offer every ``recheck_hours``,
+    # at most ``recheck_limit`` offers per scheduled source cycle.
+    recheck_hours: int = 24
+    recheck_limit: int = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,6 +407,18 @@ def load_sources_config(path: Path | None = None) -> SourcesConfig:
             user_agent = raw.get("user_agent")
             if user_agent is not None and (not isinstance(user_agent, str) or not user_agent):
                 raise ConfigError(f"{context}.user_agent must be a non-empty string")
+
+            recheck_hours = raw.get("recheck_hours", 24)
+            if not isinstance(recheck_hours, int) or isinstance(recheck_hours, bool):
+                raise ConfigError(f"{context}.recheck_hours must be an integer")
+            if recheck_hours < 1:
+                raise ConfigError(f"{context}.recheck_hours must be positive")
+
+            recheck_limit = raw.get("recheck_limit", 50)
+            if not isinstance(recheck_limit, int) or isinstance(recheck_limit, bool):
+                raise ConfigError(f"{context}.recheck_limit must be an integer")
+            if recheck_limit < 1:
+                raise ConfigError(f"{context}.recheck_limit must be positive")
         else:
             if adapter_fields_present:
                 raise ConfigError(
@@ -419,6 +438,8 @@ def load_sources_config(path: Path | None = None) -> SourcesConfig:
             browser_wait_ms = 0
             crawl_delay_mode = "sleep"
             user_agent = None
+            recheck_hours = 24
+            recheck_limit = 50
 
         refresh_minutes = raw.get("refresh_minutes")
         if refresh_minutes is None:
@@ -477,6 +498,8 @@ def load_sources_config(path: Path | None = None) -> SourcesConfig:
             browser_wait_ms=browser_wait_ms,
             crawl_delay_mode=crawl_delay_mode,
             user_agent=user_agent,
+            recheck_hours=recheck_hours,
+            recheck_limit=recheck_limit,
         )
 
     return SourcesConfig(defaults_rps=float(defaults_rps), sources=sources)

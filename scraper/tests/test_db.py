@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -961,3 +961,257 @@ def test_update_listing_geo_keeps_canonical_key_by_default(tmp_path: Path) -> No
         row = db.conn.execute("SELECT canonical_key FROM listing").fetchone()
         assert row is not None
         assert row["canonical_key"] == before
+
+
+class _FakeResponse:
+    def __init__(
+        self,
+        status: int,
+        *,
+        html: str = "",
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.status = status
+        self.headers = headers or {}
+        self.html_content = html
+        self.body = html.encode("utf-8")
+        self.encoding = "utf-8"
+
+
+class _FakeClient:
+    def __init__(self, responses: list[_FakeResponse]) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict[str, Any]] = []
+
+    def get(
+        self,
+        url: str,
+        *,
+        check_robots: bool = True,
+        headers: dict[str, str] | None = None,
+    ) -> _FakeResponse:
+        del check_robots
+        self.calls.append({"url": url, "headers": headers})
+        return self.responses.pop(0)
+
+
+class _FakeDetailAdapter:
+    def __init__(self, price: int | None) -> None:
+        self.price = price
+        self.calls = 0
+
+    def parse_detail(self, html: str, summary: Listing) -> Listing:
+        del html
+        self.calls += 1
+        return replace(summary, price_pln=self.price)
+
+
+def _stored_listing_id(db: Database, external_id: str = "123") -> int:
+    row = db.conn.execute(
+        "SELECT id FROM listing WHERE external_id = ?",
+        (external_id,),
+    ).fetchone()
+    assert row is not None
+    return int(row["id"])
+
+
+def _listing_events(db: Database) -> list[tuple[str, int | None, int | None]]:
+    rows = db.conn.execute(
+        "SELECT kind, old_price_pln, new_price_pln FROM listing_event ORDER BY id",
+    ).fetchall()
+    return [(str(row["kind"]), row["old_price_pln"], row["new_price_pln"]) for row in rows]
+
+
+def test_price_events_record_direction(tmp_path: Path) -> None:
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="otodom",
+            label="Otodom",
+            homepage_url="https://www.otodom.pl",
+            adapter="otodom",
+        )
+        db.upsert_listing(_listing(price=500_000))
+        db.upsert_listing(_listing(price=480_000))
+        db.upsert_listing(_listing(price=520_000))
+
+        assert _listing_events(db) == [
+            ("appeared", None, 500_000),
+            ("price_down", 500_000, 480_000),
+            ("price_up", 480_000, 520_000),
+        ]
+        row = db.conn.execute("SELECT last_price_change_at FROM listing").fetchone()
+        assert row is not None
+        assert row["last_price_change_at"] is not None
+
+
+def test_recheck_miss_marks_gone_and_republish_recovers(tmp_path: Path) -> None:
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="otodom",
+            label="Otodom",
+            homepage_url="https://www.otodom.pl",
+            adapter="otodom",
+        )
+        db.upsert_listing(_listing(price=500_000))
+        listing_id = _stored_listing_id(db)
+
+        assert db.record_recheck_miss(listing_id, gone_after=2) == "missed"
+        row = db.conn.execute("SELECT status, gone_at FROM listing").fetchone()
+        assert row is not None
+        assert row["status"] == "active"
+        assert row["gone_at"] is None
+
+        assert db.record_recheck_miss(listing_id, gone_after=2) == "gone"
+        row = db.conn.execute("SELECT status, gone_at FROM listing").fetchone()
+        assert row is not None
+        assert row["status"] == "gone"
+        assert row["gone_at"] is not None
+
+        # Seeing the offer again revives it and journals the republication.
+        db.upsert_listing(_listing(price=450_000))
+        row = db.conn.execute("SELECT status, gone_at FROM listing").fetchone()
+        assert row is not None
+        assert row["status"] == "active"
+        assert row["gone_at"] is None
+        assert _listing_events(db) == [
+            ("appeared", None, 500_000),
+            ("gone", 500_000, None),
+            ("republished", 500_000, 450_000),
+        ]
+
+
+def test_recheck_candidates_are_due_active_and_oldest_first(tmp_path: Path) -> None:
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="otodom",
+            label="Otodom",
+            homepage_url="https://www.otodom.pl",
+            adapter="otodom",
+        )
+        for external_id in ("1", "2", "3"):
+            db.upsert_listing(_listing(external_id=external_id))
+        db.mark_listing_checked(_stored_listing_id(db, "1"), at_ms=1_000)
+        db.mark_listing_checked(_stored_listing_id(db, "2"), at_ms=500)
+        # Rows stored before the recheck columns existed have no timestamp.
+        db.conn.execute("UPDATE listing SET last_checked_at = NULL WHERE external_id = '3'")
+        db.conn.commit()
+
+        due = db.recheck_candidates("otodom", stale_before_ms=900, limit=10)
+        assert [row["external_id"] for row in due] == ["3", "2"]
+
+        gone_id = _stored_listing_id(db, "3")
+        db.record_recheck_miss(gone_id, gone_after=1)
+        due = db.recheck_candidates("otodom", stale_before_ms=900, limit=10)
+        assert [row["external_id"] for row in due] == ["2"]
+
+
+def test_recheck_source_updates_price_and_stores_etag(tmp_path: Path) -> None:
+    from plaszczaki_scraper.recheck import recheck_source
+
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="otodom",
+            label="Otodom",
+            homepage_url="https://www.otodom.pl",
+            adapter="otodom",
+        )
+        db.upsert_listing(_listing(price=500_000))
+        listing_id = _stored_listing_id(db)
+        db.mark_listing_checked(listing_id, at_ms=1)
+        db.set_checkpoint(
+            source_id="otodom",
+            query_key="recheck:123",
+            cursor=None,
+            etag='"abc"',
+        )
+
+        client = _FakeClient(
+            [_FakeResponse(200, html="<html/>", headers={"etag": '"def"'})],
+        )
+        adapter = _FakeDetailAdapter(price=480_000)
+        stats = recheck_source(
+            db,
+            _source(),
+            cast(Any, adapter),
+            cast(Any, client),
+            limit=10,
+            now_ms=10_000,
+            stale_before_ms=9_000,
+        )
+
+        assert stats["updated"] == 1
+        assert adapter.calls == 1
+        assert client.calls[0]["headers"] == {"If-None-Match": '"abc"'}
+        row = db.conn.execute("SELECT price_pln FROM listing").fetchone()
+        assert row is not None
+        assert row["price_pln"] == 480_000
+        checkpoint = db.get_checkpoint(source_id="otodom", query_key="recheck:123")
+        assert checkpoint is not None
+        assert checkpoint["etag"] == '"def"'
+        assert _listing_events(db) == [
+            ("appeared", None, 500_000),
+            ("price_down", 500_000, 480_000),
+        ]
+
+
+def test_recheck_source_304_skips_parse(tmp_path: Path) -> None:
+    from plaszczaki_scraper.recheck import recheck_source
+
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="otodom",
+            label="Otodom",
+            homepage_url="https://www.otodom.pl",
+            adapter="otodom",
+        )
+        db.upsert_listing(_listing(price=500_000))
+        db.mark_listing_checked(_stored_listing_id(db), at_ms=1)
+
+        client = _FakeClient([_FakeResponse(304)])
+        adapter = _FakeDetailAdapter(price=1)
+        stats = recheck_source(
+            db,
+            _source(),
+            cast(Any, adapter),
+            cast(Any, client),
+            limit=10,
+            now_ms=10_000,
+            stale_before_ms=9_000,
+        )
+
+        assert stats["not_modified"] == 1
+        assert adapter.calls == 0
+        row = db.conn.execute("SELECT price_pln FROM listing").fetchone()
+        assert row is not None
+        assert row["price_pln"] == 500_000
+
+
+def test_recheck_source_marks_gone_after_two_misses(tmp_path: Path) -> None:
+    from plaszczaki_scraper.recheck import recheck_source
+
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="otodom",
+            label="Otodom",
+            homepage_url="https://www.otodom.pl",
+            adapter="otodom",
+        )
+        db.upsert_listing(_listing(price=500_000))
+        db.mark_listing_checked(_stored_listing_id(db), at_ms=1)
+
+        for _ in range(2):
+            stats = recheck_source(
+                db,
+                _source(),
+                cast(Any, _FakeDetailAdapter(price=500_000)),
+                cast(Any, _FakeClient([_FakeResponse(404)])),
+                limit=10,
+                now_ms=10_000,
+                stale_before_ms=10_000,
+            )
+            assert stats["missing"] + stats["gone"] == 1
+
+        row = db.conn.execute("SELECT status FROM listing").fetchone()
+        assert row is not None
+        assert row["status"] == "gone"
+        assert [kind for kind, _, _ in _listing_events(db)] == ["appeared", "gone"]

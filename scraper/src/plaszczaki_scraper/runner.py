@@ -15,13 +15,20 @@ from typing import Any, Literal
 from plaszczaki_scraper.adapters.base import Adapter, ParseError, Query
 from plaszczaki_scraper.config import SourceConfig
 from plaszczaki_scraper.db import Database
-from plaszczaki_scraper.http import CrawlDeferred, FetchError, HttpBlocked, HttpClient, RobotsDenied
+from plaszczaki_scraper.http import (
+    CrawlDeferred,
+    FetchError,
+    HttpBlocked,
+    HttpClient,
+    RobotsDenied,
+    response_html,
+)
 from plaszczaki_scraper.models import Listing
 from plaszczaki_scraper.regions import RegionMatch, RegionRegistry
 
 logger = logging.getLogger(__name__)
 
-RunMode = Literal["discover", "run", "backfill", "incremental"]
+RunMode = Literal["discover", "run", "backfill", "incremental", "recheck"]
 RunStatus = Literal["ok", "partial", "failed", "blocked", "empty", "deferred", "interrupted"]
 DetailOutcome = Literal["ok", "failed", "blocked", "robots", "deferred", "removed", "out_of_scope"]
 
@@ -562,7 +569,7 @@ class Runner:
                 return
 
             try:
-                parsed = self.adapter.parse_search(_html(response), page_query)
+                parsed = self.adapter.parse_search(response_html(response), page_query)
             except ParseError as exc:
                 self.stats.parse_errors += 1
                 self.stats.search_parse_errors += 1
@@ -762,7 +769,7 @@ class Runner:
             )
 
         try:
-            detail = self.adapter.parse_detail(_html(response), summary)
+            detail = self.adapter.parse_detail(response_html(response), summary)
         except ParseError as exc:
             self.stats.parse_errors += 1
             logger.warning("detail parse failed for %s: %s", url, exc)
@@ -792,21 +799,3 @@ class Runner:
         if match.voivodeship not in self.options.regions:
             return None
         return match
-
-
-def _html(response: Any) -> str:
-    headers = getattr(response, "headers", {}) or {}
-    content_type = str(headers.get("content-type", "")).lower()
-    if "json" in content_type:
-        body = getattr(response, "body", b"")
-        if isinstance(body, bytes):
-            return body.decode(getattr(response, "encoding", None) or "utf-8", "replace")
-    html = getattr(response, "html_content", None)
-    if isinstance(html, str):
-        return html
-
-    body = getattr(response, "body", b"")
-    if isinstance(body, bytes):
-        encoding = getattr(response, "encoding", None) or "utf-8"
-        return body.decode(encoding, errors="replace")
-    return str(body)
