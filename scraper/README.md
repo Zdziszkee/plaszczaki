@@ -349,7 +349,13 @@ what the public registers say about it. The schema is owned by Drizzle; the
 columns live on `listing` (`parcel_*`) and the full payload in `parcel_facts`.
 
 - **ULDK** (`GetParcelByXY`) turns the listing's WGS84 point into a parcel id,
-  obręb and gmina. No API key is required.
+  obręb and gmina. No API key is required. Parcel references found in the
+  title, description or address (tolerant parsing: `446/3`, `dziala 1034`, bare
+  `591/27`, plus optional LLM-extracted numbers and obręb) are validated with
+  `GetParcelByIdOrNr` and win over an id derived from a coarse point.
+  `parcels points` moves plot listings to the exact EGiB parcel centroid; the
+  `postprocess` timer runs it before parcel refresh with a bounded budget, and
+  moved listings are cleared and re-queued at their new point.
 - **EGiB WFS** (`KLASOUZYTKI_EGIB`) gives the land-use class; when a powiat does
   not publish it, **KIEG WFS `GetFeatureInfo`** supplies `Oznaczenie użytku` or
   the classification contour. Missing data is stored as `unknown`, never guessed.
@@ -384,13 +390,15 @@ copied to every sibling. Independent points are fetched concurrently
 plan registry stays at 1.2 requests/s and the parcel registers at 3 requests/s.
 MPZP and POG are read from one `plansGroup: "ALL"` response per parcel.
 
-`postprocess` runs both loops with a bounded budget, so the systemd timer picks
-up new plans automatically. Use `parcels status` to inspect queue depth and
-coverage by land category and plan status.
+`postprocess` runs both loops (and `parcels points`) with a bounded budget, so
+the systemd timer picks up new plans and exact parcel points automatically. Use
+`parcels status` to inspect queue depth and coverage by land category and plan
+status.
 
-`llm enrich` extracts objective facts and missing canonical attributes from
-public descriptions with any approved OpenCode Go `-free` model and caches them
-in `llm_job`. Facts land in `extra.extracted_facts`; attributes validated against
+`llm enrich` extracts objective facts (including cadastral parcel numbers and
+obręb names when stated) and missing canonical attributes from public
+descriptions with any approved OpenCode Go `-free` model and caches them in
+`llm_job`. Facts land in `extra.extracted_facts`; attributes validated against
 the deterministic maps land in `extra.extracted_attributes` and only fill
 columns the sources left empty. Each attempt is marked with the prompt version,
 so a row is not reprocessed until `PROMPT_VERSION` changes.

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import queue
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
+from typing import Any, Protocol
 
 from plaszczaki_scraper.parcels.client import ParcelClient, ParcelFetchError
 from plaszczaki_scraper.parcels.codes import (
@@ -20,9 +21,11 @@ from plaszczaki_scraper.parcels.codes import (
 from plaszczaki_scraper.parcels.config import ParcelConfig
 from plaszczaki_scraper.parcels.egib import (
     LandObservation,
+    ParcelReference,
     lookup_parcel_point,
     lookup_parcel_point_by_number,
-    parcel_number_from_title,
+    normalize_parcel_number,
+    parcel_references,
     resolve_land_use,
 )
 from plaszczaki_scraper.parcels.plans import (
@@ -33,13 +36,137 @@ from plaszczaki_scraper.parcels.plans import (
     lookup_plans,
 )
 from plaszczaki_scraper.parcels.store import ParcelStore
-from plaszczaki_scraper.parcels.uldk import lookup_parcel
+from plaszczaki_scraper.parcels.uldk import ParcelIdentity, lookup_parcel, lookup_parcels_by_number
 
 logger = logging.getLogger(__name__)
 
 PARCELS_VERSION = "parcels-v1"
 PARCEL_POINT_SOURCE = "egib_parcel"
 _EPOCH = date(1970, 1, 1)
+
+
+def _row_value(row: Any, key: str) -> Any:
+    try:
+        return row[key]
+    except KeyError, IndexError, TypeError:
+        return None
+
+
+def _reference_from_row(row: Any) -> ParcelReference:
+    extracted: dict[str, Any] | None = None
+    raw_extra = _row_value(row, "extra")
+    if raw_extra:
+        try:
+            extra = json.loads(raw_extra) if isinstance(raw_extra, str) else raw_extra
+        except TypeError, ValueError:
+            extra = None
+        if isinstance(extra, dict) and isinstance(extra.get("extracted_facts"), dict):
+            extracted = extra["extracted_facts"]
+    return parcel_references(
+        _row_value(row, "title"),
+        _row_value(row, "description"),
+        _row_value(row, "address_text"),
+        extracted_facts=extracted,
+    )
+
+
+def _distance_sq(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    return (lat1 - lat2) ** 2 + ((lng1 - lng2) * 0.7) ** 2
+
+
+def _pick_nearest(
+    client: ParcelClient,
+    config: ParcelConfig,
+    candidates: list[ParcelIdentity],
+    lat: float | None,
+    lng: float | None,
+) -> ParcelIdentity | None:
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+    if lat is None or lng is None:
+        return None
+    best: ParcelIdentity | None = None
+    best_distance: float | None = None
+    for candidate in candidates[:8]:
+        try:
+            point = lookup_parcel_point(client, config, candidate.parcel_id)
+        except Exception:
+            logger.debug("WFS point lookup failed for %s", candidate.parcel_id, exc_info=True)
+            continue
+        if point is None:
+            continue
+        distance = _distance_sq(lat, lng, point[0], point[1])
+        if best_distance is None or distance < best_distance:
+            best, best_distance = candidate, distance
+    return best
+
+
+def _resolve_text_parcels(
+    client: ParcelClient,
+    config: ParcelConfig,
+    reference: ParcelReference,
+    identity: ParcelIdentity | None,
+    lat: float | None,
+    lng: float | None,
+    city_hint: str | None = None,
+) -> list[ParcelIdentity]:
+    """Validate text parcel numbers against ULDK for the named/point obręb."""
+    if not reference.numbers:
+        return []
+    regions: list[str] = []
+    for variant in reference.obreb_variants:
+        if variant and variant not in regions:
+            regions.append(variant)
+    if identity is not None and identity.region and identity.region not in regions:
+        regions.append(identity.region)
+    if city_hint and city_hint not in regions:
+        regions.append(city_hint)
+    if not regions:
+        return []
+
+    resolved: list[ParcelIdentity] = []
+    seen_numbers: set[str] = set()
+    for region in regions:
+        for number in reference.numbers:
+            wanted = normalize_parcel_number(number)
+            if wanted in seen_numbers:
+                continue
+            rows = lookup_parcels_by_number(client, config, region, number)
+            rows = [
+                row
+                for row in rows
+                if row.parcel_number and normalize_parcel_number(row.parcel_number) == wanted
+            ]
+            if identity is not None and identity.teryt and len(rows) > 1:
+                same_gmina = [row for row in rows if row.parcel_id.startswith(identity.teryt)]
+                rows = same_gmina
+            chosen = _pick_nearest(client, config, rows, lat, lng)
+            if chosen is not None:
+                resolved.append(chosen)
+                seen_numbers.add(wanted)
+        if resolved:
+            # The most specific obręb name that resolved anything wins.
+            break
+    return resolved
+
+
+def _stored_id_allowed(parcel_id: str, reference: ParcelReference) -> bool:
+    if not reference.numbers:
+        return True
+    stored = normalize_parcel_number(parcel_id.rsplit(".", 1)[-1])
+    return any(normalize_parcel_number(number) == stored for number in reference.numbers)
+
+
+class _ScheduleStore(Protocol):
+    def schedule(
+        self,
+        listing_id: int,
+        due_at: int,
+        *,
+        force_plans: bool = False,
+    ) -> None: ...
 
 
 def place_parcels(
@@ -49,56 +176,102 @@ def place_parcels(
     *,
     limit: int | None = None,
     dry_run: bool = False,
+    store: _ScheduleStore | None = None,
 ) -> dict[str, Any]:
     """Move plot listings from a coarse point to their exact parcel centroid.
 
-    A stored parcel id is authoritative; otherwise the number in a
-    ``Działka nr N`` title is resolved inside the obręb that contains the
-    listing's current point. Only unambiguous parcels are used.
+    Parcel references in the title/description/address (validated against
+    ULDK, with or without keywords like ``działka``) win over a stored parcel
+    id derived from a coarse point. The stored id is only trusted when the
+    text names no parcel or names the same number. After moving, stale parcel
+    facts are cleared and the listing is re-queued at the exact point so the
+    land-use and plan profile is recomputed for the right parcel.
     """
     rows = db.parcel_point_candidates(limit or config.per_run)
+    now = _ms_now()
     report: dict[str, Any] = {
         "candidates": len(rows),
         "placed": 0,
         "skipped": 0,
         "failed": 0,
+        "from_text": 0,
+        "from_id": 0,
         "dry_run": dry_run,
         "errors": {},
     }
     for row in rows:
+        listing_id = int(row["id"])
+        lat = float(row["lat"]) if row["lat"] is not None else None
+        lng = float(row["lng"]) if row["lng"] is not None else None
         parcel_id = str(row["parcel_id"] or "").strip() or None
+        reference = _reference_from_row(row)
         try:
-            point = lookup_parcel_point(client, config, parcel_id) if parcel_id else None
-            if point is None and row["lat"] is not None and row["lng"] is not None:
-                number = parcel_number_from_title(row["title"])
-                if number:
-                    point = lookup_parcel_point_by_number(
-                        client,
-                        config,
-                        float(row["lat"]),
-                        float(row["lng"]),
-                        number,
+            identity = (
+                lookup_parcel(client, config, lat, lng)
+                if (reference.numbers or reference.obreb) and lat is not None and lng is not None
+                else None
+            )
+            point: tuple[float, float] | None = None
+            origin = "text"
+            matched = _resolve_text_parcels(
+                client,
+                config,
+                reference,
+                identity,
+                lat,
+                lng,
+                city_hint=str(_row_value(row, "city") or "").strip() or None,
+            )
+            if matched:
+                points: list[tuple[float, float]] = []
+                for item in matched:
+                    found = lookup_parcel_point(client, config, item.parcel_id)
+                    if found is not None:
+                        points.append(found)
+                if points:
+                    point = (
+                        sum(item[0] for item in points) / len(points),
+                        sum(item[1] for item in points) / len(points),
                     )
+            if point is None and parcel_id and _stored_id_allowed(parcel_id, reference):
+                point = lookup_parcel_point(client, config, parcel_id)
+                origin = "id"
+            if point is None and reference.numbers and lat is not None and lng is not None:
+                for number in reference.numbers[:2]:
+                    point = lookup_parcel_point_by_number(client, config, lat, lng, number)
+                    if point is not None:
+                        origin = "text"
+                        break
         except Exception as exc:
             report["failed"] += 1
             report["errors"][type(exc).__name__] = str(exc)[:200]
-            logger.warning("parcel point lookup failed for listing %s", row["id"], exc_info=True)
+            logger.warning("parcel point lookup failed for listing %s", listing_id, exc_info=True)
             continue
 
         if point is None:
             report["skipped"] += 1
             continue
-
-        report["placed"] += 1
         if dry_run:
+            report["placed"] += 1
+            report["from_text" if origin == "text" else "from_id"] += 1
             continue
-        db.update_listing_geo(
-            source_id=str(row["source_id"]),
-            external_id=str(row["external_id"]),
-            lat=point[0],
-            lng=point[1],
-            geo_source=PARCEL_POINT_SOURCE,
-        )
+        try:
+            db.update_listing_geo(
+                source_id=str(row["source_id"]),
+                external_id=str(row["external_id"]),
+                lat=point[0],
+                lng=point[1],
+                geo_source=PARCEL_POINT_SOURCE,
+            )
+            if store is not None:
+                store.schedule(listing_id, now, force_plans=True)
+        except Exception as exc:
+            report["failed"] += 1
+            report["errors"][type(exc).__name__] = str(exc)[:200]
+            logger.warning("parcel point update failed for listing %s", listing_id, exc_info=True)
+            continue
+        report["placed"] += 1
+        report["from_text" if origin == "text" else "from_id"] += 1
     return report
 
 

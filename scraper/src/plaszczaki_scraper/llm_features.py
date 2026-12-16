@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from typing import Any
 
@@ -28,7 +29,8 @@ from plaszczaki_scraper.llm import (
     free_models,
 )
 
-PROMPT_VERSION = "facts-v2"
+PROMPT_VERSION = "facts-v3"
+_PARCEL_NUMBER = re.compile(r"\d{1,4}(?:/\d{1,4})?")
 
 FEATURE_SYSTEM_PROMPT = """You extract objective facts from a public Polish real-estate listing.
 Return exactly one JSON object and nothing else. Use true only when explicitly
@@ -39,6 +41,10 @@ when unknown. Never guess. Schema:
   "new_windows": true|false|null,
   "charm": true|false|null,
   "building_plot": true|false|null,
+  "parcel": {
+    "numbers": ["446/3"],
+    "obreb": "Siersza"|null
+  },
   "evidence": ["short Polish quote 1", "short Polish quote 2"],
   "attributes": {
     "condition": "to_finish|to_renovate|to_refresh|move_in_ready|shell_closed|shell_open|developer|very_good|good|high_standard|very_high_standard"|null,
@@ -69,7 +75,14 @@ realistic right to build, not an agricultural/forest/recreational plot. Evidence
 quotes must come from the text.
 For attributes use only values explicitly stated in the text. Never infer
 building type, heating or amenities from the price, location or marketing tone.
-Use null when the text does not state the attribute."""
+Use null when the text does not state the attribute.
+For parcel, extract cadastral parcel numbers (e.g. "446/3", "1034") and the
+obręb name (e.g. "Siersza") whenever the text refers to them, even if the
+words "działka", "działki" or "nr" are absent (e.g. "dziala 1034", bare
+"591/27"). List every parcel number explicitly tied to the offered land,
+including multiple parcels. Never include shares (udział 1/2), areas, prices,
+dates, case numbers, street numbers or phone numbers. Use an empty numbers
+list and null obręb when none is stated."""
 
 
 def _now_ms() -> int:
@@ -164,11 +177,28 @@ def _save_job(
         )
 
 
+def _validate_parcel(value: Any) -> dict[str, Any]:
+    numbers: list[str] = []
+    obreb: str | None = None
+    if isinstance(value, dict):
+        raw_numbers = value.get("numbers")
+        if isinstance(raw_numbers, list):
+            for item in raw_numbers[:6]:
+                text = "".join(str(item or "").split())
+                if _PARCEL_NUMBER.fullmatch(text) and text not in numbers:
+                    numbers.append(text)
+        raw_obreb = value.get("obreb")
+        if isinstance(raw_obreb, str) and raw_obreb.strip():
+            obreb = raw_obreb.strip()[:100]
+    return {"numbers": numbers, "obreb": obreb}
+
+
 def _validate_features(payload: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key in ("insulation", "new_windows", "charm", "building_plot"):
         value = payload.get(key)
         result[key] = value if isinstance(value, bool) else None
+    result["parcel"] = _validate_parcel(payload.get("parcel"))
     evidence = payload.get("evidence")
     result["evidence"] = (
         [str(item)[:240] for item in evidence[:6]] if isinstance(evidence, list) else []
@@ -250,6 +280,10 @@ def enrich_listings(
           AND length(coalesce(description, '')) >= 80
           AND (
             coalesce(json_extract(extra, '$.extracted_facts'), '') = ''
+            OR (
+              property_type = 'plot'
+              AND json_extract(extra, '$.extracted_facts.parcel') IS NULL
+            )
             OR (
               property_type IN ('flat', 'house', 'commercial')
               AND coalesce(json_extract(extra, '$.attribute_extraction.version'), '') != ?

@@ -1776,7 +1776,21 @@ class Database:
                 """
                 UPDATE listing
                 SET lat = ?, lng = ?, geo_source = ?,
-                    canonical_key = coalesce(?, canonical_key), listing_facts_at = NULL
+                    canonical_key = coalesce(?, canonical_key),
+                    listing_facts_at = NULL,
+                    parcel_id = NULL,
+                    parcel_region = NULL,
+                    parcel_land_use = NULL,
+                    parcel_land_category = NULL,
+                    parcel_mpzp_status = NULL,
+                    parcel_mpzp_ref = NULL,
+                    parcel_mpzp_changed_at = NULL,
+                    parcel_pog_status = NULL,
+                    parcel_pog_ref = NULL,
+                    parcel_pog_changed_at = NULL,
+                    parcel_checked_at = NULL,
+                    parcel_source_updated_at = NULL,
+                    parcel_facts = NULL
                 WHERE source_id = ? AND external_id = ?
                 """,
                 (lat, lng, geo_source, canonical_key, source_id, external_id),
@@ -2504,28 +2518,27 @@ class Database:
     def parcel_point_candidates(self, limit: int) -> list[sqlite3.Row]:
         """Plot listings whose point may still be refined to their parcel.
 
-        A parcel id is authoritative; otherwise the parcel number from the
-        title can be resolved once the listing has any point to locate the
-        obręb. Points from the source, or already placed by the parcel, are
-        left alone.
+        Any plot listing with a point or a stored parcel id can be a
+        candidate: the parcel reference may be anywhere in the title,
+        description, address text or LLM-extracted facts, not only after the
+        word "działka". Points from the source, or already placed by the
+        parcel, are left alone. Oldest-checked listings come first so one
+        unplaceable listing cannot starve the rest.
         """
         if limit <= 0:
             return []
         return self.conn.execute(
             """
-            SELECT id, source_id, external_id, title, parcel_id, lat, lng, geo_source
+            SELECT id, source_id, external_id, title, description, address_text,
+                   city, extra, parcel_id, lat, lng, geo_source, parcel_checked_at
             FROM listing
             WHERE (property_type = 'plot' OR lower(coalesce(title, '')) LIKE '%działka nr %')
-              AND (
-                (parcel_id IS NOT NULL AND parcel_id != '')
-                OR lower(coalesce(title, '')) LIKE '%działka nr %'
-              )
               AND (geo_source IS NULL OR geo_source NOT IN ('source', 'egib_parcel'))
               AND (
                 (parcel_id IS NOT NULL AND parcel_id != '')
                 OR (lat IS NOT NULL AND lng IS NOT NULL)
               )
-            ORDER BY id
+            ORDER BY coalesce(parcel_checked_at, 0) ASC, id ASC
             LIMIT ?
             """,
             (limit,),

@@ -37,6 +37,24 @@ def point_to_2180(lat: float, lng: float) -> tuple[float, float]:
     return _TO_2180.transform(lng, lat)
 
 
+def _identity_from_line(line: str) -> ParcelIdentity | None:
+    values = [value.strip() for value in line.split("|")]
+    values += [""] * (len(_RESULT_FIELDS) - len(values))
+    record = dict(zip(_RESULT_FIELDS, values, strict=False))
+    parcel_id = record["id"]
+    if not parcel_id:
+        return None
+    return ParcelIdentity(
+        parcel_id=parcel_id,
+        parcel_number=record["parcel"] or None,
+        region=record["region"] or None,
+        commune=record["commune"] or None,
+        county=record["county"] or None,
+        voivodeship=record["voivodeship"] or None,
+        datasource=record["datasource"] or None,
+    )
+
+
 def lookup_parcel(
     client: ParcelClient,
     config: ParcelConfig,
@@ -61,18 +79,45 @@ def lookup_parcel(
         return None
     if len(lines) < 2:
         raise ParcelFetchError("ULDK returned a status without a result line")
-    values = [value.strip() for value in lines[1].split("|")]
-    values += [""] * (len(_RESULT_FIELDS) - len(values))
-    record = dict(zip(_RESULT_FIELDS, values, strict=False))
-    parcel_id = record["id"]
-    if not parcel_id:
-        return None
-    return ParcelIdentity(
-        parcel_id=parcel_id,
-        parcel_number=record["parcel"] or None,
-        region=record["region"] or None,
-        commune=record["commune"] or None,
-        county=record["county"] or None,
-        voivodeship=record["voivodeship"] or None,
-        datasource=record["datasource"] or None,
+    return _identity_from_line(lines[1])
+
+
+def lookup_parcels_by_number(
+    client: ParcelClient,
+    config: ParcelConfig,
+    region: str,
+    number: str,
+) -> list[ParcelIdentity]:
+    """Resolve ``obręb name + parcel number`` to every matching parcel.
+
+    ULDK answers with the number of parcels on the first line and one
+    ``|``-separated parcel per following line. The same obręb name exists in
+    many gminas, so callers must disambiguate the rows (gmina, distance).
+    """
+    name = " ".join(region.split())
+    if not name or not number:
+        return []
+    payload = client.get_text(
+        config.uldk_url,
+        params={
+            "request": "GetParcelByIdOrNr",
+            "id": f"{name} {number}",
+            "result": ",".join(_RESULT_FIELDS),
+        },
     )
+    lines = [line for line in payload.splitlines() if line.strip()]
+    if not lines:
+        return []
+    header = lines[0].lstrip("\ufeff").strip()
+    if not header.isdigit():
+        # ULDK reports errors as a negative status with a message.
+        return []
+    count = int(header)
+    if count <= 0:
+        return []
+    identities = [
+        identity
+        for identity in (_identity_from_line(line) for line in lines[1 : 1 + count])
+        if identity is not None
+    ]
+    return identities

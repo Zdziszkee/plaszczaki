@@ -20,10 +20,11 @@ from plaszczaki_scraper.parcels.egib import (
     lookup_parcel_point,
     lookup_parcel_point_by_number,
     parcel_number_from_title,
+    parcel_references,
     resolve_land_use,
 )
 from plaszczaki_scraper.parcels.enrich import place_parcels
-from plaszczaki_scraper.parcels.uldk import point_to_2180
+from plaszczaki_scraper.parcels.uldk import lookup_parcels_by_number, point_to_2180
 
 FIXTURES = Path(__file__).parent / "fixtures" / "egib"
 PARCEL_ID = "120604_2.0003.227/1"
@@ -281,6 +282,78 @@ def test_parcel_number_from_title() -> None:
     assert parcel_number_from_title(None) is None
 
 
+def test_parcel_references_are_tolerant_of_wording() -> None:
+    assert parcel_references("Sprzedam grunt, dziala 1034").numbers == ("1034",)
+    assert parcel_references("Numer geodezyjny 591/27 w Sierszy").numbers == ("591/27",)
+    assert parcel_references("Działka nr 446/3").numbers == ("446/3",)
+    assert parcel_references("Same 591/27 bez słowa kluczowego").numbers == ("591/27",)
+
+
+def test_parcel_references_extract_obreb() -> None:
+    reference = parcel_references("Działka nr 446/3, obręb Siersza")
+    assert reference.numbers == ("446/3",)
+    assert reference.obreb == "Siersza"
+    assert reference.obreb_variants == ("Siersza",)
+
+    reverse = parcel_references("Siersza (obręb ewidencyjny), 446/3")
+    assert reverse.obreb == "Siersza"
+
+    multiword = parcel_references("obręb Stara Wieś, działka 12")
+    assert multiword.obreb == "Stara Wieś"
+    assert multiword.obreb_variants == ("Stara Wieś", "Stara")
+
+
+def test_parcel_references_ignore_shares_units_prices_and_dates() -> None:
+    assert parcel_references("udział 2/3 w nieruchomości, działka nr 12").numbers == ("12",)
+    assert parcel_references("cena 1034 zł, powierzchnia 0,1444 ha, działka 591/27").numbers == (
+        "591/27",
+    )
+    assert parcel_references("licytacja 12.03.2024 r., działka 1034").numbers == ("1034",)
+    assert parcel_references("Lokal mieszkalny nr 14").numbers == ()
+    assert parcel_references("2 500 000 zł, 1034 m2, udział 1/2").numbers == ()
+
+
+def test_parcel_references_merge_llm_extraction() -> None:
+    reference = parcel_references(
+        "Nieruchomość w Trzebini",
+        extracted_facts={"parcel": {"numbers": ["446/3"], "obreb": "Siersza"}},
+    )
+    assert reference.numbers == ("446/3",)
+    assert reference.obreb == "Siersza"
+
+    fallback = parcel_references(
+        "tekst bez numeru",
+        extracted_facts={"parcel": {"numbers": ["dz. 446/3", "591/27"], "obreb": ""}},
+    )
+    assert fallback.numbers == ("591/27",)
+
+
+def test_lookup_parcels_by_number_parses_multiple_rows() -> None:
+    payload = (
+        "2\n"
+        "021302_2.0005.12|12|Dąbrowa|Krośnice|powiat milicki|dolnośląskie|egib\n"
+        "120305_4.0012.12|12|Dąbrowa|Trzebinia|powiat chrzanowski|małopolskie|egib\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "uldk.test":
+            assert request.url.params["request"] == "GetParcelByIdOrNr"
+            assert request.url.params["id"] == "Dąbrowa 12"
+            return httpx.Response(200, text=payload)
+        return httpx.Response(404)
+
+    with parcel_client(handler) as client:
+        rows = lookup_parcels_by_number(client, build_config(), "Dąbrowa", "12")
+
+    assert [row.parcel_id for row in rows] == [
+        "021302_2.0005.12",
+        "120305_4.0012.12",
+    ]
+
+    with parcel_client(lambda request: httpx.Response(200, text="0\n")) as client:
+        assert lookup_parcels_by_number(client, build_config(), "Dąbrowa", "12") == []
+
+
 def test_lookup_parcel_point_uses_the_polygon_centroid() -> None:
     lat, lng = KRZCZONOW
     x, y = point_to_2180(lat, lng)
@@ -337,32 +410,356 @@ class _PointDb:
         return True
 
 
+class _Store:
+    def __init__(self) -> None:
+        self.scheduled: list[dict] = []
+
+    def schedule(self, listing_id: int, due_at: int, *, force_plans: bool = False) -> None:
+        self.scheduled.append(
+            {"listing_id": listing_id, "due_at": due_at, "force_plans": force_plans}
+        )
+
+
+def _uldk_row(
+    parcel_id: str,
+    number: str,
+    region: str,
+    commune: str,
+    county: str = "powiat chrzanowski",
+    voivodeship: str = "małopolskie",
+) -> str:
+    return f"{parcel_id}|{number}|{region}|{commune}|{county}|{voivodeship}|egib"
+
+
 def test_place_parcels_updates_the_listing_point() -> None:
     lat, lng = KRZCZONOW
     x, y = point_to_2180(lat, lng)
     wfs = {
         "type": "FeatureCollection",
-        "features": [{"type": "Feature", "properties": {}, "geometry": _square(x, y)}],
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"ID_DZIALKI": PARCEL_ID, "NUMER_DZIALKI": "227/1"},
+                "geometry": _square(x, y),
+            }
+        ],
     }
+    uldk_row = _uldk_row(
+        PARCEL_ID,
+        "227/1",
+        "Jerzmanowice",
+        "Jerzmanowice-Przeginia",
+        county="powiat krakowski",
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "uldk.test":
+            param = request.url.params.get("request")
+            if param == "GetParcelByXY":
+                return httpx.Response(200, text=f"0\n{uldk_row}")
+            if param == "GetParcelByIdOrNr":
+                return httpx.Response(200, text=f"1\n{uldk_row}")
+        if request.url.host == "egib.test":
+            return httpx.Response(200, json=wfs)
+        return httpx.Response(404)
+
     db = _PointDb(
         [
             {
                 "id": 1,
                 "source_id": "komornik",
                 "external_id": "96062",
-                "title": "Działka nr 90",
+                "title": "Działka nr 227/1",
+                "description": "Sprzedaż nieruchomości, obręb Jerzmanowice",
                 "parcel_id": PARCEL_ID,
                 "lat": 50.0,
                 "lng": 20.0,
-                "geo_source": "geocoded_address",
+                "geo_source": "nominatim",
             }
         ]
     )
-    with parcel_client(route(wfs_json=wfs)) as client:
-        report = place_parcels(db, client, build_config(), limit=10)
+    store = _Store()
+    with parcel_client(handler) as client:
+        report = place_parcels(db, client, build_config(), limit=10, store=store)
 
     assert report["placed"] == 1
+    assert report["from_text"] == 1
     assert db.updated[0]["source_id"] == "komornik"
     assert db.updated[0]["external_id"] == "96062"
     assert db.updated[0]["lat"] == pytest.approx(lat, abs=1e-6)
+    assert db.updated[0]["lng"] == pytest.approx(lng, abs=1e-6)
     assert db.updated[0]["geo_source"] == "egib_parcel"
+    assert store.scheduled == [
+        {"listing_id": 1, "due_at": store.scheduled[0]["due_at"], "force_plans": True}
+    ]
+
+
+def test_place_parcels_prefers_text_parcel_over_coarse_xy_parcel() -> None:
+    """The reported bug: Trzebinia point + conflict, text says Siersza 446/3."""
+    lat, lng = KRZCZONOW
+    x, y = point_to_2180(lat, lng)
+    coarse_id = "120305_4.0012.999/1"
+    target_id = "120305_4.0012.446/3"
+    other_gmina_id = "021302_2.0005.446/3"
+    uldk_queries: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "uldk.test":
+            param = request.url.params.get("request")
+            if param == "GetParcelByXY":
+                return httpx.Response(
+                    200, text=f"0\n{_uldk_row(coarse_id, '999', 'Trzebinia', 'Trzebinia')}"
+                )
+            if param == "GetParcelByIdOrNr":
+                uldk_queries.append(request.url.params["id"])
+                return httpx.Response(
+                    200,
+                    text=(
+                        "2\n"
+                        + _uldk_row(
+                            other_gmina_id,
+                            "446/3",
+                            "Siersza",
+                            "Krośnice",
+                            county="powiat milicki",
+                            voivodeship="dolnośląskie",
+                        )
+                        + "\n"
+                        + _uldk_row(target_id, "446/3", "Siersza", "Trzebinia")
+                    ),
+                )
+        if request.url.host == "egib.test":
+            if target_id in request.url.params.get("FILTER", ""):
+                return httpx.Response(
+                    200,
+                    json={
+                        "type": "FeatureCollection",
+                        "features": [_feature("446/3", x, y)],
+                    },
+                )
+            return httpx.Response(200, json={"type": "FeatureCollection", "features": []})
+        return httpx.Response(404)
+
+    db = _PointDb(
+        [
+            {
+                "id": 7,
+                "source_id": "komornik",
+                "external_id": "96062",
+                "title": "Nieruchomość gruntowa Trzebinia",
+                "description": "Sprzedam działkę nr 446/3, obręb Siersza, gmina Trzebinia",
+                "parcel_id": coarse_id,
+                "lat": 50.0,
+                "lng": 20.0,
+                "geo_source": "nominatim",
+            }
+        ]
+    )
+    store = _Store()
+    with parcel_client(handler) as client:
+        report = place_parcels(db, client, build_config(), limit=10, store=store)
+
+    assert report["placed"] == 1
+    assert report["from_text"] == 1
+    assert uldk_queries == ["Siersza 446/3"]
+    assert db.updated[0]["lat"] == pytest.approx(lat, abs=1e-6)
+    assert db.updated[0]["lng"] == pytest.approx(lng, abs=1e-6)
+    assert db.updated[0]["geo_source"] == "egib_parcel"
+    assert store.scheduled[0]["listing_id"] == 7
+    assert store.scheduled[0]["force_plans"] is True
+
+
+def test_place_parcels_does_not_trust_a_conflicting_stored_id() -> None:
+    coarse_id = "120305_4.0012.999/1"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "uldk.test":
+            param = request.url.params.get("request")
+            if param == "GetParcelByXY":
+                return httpx.Response(
+                    200, text=f"0\n{_uldk_row(coarse_id, '999', 'Trzebinia', 'Trzebinia')}"
+                )
+            if param == "GetParcelByIdOrNr":
+                return httpx.Response(200, text="0\n")
+        if request.url.host == "egib.test":
+            return httpx.Response(200, json={"type": "FeatureCollection", "features": []})
+        return httpx.Response(404)
+
+    db = _PointDb(
+        [
+            {
+                "id": 8,
+                "source_id": "komornik",
+                "external_id": "96063",
+                "title": "Nieruchomość gruntowa",
+                "description": "działka 446/3, obręb Siersza",
+                "parcel_id": coarse_id,
+                "lat": 50.0,
+                "lng": 20.0,
+                "geo_source": "nominatim",
+            }
+        ]
+    )
+    store = _Store()
+    with parcel_client(handler) as client:
+        report = place_parcels(db, client, build_config(), limit=10, store=store)
+
+    assert report["placed"] == 0
+    assert report["skipped"] == 1
+    assert db.updated == []
+    assert store.scheduled == []
+
+
+def test_place_parcels_uses_llm_parcel_when_text_is_vague() -> None:
+    lat, lng = KRZCZONOW
+    x, y = point_to_2180(lat, lng)
+    target_id = "120305_4.0012.446/3"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "uldk.test":
+            param = request.url.params.get("request")
+            if param == "GetParcelByXY":
+                return httpx.Response(
+                    200,
+                    text=(
+                        "0\n" + _uldk_row("120305_4.0012.999/1", "999", "Trzebinia", "Trzebinia")
+                    ),
+                )
+            if param == "GetParcelByIdOrNr":
+                assert request.url.params["id"] == "Siersza 446/3"
+                return httpx.Response(
+                    200,
+                    text="1\n" + _uldk_row(target_id, "446/3", "Siersza", "Trzebinia"),
+                )
+        if request.url.host == "egib.test" and target_id in request.url.params.get("FILTER", ""):
+            return httpx.Response(
+                200,
+                json={
+                    "type": "FeatureCollection",
+                    "features": [_feature("446/3", x, y)],
+                },
+            )
+        return httpx.Response(200, json={"type": "FeatureCollection", "features": []})
+
+    db = _PointDb(
+        [
+            {
+                "id": 9,
+                "source_id": "komornik",
+                "external_id": "96064",
+                "title": "Grunt pod zabudowę",
+                "description": "Atrakcyjna nieruchomość w dobrej lokalizacji.",
+                "extra": json.dumps(
+                    {"extracted_facts": {"parcel": {"numbers": ["446/3"], "obreb": "Siersza"}}}
+                ),
+                "parcel_id": None,
+                "lat": 50.0,
+                "lng": 20.0,
+                "geo_source": "nominatim",
+            }
+        ]
+    )
+    store = _Store()
+    with parcel_client(handler) as client:
+        report = place_parcels(db, client, build_config(), limit=10, store=store)
+
+    assert report["placed"] == 1
+    assert report["from_text"] == 1
+    assert db.updated[0]["lat"] == pytest.approx(lat, abs=1e-6)
+
+
+def test_place_parcels_bare_number_uses_city_as_obreb_fallback() -> None:
+    lat, lng = KRZCZONOW
+    x, y = point_to_2180(lat, lng)
+    target_id = "120305_4.0012.591/27"
+    queried: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "uldk.test":
+            param = request.url.params.get("request")
+            if param == "GetParcelByXY":
+                return httpx.Response(
+                    200,
+                    text=("0\n" + _uldk_row("120305_4.0012.999/1", "999", "Centrum", "Trzebinia")),
+                )
+            if param == "GetParcelByIdOrNr":
+                query = request.url.params["id"]
+                queried.append(query)
+                if query == "Trzebinia 591/27":
+                    return httpx.Response(
+                        200,
+                        text="1\n" + _uldk_row(target_id, "591/27", "Trzebinia", "Trzebinia"),
+                    )
+                return httpx.Response(200, text="0\n")
+        if request.url.host == "egib.test" and target_id in request.url.params.get("FILTER", ""):
+            return httpx.Response(
+                200,
+                json={
+                    "type": "FeatureCollection",
+                    "features": [_feature("591/27", x, y)],
+                },
+            )
+        return httpx.Response(404)
+
+    db = _PointDb(
+        [
+            {
+                "id": 11,
+                "source_id": "komornik",
+                "external_id": "96066",
+                "title": "Grunt 591/27",
+                "description": "Atrakcyjna nieruchomość gruntowa.",
+                "city": "Trzebinia",
+                "parcel_id": None,
+                "lat": 50.0,
+                "lng": 20.0,
+                "geo_source": "nominatim",
+            }
+        ]
+    )
+    store = _Store()
+    with parcel_client(handler) as client:
+        report = place_parcels(db, client, build_config(), limit=10, store=store)
+
+    assert report["placed"] == 1
+    assert queried == ["Centrum 591/27", "Trzebinia 591/27"]
+    assert db.updated[0]["lat"] == pytest.approx(lat, abs=1e-6)
+    assert db.updated[0]["geo_source"] == "egib_parcel"
+
+
+def test_place_parcels_uses_stored_id_when_text_has_no_parcel() -> None:
+    lat, lng = KRZCZONOW
+    x, y = point_to_2180(lat, lng)
+    wfs = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"ID_DZIALKI": PARCEL_ID},
+                "geometry": _square(x, y),
+            }
+        ],
+    }
+    db = _PointDb(
+        [
+            {
+                "id": 10,
+                "source_id": "komornik",
+                "external_id": "96065",
+                "title": "Nieruchomość gruntowa",
+                "description": "Dobra lokalizacja przy drodze.",
+                "parcel_id": PARCEL_ID,
+                "lat": 50.0,
+                "lng": 20.0,
+                "geo_source": "nominatim",
+            }
+        ]
+    )
+    store = _Store()
+    with parcel_client(route(wfs_json=wfs)) as client:
+        report = place_parcels(db, client, build_config(), limit=10, store=store)
+
+    assert report["placed"] == 1
+    assert report["from_id"] == 1
+    assert db.updated[0]["lat"] == pytest.approx(lat, abs=1e-6)
+    assert store.scheduled[0]["listing_id"] == 10

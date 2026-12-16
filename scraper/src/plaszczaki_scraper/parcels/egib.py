@@ -136,23 +136,190 @@ def _wfs_features(
 
 # The EGiB WFS answers in the Polish national grid (EPSG:2180).
 _FROM_2180 = Transformer.from_crs("EPSG:2180", "EPSG:4326", always_xy=True)
-_TITLE_PARCEL_NUMBER = re.compile(
-    r"dzia[łl]ka\s+(?:ewidencyjna\s+)?nr\.?\s*(\d+(?:/\d+)?)",
-    re.IGNORECASE,
+
+# Parcel reference text is free-form Polish. Numbers are collected as
+# candidates (``446/3``, ``dziala 1034``, bare ``591/27``) and only later
+# validated against the registry, so wording alone never decides. Context
+# only ranks or drops the obvious non-parcels (shares, units, dates).
+_PARCEL_NUMBER_ONLY = re.compile(r"\d{1,4}(?:/\d{1,4})?")
+_NUMBER_TOKEN = re.compile(r"(?<![\d/])(\d{1,4}(?:/\d{1,4})?)(?![\d/])")
+_PARCEL_KEYWORDS = re.compile(
+    r"(?i)\b(?:dzia[łl]\w*|dz\.|parcel\w*|grunt\w*|nieruchomo[śs][ćc]\w*|"
+    r"obr(?:ęb|eb)\w*|ewidenc\w*)\b"
+)
+_NUMBER_WORD = re.compile(r"(?i)(?:\bnumer\w*|\bnr\b\.?)")
+_STREET_CONTEXT = re.compile(
+    r"(?i)(?:\bul\b\.?|\bulic\w*|\blokal\w*|\bmieszk\w*|\bksi[ęe]g\w*|\bkw\b|"
+    r"\bsygn\w*|\brepert\w*|\btel\b\.?|\btelefon\w*|\bfaks\b|\bkm\b)"
+)
+_SHARE_BEFORE = re.compile(
+    r"(?i)(?:\budzia[łl]\w*|\budzial\w*|\bcz[ęe][śs][ćc]\w*)\s*[:\-]?\s*"
+    r"(?:wynosi\s*)?(?:w\s+)?(?:wysoko[śs]ci\s*)?$"
+)
+_UNIT_AFTER = re.compile(
+    r"^\s*(?:%|z[łl]\.?|\bpln\b|\bm2\b|m²|m\^2|\bha\b|\bar\b|\btys\b\.?|"
+    r"\bmln\b|\bkm\b|\bmkw\b|\bpunkt\w*|\bos\.|\brok\b|\br\.(?:\s|$))"
+)
+_OBREB_FORWARD = re.compile(
+    r"(?i:\bobr(?:ęb|eb)\w*|\bobr\b\.?)\s*"
+    r"(?i:(?:ewidencyjn\w*)\s*)?"
+    r"[:\-]?\s*"
+    r"([A-ZĄĆĘŁŃÓŚŹŻ][\wąćęłńóśźż]*(?:[ \-][A-ZĄĆĘŁŃÓŚŹŻ][\wąćęłńóśźż]*){0,3})"
+)
+_OBREB_BACKWARD = re.compile(
+    r"([A-ZĄĆĘŁŃÓŚŹŻ][\wąćęłńóśźż]*(?:[ \-][A-ZĄĆĘŁŃÓŚŹŻ][\wąćęłńóśźż]*){0,2})"
+    r"\s*\(?\s*(?i:\b(?:obr(?:ęb|eb)\w*|obr\.))"
 )
 
 
-def parcel_number_from_title(title: str | None) -> str | None:
-    """The EGiB number a title like ``Działka nr 90`` refers to."""
-    if not title:
-        return None
-    match = _TITLE_PARCEL_NUMBER.search(title)
-    return match.group(1) if match else None
+@dataclass(frozen=True, slots=True)
+class ParcelReference:
+    """Parcel numbers and obręb named (or implied) by listing text."""
+
+    numbers: tuple[str, ...]
+    obreb: str | None
+    obreb_variants: tuple[str, ...] = ()
 
 
-def _normalize_parcel_number(value: object) -> str:
+def normalize_parcel_number(value: object) -> str:
     text = "".join(str(value or "").split())
     return "/".join(part.lstrip("0") or "0" for part in text.split("/"))
+
+
+def obreb_variants(name: str | None) -> tuple[str, ...]:
+    """Candidate obręb names from a captured phrase, longest first."""
+    if not name:
+        return ()
+    cleaned = " ".join(name.replace(",", " ").split()).strip(" .;:-")
+    if not cleaned:
+        return ()
+    words = cleaned.split(" ")
+    variants: list[str] = []
+    for count in range(len(words), 0, -1):
+        candidate = " ".join(words[:count])
+        if candidate not in variants:
+            variants.append(candidate)
+    return tuple(variants)
+
+
+def _has_foreign_neighbours(text: str, start: int, end: int) -> bool:
+    before = text[start - 1] if start > 0 else ""
+    after = text[end] if end < len(text) else ""
+    if before in ".," and start >= 2 and text[start - 2].isdigit():
+        return True
+    if after in ".," and end + 1 < len(text) and text[end + 1].isdigit():
+        return True
+    if before == "-" and start >= 2 and text[start - 2].isdigit():
+        return True
+    return after == "-" and end + 1 < len(text) and text[end + 1].isdigit()
+
+
+def _number_score(text: str, start: int, end: int, token: str) -> int | None:
+    if _has_foreign_neighbours(text, start, end):
+        return None
+    before = text[max(0, start - 48) : start]
+    after = text[end : end + 24]
+    if _SHARE_BEFORE.search(before) or _UNIT_AFTER.match(after):
+        return None
+    score = 2 if "/" in token else 0
+    near_before = before[-24:]
+    has_parcel_context = _PARCEL_KEYWORDS.search(near_before) is not None
+    if has_parcel_context:
+        score += 4
+    elif _PARCEL_KEYWORDS.search(before):
+        score += 2
+    if _NUMBER_WORD.search(before[-16:]):
+        score += 2 if re.search(r"(?i)\bnumer", before[-16:]) else 1
+    if _STREET_CONTEXT.search(before[-16:]):
+        score -= 2
+    if (
+        len(token) == 4
+        and token.isdigit()
+        and 1900 <= int(token) <= 2099
+        and not has_parcel_context
+    ):
+        return None
+    return score
+
+
+def _number_candidates(text: str) -> list[str]:
+    best: dict[str, int] = {}
+    order: dict[str, int] = {}
+    for match in _NUMBER_TOKEN.finditer(text):
+        token = match.group(1)
+        score = _number_score(text, match.start(1), match.end(1), token)
+        if score is None or score < 2:
+            continue
+        normalized = normalize_parcel_number(token)
+        previous = best.get(normalized)
+        if previous is None:
+            best[normalized] = score
+            order[normalized] = match.start()
+        elif score > previous:
+            best[normalized] = score
+    ranked = sorted(best, key=lambda token: (-best[token], order[token]))
+    return ranked[:5]
+
+
+def _obreb_from_text(text: str) -> str | None:
+    match = _OBREB_FORWARD.search(text) or _OBREB_BACKWARD.search(text)
+    if match is None:
+        return None
+    variants = obreb_variants(match.group(1))
+    return variants[0] if variants else None
+
+
+def _llm_reference(extracted_facts: Any) -> tuple[list[str], str | None]:
+    if not isinstance(extracted_facts, dict):
+        return [], None
+    parcel = extracted_facts.get("parcel")
+    if not isinstance(parcel, dict):
+        return [], None
+    numbers: list[str] = []
+    raw_numbers = parcel.get("numbers")
+    if isinstance(raw_numbers, list):
+        for item in raw_numbers[:6]:
+            text = "".join(str(item or "").split())
+            if _PARCEL_NUMBER_ONLY.fullmatch(text):
+                numbers.append(normalize_parcel_number(text))
+    raw_obreb = parcel.get("obreb")
+    obreb = raw_obreb.strip() if isinstance(raw_obreb, str) and raw_obreb.strip() else None
+    return numbers, obreb
+
+
+def parcel_references(
+    *texts: str | None,
+    extracted_facts: dict[str, Any] | None = None,
+) -> ParcelReference:
+    """Extract parcel number candidates and an obręb from listing text.
+
+    Keywords are hints, never requirements: bare ``591/27`` or ``dziala
+    1034`` are candidates too. LLM-extracted parcel fields are merged in as
+    another source and the registry lookup validates every number.
+    """
+    joined = " \n ".join(text for text in texts if text)
+    numbers = _number_candidates(joined)
+    obreb = _obreb_from_text(joined)
+    llm_numbers, llm_obreb = _llm_reference(extracted_facts)
+    for number in llm_numbers:
+        if number not in numbers:
+            numbers.append(number)
+    numbers = numbers[:5]
+    if obreb is None:
+        obreb = llm_obreb
+    return ParcelReference(
+        numbers=tuple(numbers),
+        obreb=obreb,
+        obreb_variants=obreb_variants(obreb),
+    )
+
+
+def parcel_number_from_title(title: str | None) -> str | None:
+    """The first parcel number a title like ``Działka nr 90`` refers to."""
+    if not title:
+        return None
+    reference = parcel_references(title)
+    return reference.numbers[0] if reference.numbers else None
 
 
 def _ring_centroid(ring: list[Any]) -> tuple[float, float, float]:
@@ -246,7 +413,7 @@ def lookup_parcel_point_by_number(
     if len(parts) < 3:
         return None
     obreb = ".".join(parts[:2])
-    wanted = _normalize_parcel_number(number)
+    wanted = normalize_parcel_number(number)
     filter_xml = (
         '<Filter><PropertyIsLike wildCard="*" singleChar="?" escapeChar="!">'
         "<PropertyName>ID_DZIALKI</PropertyName>"
@@ -256,8 +423,7 @@ def lookup_parcel_point_by_number(
     matches = [
         feature
         for feature in _wfs_features(client, config, filter_xml, count=100)
-        if _normalize_parcel_number((feature.get("properties") or {}).get("NUMER_DZIALKI"))
-        == wanted
+        if normalize_parcel_number((feature.get("properties") or {}).get("NUMER_DZIALKI")) == wanted
     ]
     if len(matches) != 1:
         return None

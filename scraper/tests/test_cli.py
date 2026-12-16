@@ -159,6 +159,7 @@ def test_postprocess_uses_geocoder_policy_default_and_isolates_stage_failures(
     monkeypatch.setattr(cli, "GeocodeStore", lambda: FakeStore())
     monkeypatch.setattr(cli, "GeocodeWorker", FakeGeocodeWorker)
     monkeypatch.setattr(cli, "extract_facts_database", fake_facts)
+    monkeypatch.setattr(cli, "place_parcels", lambda *_, **__: {"placed": 0, "failed": 0})
     args = _parser().parse_args(["postprocess", "--geocode-limit", "3", "--facts-limit", "4"])
 
     assert cli._cmd_postprocess(args) == 1
@@ -205,6 +206,11 @@ def test_postprocess_rps_override_is_forwarded(
     monkeypatch.setattr(cli, "GeocodeWorker", FakeGeocodeWorker)
     monkeypatch.setattr(cli, "ParcelStore", lambda: FakeStore())
     monkeypatch.setattr(cli, "ParcelClient", lambda *_, **__: FakeParcelClient())
+    monkeypatch.setattr(
+        cli,
+        "place_parcels",
+        lambda *_, **__: {"placed": 0, "failed": 0},
+    )
     monkeypatch.setattr(
         cli,
         "refresh_parcels",
@@ -268,6 +274,8 @@ def test_postprocess_runs_llm_as_the_last_stage(
             "0",
             "--parcels-limit",
             "0",
+            "--parcels-points-limit",
+            "0",
             "--plans-limit",
             "0",
             "--skip-plan-watch",
@@ -312,6 +320,8 @@ def test_postprocess_skips_llm_without_configuration(
             "--facts-limit",
             "0",
             "--parcels-limit",
+            "0",
+            "--parcels-points-limit",
             "0",
             "--plans-limit",
             "0",

@@ -342,6 +342,12 @@ def _parser() -> argparse.ArgumentParser:
         help="maximum plot listings to enrich with parcel and plan data (0 disables)",
     )
     postprocess.add_argument(
+        "--parcels-points-limit",
+        type=int,
+        default=50,
+        help="maximum plot listings to move to their exact parcel point before enrichment (0 disables)",
+    )
+    postprocess.add_argument(
         "--plans-limit",
         type=int,
         default=25,
@@ -1338,6 +1344,7 @@ def _cmd_postprocess(args: argparse.Namespace) -> int:
         args.geocode_limit < 0
         or args.facts_limit < 0
         or args.parcels_limit < 0
+        or args.parcels_points_limit < 0
         or args.plans_limit < 0
         or args.llm_limit < 0
     ):
@@ -1350,6 +1357,7 @@ def _cmd_postprocess(args: argparse.Namespace) -> int:
         "geocode": None,
         "facts": None,
         "planWatch": None,
+        "parcelPoints": None,
         "parcels": None,
         "plans": None,
         "llm": None,
@@ -1384,7 +1392,9 @@ def _cmd_postprocess(args: argparse.Namespace) -> int:
             report["errors"]["facts"] = f"{type(exc).__name__}: {exc}"
 
         parcels_config = load_parcels_config()
-        if parcels_config.enabled and (args.parcels_limit > 0 or not args.skip_plan_watch):
+        if parcels_config.enabled and (
+            args.parcels_limit > 0 or args.parcels_points_limit > 0 or not args.skip_plan_watch
+        ):
             parcel_store = ParcelStore()
             try:
                 with ParcelClient(parcels_config) as parcel_client:
@@ -1400,6 +1410,19 @@ def _cmd_postprocess(args: argparse.Namespace) -> int:
                         except Exception as exc:
                             logger.exception("postprocess plan watch failed")
                             report["errors"]["planWatch"] = f"{type(exc).__name__}: {exc}"
+                    if args.parcels_points_limit > 0:
+                        try:
+                            report["parcelPoints"] = place_parcels(
+                                db,
+                                parcel_client,
+                                parcels_config,
+                                limit=args.parcels_points_limit,
+                                dry_run=args.dry_run,
+                                store=parcel_store,
+                            )
+                        except Exception as exc:
+                            logger.exception("postprocess parcel points failed")
+                            report["errors"]["parcelPoints"] = f"{type(exc).__name__}: {exc}"
                     if args.parcels_limit > 0:
                         try:
                             report["parcels"] = refresh_parcels(
@@ -1499,6 +1522,7 @@ def _cmd_parcels(args: argparse.Namespace) -> int:
                     config,
                     limit=args.limit,
                     dry_run=args.dry_run,
+                    store=store,
                 )
             else:
                 report = refresh_parcels(
