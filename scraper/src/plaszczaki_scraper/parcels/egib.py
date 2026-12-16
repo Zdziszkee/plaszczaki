@@ -13,7 +13,7 @@ from pyproj import Transformer
 from plaszczaki_scraper.parcels.client import ParcelClient
 from plaszczaki_scraper.parcels.codes import normalize_land_use
 from plaszczaki_scraper.parcels.config import ParcelConfig
-from plaszczaki_scraper.parcels.uldk import lookup_parcel, point_to_2180
+from plaszczaki_scraper.parcels.uldk import lookup_parcel, lookup_parcel_wkt, point_to_2180
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +154,7 @@ _STREET_CONTEXT = re.compile(
 )
 _SHARE_BEFORE = re.compile(
     r"(?i)(?:\budzia[łl]\w*|\budzial\w*|\bcz[ęe][śs][ćc]\w*)\s*[:\-]?\s*"
-    r"(?:wynosi\s*)?(?:w\s+)?(?:wysoko[śs]ci\s*)?$"
+    r"(?:wynosz\w*\s*)?(?:w\s+)?(?:wysoko[śs]ci\s*)?$"
 )
 _UNIT_AFTER = re.compile(
     r"^\s*(?:%|z[łl]\.?|\bpln\b|\bm2\b|m²|m\^2|\bha\b|\bar\b|\btys\b\.?|"
@@ -380,6 +380,104 @@ def _feature_point(feature: dict[str, Any]) -> tuple[float, float] | None:
     return float(lat), float(lng)
 
 
+_WKT_PREFIX = re.compile(r"^\s*SRID=\d+\s*;\s*", re.IGNORECASE)
+_WKT_HEADER = re.compile(r"^\s*(MULTI)?POLYGON\s*(?=\()", re.IGNORECASE)
+_WKT_TOKEN = re.compile(r"[(),]|[^\s(),]+")
+
+
+def _wkt_polygons(wkt: str) -> list[list[list[float]]]:
+    """Parse a WKT (Multi)Polygon into polygons of rings of x,y floats."""
+    text = _WKT_PREFIX.sub("", wkt, count=1)
+    header = _WKT_HEADER.match(text)
+    if header is None:
+        return []
+    is_multi = header.group(1) is not None
+    root: list[object] = []
+    stack: list[list[object]] = [root]
+    for token in _WKT_TOKEN.findall(text[header.end() :]):
+        if token == "(":
+            child: list[object] = []
+            stack[-1].append(child)
+            stack.append(child)
+        elif token == ")":
+            if len(stack) == 1:
+                return []
+            stack.pop()
+        elif token == ",":
+            continue
+        else:
+            try:
+                stack[-1].append(float(token))
+            except ValueError:
+                return []
+    if not root or not isinstance(root[0], list):
+        return []
+    raw = root[0]
+    candidates: list[object] = raw if is_multi else [raw]
+    polygons: list[list[list[float]]] = []
+    for polygon in candidates:
+        if not isinstance(polygon, list):
+            continue
+        rings: list[list[float]] = []
+        for ring in polygon:
+            if not isinstance(ring, list):
+                rings = []
+                break
+            values: list[float] = []
+            for value in ring:
+                if not isinstance(value, float):
+                    values = []
+                    break
+                values.append(value)
+            if not values:
+                rings = []
+                break
+            rings.append(values)
+        if rings:
+            polygons.append(rings)
+    return polygons
+
+
+def _ring_points(ring: list[float]) -> list[tuple[float, float]] | None:
+    if len(ring) < 6 or len(ring) % 2:
+        return None
+    return [(ring[index], ring[index + 1]) for index in range(0, len(ring), 2)]
+
+
+def _wkt_centroid(wkt: str) -> tuple[float, float] | None:
+    """Area-weighted centroid in EPSG:2180 of a WKT (Multi)Polygon."""
+    total = 0.0
+    cx = 0.0
+    cy = 0.0
+    for polygon in _wkt_polygons(wkt):
+        exterior = _ring_points(polygon[0])
+        if exterior is None:
+            continue
+        outer_weight, ox, oy = _ring_centroid(exterior)
+        if outer_weight <= 0.0:
+            continue
+        holes_weight = 0.0
+        holes_cx = 0.0
+        holes_cy = 0.0
+        for hole_ring in polygon[1:]:
+            hole = _ring_points(hole_ring)
+            if hole is None:
+                continue
+            weight, hx, hy = _ring_centroid(hole)
+            holes_weight += weight
+            holes_cx += weight * hx
+            holes_cy += weight * hy
+        weight = outer_weight - holes_weight
+        if weight <= 0.0:
+            continue
+        total += weight
+        cx += outer_weight * ox - holes_cx
+        cy += outer_weight * oy - holes_cy
+    if total <= 0.0:
+        return None
+    return cx / total, cy / total
+
+
 def lookup_parcel_point(
     client: ParcelClient,
     config: ParcelConfig,
@@ -390,7 +488,14 @@ def lookup_parcel_point(
         point = _feature_point(feature)
         if point is not None:
             return point
-    return None
+    # Some powiats publish polygons in ULDK but omit geometry in the national
+    # EGiB WFS (or vice versa), so use ULDK's WKT as a fallback.
+    wkt = lookup_parcel_wkt(client, config, parcel_id)
+    centroid = _wkt_centroid(wkt) if wkt else None
+    if centroid is None:
+        return None
+    lng, lat = _FROM_2180.transform(*centroid)
+    return float(lat), float(lng)
 
 
 def lookup_parcel_point_by_number(

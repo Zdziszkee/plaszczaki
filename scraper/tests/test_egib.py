@@ -15,6 +15,7 @@ from plaszczaki_scraper.parcels.codes import land_category
 from plaszczaki_scraper.parcels.config import ParcelConfig, parse_parcels_config
 from plaszczaki_scraper.parcels.egib import (
     _first_land_use,
+    _wkt_centroid,
     lookup_land_use_kieg,
     lookup_land_use_wfs,
     lookup_parcel_point,
@@ -305,6 +306,8 @@ def test_parcel_references_extract_obreb() -> None:
 
 def test_parcel_references_ignore_shares_units_prices_and_dates() -> None:
     assert parcel_references("udział 2/3 w nieruchomości, działka nr 12").numbers == ("12",)
+    assert parcel_references("Udział wynoszący 1/4 nieruchomości:").numbers == ()
+    assert parcel_references("udział wynoszący 5/32 części w prawie własności").numbers == ()
     assert parcel_references("cena 1034 zł, powierzchnia 0,1444 ha, działka 591/27").numbers == (
         "591/27",
     )
@@ -367,6 +370,61 @@ def test_lookup_parcel_point_uses_the_polygon_centroid() -> None:
     assert point is not None
     assert point[0] == pytest.approx(lat, abs=1e-6)
     assert point[1] == pytest.approx(lng, abs=1e-6)
+
+
+def test_lookup_parcel_point_falls_back_to_uldk_geometry() -> None:
+    lat, lng = KRZCZONOW
+    x, y = point_to_2180(lat, lng)
+    half = 50.0
+    wkt = (
+        f"POLYGON(({x - half} {y - half},{x + half} {y - half},"
+        f"{x + half} {y + half},{x - half} {y + half},{x - half} {y - half}))"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "egib.test":
+            return httpx.Response(200, json={"type": "FeatureCollection", "features": []})
+        if request.url.host == "uldk.test":
+            assert request.url.params["request"] == "GetParcelById"
+            assert request.url.params["id"] == PARCEL_ID
+            assert "geom_wkt" in request.url.params["result"]
+            return httpx.Response(200, text=f"0\n{PARCEL_ID}|SRID=2180;{wkt}\n")
+        return httpx.Response(404)
+
+    with parcel_client(handler) as client:
+        point = lookup_parcel_point(client, build_config(), PARCEL_ID)
+
+    assert point is not None
+    assert point[0] == pytest.approx(lat, abs=1e-6)
+    assert point[1] == pytest.approx(lng, abs=1e-6)
+
+
+def test_wkt_centroid_handles_multipolygons_and_holes() -> None:
+    x, y = point_to_2180(*KRZCZONOW)
+    half = 10.0
+    outer = (
+        f"{x - half} {y - half},{x + half} {y - half},"
+        f"{x + half} {y + half},{x - half} {y + half},{x - half} {y - half}"
+    )
+    inner = f"{x - 2} {y - 2},{x + 2} {y - 2},{x + 2} {y + 2},{x - 2} {y + 2},{x - 2} {y - 2}"
+    second_x = x + 100
+    second = (
+        f"{second_x - half} {y - half},{second_x + half} {y - half},"
+        f"{second_x + half} {y + half},{second_x - half} {y + half},"
+        f"{second_x - half} {y - half}"
+    )
+    wkt = f"MULTIPOLYGON((({outer}),({inner})),(({second})))"
+
+    centroid = _wkt_centroid(wkt)
+    assert centroid is not None
+    # Equal-area outer squares with a small hole in only the first one.
+    area_outer = (2 * half) ** 2
+    area_hole = 4**2
+    expected_x = ((area_outer - area_hole) * x + area_outer * second_x) / (
+        2 * area_outer - area_hole
+    )
+    assert centroid[0] == pytest.approx(expected_x, abs=0.1)
+    assert centroid[1] == pytest.approx(y, abs=0.1)
 
 
 def test_lookup_parcel_point_by_number_needs_one_exact_match() -> None:

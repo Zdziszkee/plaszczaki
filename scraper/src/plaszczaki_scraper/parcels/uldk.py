@@ -82,6 +82,36 @@ def lookup_parcel(
     return _identity_from_line(lines[1])
 
 
+def lookup_parcel_wkt(
+    client: ParcelClient,
+    config: ParcelConfig,
+    parcel_id: str,
+) -> str | None:
+    """Parcel boundary as WKT (EPSG:2180), when ULDK publishes it."""
+    if not parcel_id:
+        return None
+    payload = client.get_text(
+        config.uldk_url,
+        params={
+            "request": "GetParcelById",
+            "id": parcel_id,
+            "result": "id,geom_wkt",
+        },
+    )
+    lines = [line for line in payload.splitlines() if line.strip()]
+    if not lines or not lines[0].lstrip("\ufeff").strip().startswith("0"):
+        return None
+    if len(lines) < 2:
+        return None
+    values = lines[1].split("|", 1)
+    if len(values) != 2:
+        return None
+    wkt = values[1].strip()
+    if wkt.upper().startswith("SRID=") and ";" in wkt:
+        wkt = wkt.split(";", 1)[1].strip()
+    return wkt or None
+
+
 def lookup_parcels_by_number(
     client: ParcelClient,
     config: ParcelConfig,
