@@ -23,7 +23,6 @@ from plaszczaki_scraper.parcels.egib import (
     LandObservation,
     ParcelReference,
     lookup_parcel_point,
-    lookup_parcel_point_by_number,
     normalize_parcel_number,
     parcel_references,
     resolve_land_use,
@@ -236,12 +235,6 @@ def place_parcels(
             if point is None and parcel_id and _stored_id_allowed(parcel_id, reference):
                 point = lookup_parcel_point(client, config, parcel_id)
                 origin = "id"
-            if point is None and reference.numbers and lat is not None and lng is not None:
-                for number in reference.numbers[:2]:
-                    point = lookup_parcel_point_by_number(client, config, lat, lng, number)
-                    if point is not None:
-                        origin = "text"
-                        break
         except Exception as exc:
             report["failed"] += 1
             report["errors"][type(exc).__name__] = str(exc)[:200]
