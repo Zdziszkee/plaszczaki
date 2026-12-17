@@ -17,6 +17,7 @@ import traceback
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -514,6 +515,25 @@ def _parser() -> argparse.ArgumentParser:
     rcn_sync.add_argument("--force", action="store_true", help="ignore ETag and redownload")
     rcn_sync.add_argument("--lock-file", help="override the RCN lock path")
     rcn_sub.add_parser("status", help="show RCN import freshness and row counts")
+    rcn_prune = rcn_sub.add_parser(
+        "prune",
+        help="delete RCN history older than the retention window",
+    )
+    rcn_prune.add_argument(
+        "--before",
+        help="ISO date cutoff; transactions documented before it are deleted",
+    )
+    rcn_prune.add_argument(
+        "--years",
+        type=int,
+        default=11,
+        help="retention in years when --before is omitted (default: 11)",
+    )
+    rcn_prune.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report what would be deleted without writing",
+    )
 
     plans = subparsers.add_parser(
         "plans",
@@ -1709,6 +1729,21 @@ def _cmd_rcn(args: argparse.Namespace) -> int:
             print(
                 json.dumps(RcnDatabase(db.conn).status(), ensure_ascii=False, indent=2, default=str)
             )
+            return 0
+
+        if args.rcn_command == "prune":
+            cutoff = args.before or f"{date.today().year - args.years}-{date.today():%m-%d}"
+            lock_path = (
+                Path(args.lock_file).expanduser()
+                if getattr(args, "lock_file", None)
+                else default_cache_dir() / "rcn.lock"
+            )
+            with file_lock(lock_path) as acquired:
+                if not acquired:
+                    print("another RCN import is already active; skipping", file=sys.stderr)
+                    return 0
+                report = RcnDatabase(db.conn).prune_before(cutoff, dry_run=args.dry_run)
+            print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
             return 0
 
         regions_config = load_regions_config()

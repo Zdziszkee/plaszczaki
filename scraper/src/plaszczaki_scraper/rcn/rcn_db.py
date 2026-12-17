@@ -381,3 +381,47 @@ class RcnDatabase:
             "objects": int(totals["objects"]),
             "comparable_objects": int(totals["comparable_objects"]),
         }
+
+    def prune_before(self, cutoff: str, *, dry_run: bool = False) -> dict[str, Any]:
+        """Delete transactions documented before ``cutoff`` (ISO date).
+
+        Objects cascade with their transaction. Comparable rollups are
+        refreshed afterwards so analytics never serve pruned rows.
+        """
+        transactions = int(
+            self.conn.execute(
+                "SELECT count(*) FROM rcn_transaction WHERE document_date < ?",
+                (cutoff,),
+            ).fetchone()[0]
+        )
+        objects = int(
+            self.conn.execute(
+                """
+                SELECT count(*) FROM rcn_transaction_object o
+                JOIN rcn_transaction t ON t.id = o.transaction_id
+                WHERE t.document_date < ?
+                """,
+                (cutoff,),
+            ).fetchone()[0]
+        )
+        if dry_run or transactions == 0:
+            return {
+                "cutoff": cutoff,
+                "dry_run": dry_run,
+                "transactions": transactions,
+                "objects": objects,
+                "deleted_transactions": 0,
+            }
+        with self.conn:
+            deleted = self.conn.execute(
+                "DELETE FROM rcn_transaction WHERE document_date < ?",
+                (cutoff,),
+            ).rowcount
+        self.refresh_comparables()
+        return {
+            "cutoff": cutoff,
+            "dry_run": False,
+            "transactions": transactions,
+            "objects": objects,
+            "deleted_transactions": int(deleted),
+        }
