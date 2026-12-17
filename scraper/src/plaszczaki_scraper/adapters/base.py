@@ -99,3 +99,6 @@ class BaseAdapter:
 
     def with_page(self, query: Query, page: int) -> Query:
         return query.with_page(page)
+
+    def parse_detail(self, html: str, summary: Listing) -> Listing:
+        return summary

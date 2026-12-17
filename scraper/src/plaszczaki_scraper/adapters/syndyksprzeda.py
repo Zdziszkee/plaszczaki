@@ -193,9 +193,6 @@ class SyndyksprzedaAdapter(HtmlSourceAdapter):
                     return text(gmina.group(1)), region
         return None, None
 
-    def parse_detail(self, html: str, summary: Listing) -> Listing:
-        return summary
-
     def _http(self) -> Any:
         if self._client is None:
             from plaszczaki_scraper.http import HttpClient, user_agent

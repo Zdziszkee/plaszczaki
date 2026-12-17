@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-from plaszczaki_scraper.adapters.base import ParseError, Query, SearchPage
+from plaszczaki_scraper.adapters.base import BaseAdapter, ParseError, Query, SearchPage
 from plaszczaki_scraper.adapters.common import (
     detail_facts,
     find_area,
@@ -34,10 +34,8 @@ from plaszczaki_scraper.adapters.common import (
 )
 from plaszczaki_scraper.models import Listing, OfferType, PropertyType
 from plaszczaki_scraper.normalize import normalize_text
-from plaszczaki_scraper.regions import RegionRegistry
 
 _CARD_CLASS = re.compile(r"(card|item|offer|ogloszen|announcement|teaser|result|post|entry)", re.I)
-_LONG_DIGITS = re.compile(r"(\d{2,})")
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,10 +46,9 @@ class QuerySpec:
     path: str
     offer_type: OfferType = "sale"
     property_type: PropertyType = "other"
-    region: str | None = None
 
 
-class HtmlSourceAdapter:
+class HtmlSourceAdapter(BaseAdapter):
     """Shared implementation for the small HTML listing sites."""
 
     id: str = ""
@@ -60,7 +57,6 @@ class HtmlSourceAdapter:
     specs: tuple[QuerySpec, ...] = ()
     region_specs: tuple[QuerySpec, ...] = ()
     content_selectors: tuple[str, ...] = ()
-    image_selectors: tuple[str, ...] = ()
     exclude_keywords: tuple[str, ...] = ()
     exclude_paths: re.Pattern[str] = re.compile(r"$^")
     require_property: bool = True
@@ -69,11 +65,6 @@ class HtmlSourceAdapter:
     pagination_style: str = "query"
     pagination_param: str = "page"
     page_pattern: re.Pattern[str] = re.compile(r"[?&](?:page|paged|strona)=(\d+)")
-    detail_from_card: bool = True
-
-    def __init__(self, *, source_id: str, regions: RegionRegistry) -> None:
-        self.source_id = source_id
-        self.regions = regions
 
     # -- queries ---------------------------------------------------------
     def queries(self, regions: Sequence[str]) -> list[Query]:
@@ -97,7 +88,7 @@ class HtmlSourceAdapter:
             Query(
                 key=f"national:{spec.key}",
                 url=urljoin(self.site_root, spec.path),
-                region=spec.region or joined,
+                region=joined,
                 offer_type=spec.offer_type,
                 property_type=spec.property_type,
             )
@@ -272,7 +263,6 @@ class HtmlSourceAdapter:
             base_url=summary.url,
             regions=self.regions,
             content_selectors=self.content_selectors,
-            image_selectors=self.image_selectors,
         )
         title = text(document.xpath("//h1[1]")) or summary.title
         raw = visible_text(document)

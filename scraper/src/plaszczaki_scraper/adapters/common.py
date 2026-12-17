@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -79,7 +79,6 @@ CASE_RE = re.compile(
     r"(?:sygn(?:atura)?\.?\s*(?:akt)?\.?\s*:?\s*)([A-Z0-9][A-Z0-9/\-.]{4,})",
     re.I,
 )
-LD_RE = re.compile(r"<script[^>]+application/ld\+json[^>]*>(.*?)</script>", re.S | re.I)
 LAT_LON_RE = re.compile(
     r'"(?:latitude|lat)"\s*:\s*"?(-?\d{1,2}\.\d+)"?.{0,80}?'
     r'"(?:longitude|lng|lon)"\s*:\s*"?(-?\d{1,2}\.\d+)"?',
@@ -208,22 +207,6 @@ def _flatten(payload: Any) -> list[dict[str, Any]]:
     return result
 
 
-def node_types(node: dict[str, Any]) -> set[str]:
-    value = node.get("@type")
-    if isinstance(value, str):
-        return {value}
-    if isinstance(value, list):
-        return {str(item) for item in value}
-    return set()
-
-
-def find_node(nodes: Sequence[dict[str, Any]], *names: str) -> dict[str, Any] | None:
-    for node in nodes:
-        if node_types(node) & set(names):
-            return node
-    return None
-
-
 def _address_dict(node: Any) -> dict[str, Any]:
     if isinstance(node, dict):
         return node
@@ -258,7 +241,7 @@ def address_from_json(nodes: Sequence[dict[str, Any]]) -> dict[str, Any]:
                 value = node.get(key)
                 if isinstance(value, dict):
                     value = value.get("value") or value.get("price")
-                parsed = _whole_price(value)
+                parsed = whole_price(value)
                 if parsed is not None:
                     result["price_pln"] = parsed
         if result.get("area_m2") is None:
@@ -338,9 +321,6 @@ def whole_price(value: Any) -> int | None:
         return parse_price(value)
     cleaned = re.sub(r",\d{2}(?!\d)", "", str(value))
     return parse_price(cleaned)
-
-
-_whole_price = whole_price
 
 
 def find_price(raw: str) -> int | None:
@@ -622,14 +602,3 @@ def max_page_from_links(node: Any, pattern: re.Pattern[str]) -> int | None:
         if isinstance(href, str) and (match := pattern.search(href))
     ]
     return max(pages) if pages else None
-
-
-def unique_by_external_id(items: Iterable[Any]) -> list[Any]:
-    seen: set[str] = set()
-    result = []
-    for item in items:
-        if item.external_id in seen:
-            continue
-        seen.add(item.external_id)
-        result.append(item)
-    return result

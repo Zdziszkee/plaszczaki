@@ -431,10 +431,6 @@ class KomornikAdapter(BaseAdapter):
             total_items=total_items,
         )
 
-    def parse_detail(self, html: str, summary: Listing) -> Listing:
-        # Detail pages are WAF protected; the search payload is complete enough.
-        return summary
-
     def _summary(
         self,
         raw: dict[str, Any],

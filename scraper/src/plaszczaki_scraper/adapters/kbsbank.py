@@ -143,9 +143,6 @@ class KbsbankAdapter(HtmlSourceAdapter):
             extra={"kbsbank": {"pdf": url, "label": label}},
         )
 
-    def parse_detail(self, html: str, summary: Listing) -> Listing:
-        return summary
-
     def _http(self) -> Any:
         if self._client is None:
             from plaszczaki_scraper.http import HttpClient, user_agent

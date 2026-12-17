@@ -73,9 +73,6 @@ class PkpCargoAdapter(HtmlSourceAdapter):
             )
         return SearchPage(items=items, current_page=1, total_pages=1, total_items=len(items))
 
-    def parse_detail(self, html: str, summary: Listing) -> Listing:
-        return summary
-
     @staticmethod
     def _leading_city(raw: str) -> str | None:
         head = raw.split(",", 1)[0].strip()
