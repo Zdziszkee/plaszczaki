@@ -174,8 +174,8 @@ async function fetchText(url: string): Promise<string> {
 	return response.text();
 }
 
-/** GPW Benchmark resets rapid-fire connections, so retry with a pause. */
-async function fetchTextWithRetry(url: string, attempts = 3): Promise<string> {
+/** GPW Benchmark resets rapid-fire connections, so retry once after a pause. */
+async function fetchTextWithRetry(url: string, attempts = 2): Promise<string> {
 	let lastError: unknown;
 	for (let attempt = 1; attempt <= attempts; attempt += 1) {
 		try {
@@ -183,7 +183,7 @@ async function fetchTextWithRetry(url: string, attempts = 3): Promise<string> {
 		} catch (error) {
 			lastError = error;
 			if (attempt < attempts) {
-				await new Promise((resolve) => setTimeout(resolve, 3000));
+				await new Promise((resolve) => setTimeout(resolve, 1000));
 			}
 		}
 	}

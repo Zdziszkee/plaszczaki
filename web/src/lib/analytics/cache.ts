@@ -2,6 +2,7 @@
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { resolveDatabaseUrl } from "#/db/database-url";
 
 type Entry = {
 	value: unknown;
@@ -44,9 +45,13 @@ export async function cached<T>(
 	return task as Promise<T>;
 }
 
+// Next to the database (the shared /data volume in production), not relative
+// to the bundled module: after bundling import.meta.dirname points inside the
+// container image, where the cache would silently vanish on every restart.
 const JSON_CACHE_PATH = join(
-	import.meta.dirname,
-	"../../../../data/cache/analytics-macro.json",
+	dirname(resolveDatabaseUrl()),
+	"cache",
+	"analytics-macro.json",
 );
 
 export type CachedJson<T> = {

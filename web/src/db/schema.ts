@@ -446,6 +446,12 @@ export const listing = sqliteTable(
 			table.offerType,
 		),
 		index("listing_geo_idx").on(table.lat, table.lng),
+		index("listing_offer_type_idx").on(table.offerType, table.propertyType),
+		index("listing_offer_price_idx").on(
+			table.offerType,
+			table.propertyType,
+			table.pricePerM2Pln,
+		),
 		index("listing_facts_idx").on(table.propertyType, table.factsAt),
 		index("listing_first_seen_idx").on(table.firstSeenAt),
 		index("listing_plot_buildability_idx").on(

@@ -29,18 +29,17 @@ export const Route = createFileRoute("/analizy")({
 		middlewares: [stripSearchParams(DEFAULT_ANALYTICS_SEARCH)],
 	},
 	loaderDeps: ({ search }) => search,
-	loader: async ({ context, deps }) => {
-		// No global time filter: main payloads always carry the full history;
-		// each chart slices or refetches by its own range switch.
+	loader: ({ context, deps }) => {
+		// Start the payload builds without blocking the first byte: the page
+		// shell renders immediately and the charts stream in from the query
+		// cache. Awaiting here made every cold load wait seconds for SQL.
 		const mainFilters = { ...deps, months: 0 as const };
-		const [offers, rcn, gap] = await Promise.all([
-			context.queryClient.ensureQueryData(offersQueryOptions(mainFilters)),
-			context.queryClient.ensureQueryData(rcnQueryOptions(mainFilters)),
-			context.queryClient.ensureQueryData(
-				gapQueryOptions({ ...mainFilters, months: 12 as const }),
-			),
-		]);
-		return { offers, rcn, gap };
+		void context.queryClient.prefetchQuery(offersQueryOptions(mainFilters));
+		void context.queryClient.prefetchQuery(rcnQueryOptions(mainFilters));
+		void context.queryClient.prefetchQuery(
+			gapQueryOptions({ ...mainFilters, months: 12 as const }),
+		);
+		return {};
 	},
 	head: () => ({
 		meta: [
@@ -86,6 +85,8 @@ function Section({
 	);
 }
 
+const KPI_SKELETONS = ["m1", "m2", "m3", "m4", "m5", "m6"] as const;
+
 function ChartsSkeleton({ count = 4 }: { count?: number }) {
 	const keys = Array.from({ length: count }, (_, index) => `skeleton-${index}`);
 	return (
@@ -106,7 +107,6 @@ function ChartsSkeleton({ count = 4 }: { count?: number }) {
 
 function AnalyticsPage() {
 	const filters = Route.useSearch();
-	const loaderData = Route.useLoaderData();
 	const [mounted, setMounted] = useState(false);
 
 	useEffect(() => {
@@ -121,17 +121,19 @@ function AnalyticsPage() {
 	);
 	const macroQuery = useQuery({ ...macroQueryOptions(), enabled: mounted });
 
-	const offers = offersQuery.data ?? loaderData.offers;
-	const rcn = rcnQuery.data ?? loaderData.rcn;
-	const gap = gapQuery.data ?? loaderData.gap;
+	const offers = offersQuery.data;
+	const rcn = rcnQuery.data;
+	const gap = gapQuery.data;
 	const macro = macroQuery.data ?? null;
 
-	const coverage = rcn.coverage.filter((row) => row.status === "ok");
+	const coverage = (rcn?.coverage ?? []).filter((row) => row.status === "ok");
 	const lastImport = coverage
 		.map((row) => row.finishedAt)
 		.filter((value): value is string => Boolean(value))
 		.sort()
 		.at(-1);
+
+	const ready = Boolean(offers && rcn && gap);
 
 	return (
 		<div className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-4 py-8 md:px-6 lg:px-8">
@@ -149,10 +151,10 @@ function AnalyticsPage() {
 					Rynek nieruchomości w liczbach
 				</h1>
 				<p className="max-w-3xl text-sm text-muted-foreground md:text-base">
-					Mediany cen ofertowych z {int(offers.total)} ogłoszeń i transakcyjnych
-					z rejestru cen nieruchomości, rozkłady, luka negocjacyjna oraz
-					otoczenie makroekonomiczne. Każdy wykres pokazuje, jak go czytać i co
-					z niego wynika.
+					Mediany cen ofertowych z {offers ? int(offers.total) : "…"} ogłoszeń i
+					transakcyjnych z rejestru cen nieruchomości, rozkłady, luka
+					negocjacyjna oraz otoczenie makroekonomiczne. Każdy wykres pokazuje,
+					jak go czytać i co z niego wynika.
 				</p>
 			</header>
 
@@ -160,7 +162,7 @@ function AnalyticsPage() {
 				<p className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
 					Nie udało się policzyć analiz ofert: {offersQuery.error.message}
 				</p>
-			) : (
+			) : ready && offers && rcn && gap ? (
 				<KpiStrip
 					offers={offers}
 					rcn={rcn}
@@ -168,16 +170,22 @@ function AnalyticsPage() {
 					macro={macro}
 					city={filters.city}
 				/>
+			) : (
+				<div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+					{KPI_SKELETONS.map((key) => (
+						<Skeleton key={key} className="h-[74px] rounded-xl" />
+					))}
+				</div>
 			)}
 
 			<Section
 				title="Rynek ofert"
 				description="Nasze ogłoszenia: mieszkania, domy, działki, lokale i garaże. Każdy wykres ma własny zakres liczony od daty publikacji oferty; im dłuższy zakres, tym większa próba i stabilniejsza mediana."
 			>
-				{offersQuery.isPending ? (
-					<ChartsSkeleton count={4} />
-				) : (
+				{offers ? (
 					<OfferCharts data={offers} filters={mainFilters} />
+				) : (
+					<ChartsSkeleton count={4} />
 				)}
 			</Section>
 
@@ -185,10 +193,10 @@ function AnalyticsPage() {
 				title="Rynek transakcyjny (RCN)"
 				description="Akty notarialne z Rejestru Cen Nieruchomości dla Małopolski. To ceny faktycznie zapłacone — twardsze niż oferty, ale publikowane z opóźnieniem, więc ostatni miesiąc i kwartał mogą być niepełne."
 			>
-				{rcnQuery.isPending ? (
-					<ChartsSkeleton count={4} />
-				) : (
+				{rcn && gap ? (
 					<RcnCharts data={rcn} gap={gap} filters={mainFilters} />
+				) : (
+					<ChartsSkeleton count={4} />
 				)}
 			</Section>
 

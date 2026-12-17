@@ -13,7 +13,7 @@ import type {
 	RcnPayload,
 } from "#/lib/analytics/types";
 
-const TTL_MS = 5 * 60 * 1000;
+const TTL_MS = 30 * 60 * 1000;
 
 export const getOffersAnalytics = createServerFn({ method: "GET" })
 	.validator((value: unknown) => parseAnalyticsInput(value))

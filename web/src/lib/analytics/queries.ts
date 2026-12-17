@@ -7,7 +7,7 @@ import {
 } from "./analytics.functions";
 import type { AnalyticsSearch } from "./types";
 
-const STALE_MS = 5 * 60 * 1000;
+const STALE_MS = 30 * 60 * 1000;
 
 export const offersQueryOptions = (filters: AnalyticsSearch) =>
 	queryOptions({

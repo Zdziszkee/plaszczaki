@@ -1,0 +1,2 @@
+CREATE INDEX `listing_offer_type_idx` ON `listing` (`offer_type`,`property_type`);--> statement-breakpoint
+CREATE INDEX `listing_offer_price_idx` ON `listing` (`offer_type`,`property_type`,`price_per_m2_pln`);
