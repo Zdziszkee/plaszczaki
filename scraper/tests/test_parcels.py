@@ -226,6 +226,19 @@ def test_store_ttl_and_jobs(tmp_path: Path) -> None:
         store.close()
 
 
+def test_store_mark_failed_preserves_forced_plan_refresh(tmp_path: Path) -> None:
+    store = ParcelStore(tmp_path / "parcel.db")
+    try:
+        store.schedule(8, 1_000_000, force_plans=True)
+        store.mark_failed(8, "boom", now=1_000_000)
+        due = store.due_jobs(10, now=10_000_000_000)
+        assert [job.listing_id for job in due] == [8]
+        assert due[0].force_plans is True
+        assert due[0].attempts == 1
+    finally:
+        store.close()
+
+
 class FakeDb:
     def __init__(self) -> None:
         self.enqueued: list[int] = []
@@ -305,6 +318,7 @@ def test_refresh_groups_identical_coordinates(
     store.sync_jobs([1, 2, 3], now=now)
     updates: list[int] = []
     calls: list[tuple[float, float]] = []
+    worker_paths: set[Path] = set()
 
     class FakeDb:
         def iter_parcel_listing_ids(self):
@@ -332,6 +346,7 @@ def test_refresh_groups_identical_coordinates(
         now: int | None = None,
     ) -> ParcelProfile:
         calls.append((lat, lng))
+        worker_paths.add(store.path)
         return ParcelProfile(
             parcel_id="test",
             region=None,
@@ -358,4 +373,5 @@ def test_refresh_groups_identical_coordinates(
     assert report["processed"] == 2
     assert report["updated"] == 3
     assert len(calls) == 2
+    assert worker_paths == {store.path}
     assert sorted(updates) == [1, 2, 3]

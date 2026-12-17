@@ -1994,7 +1994,7 @@ def _worker_store(store: Any) -> Any:
     existing = getattr(_WORKER_STATE, "store", None)
     if isinstance(existing, ParcelStore):
         return existing
-    created = ParcelStore()
+    created = ParcelStore(getattr(store, "path", None))
     _WORKER_STATE.store = created
     with _CACHE_LOCK:
         _WORKER_STORES.append(created)

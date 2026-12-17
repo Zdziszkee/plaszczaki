@@ -12,7 +12,6 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -246,8 +245,3 @@ class EziudpClient:
                 break
             index += self.count
         return tuple(entries)
-
-
-def registry_host(base_url: str = BASE_URL) -> str:
-    """Return the API host, useful for diagnostics and tests."""
-    return urlsplit(base_url).hostname or ""

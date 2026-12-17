@@ -78,7 +78,6 @@ def _normalize(row: dict[str, object], *, layer: str = "lokale"):
         source_layer=layer,
         source_url="https://example.test/rcn.parquet",
         grid_degrees=0.02,
-        now_ms=1,
     )
     assert result is not None
     return result
@@ -490,7 +489,6 @@ def test_rcn_config_uses_official_export_pattern() -> None:
         "https://opendata.geoportal.gov.pl/InneDane/latest_exports/"
         "rcn_transakcje_ceny/PARQUET/12_transakcje_ceny_lokale.parquet"
     )
-    assert "państwowego zasobu geodezyjnego" in config.attribution
 
 
 @pytest.mark.parametrize(

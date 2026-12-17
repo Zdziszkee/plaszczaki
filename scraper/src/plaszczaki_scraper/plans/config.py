@@ -39,7 +39,6 @@ class PlanVoivodeship:
 @dataclass(frozen=True, slots=True)
 class PlanDefaults:
     rps: float
-    refresh_minutes: int
     timeout_seconds: float
 
 
@@ -67,9 +66,6 @@ class PlanSourceConfig:
     @property
     def has_services(self) -> bool:
         return any(self.services.values())
-
-    def urls(self) -> list[str]:
-        return [url for urls in self.services.values() for url in urls]
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,12 +167,6 @@ def _positive_number(value: Any, context: str) -> float:
     return float(value)
 
 
-def _positive_int(value: Any, context: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise ConfigError(f"{context} must be a positive integer")
-    return value
-
-
 def _parse_voivodeships(raw: Any) -> dict[str, PlanVoivodeship]:
     if not isinstance(raw, list) or not raw:
         raise ConfigError("metadata.voivodeships must be a non-empty array")
@@ -204,12 +194,11 @@ def _parse_voivodeships(raw: Any) -> dict[str, PlanVoivodeship]:
 def _parse_defaults(raw: Any) -> PlanDefaults:
     if not isinstance(raw, Mapping):
         raise ConfigError("'defaults' must be an object")
-    unknown = set(raw) - {"rps", "refresh_minutes", "timeout_seconds"}
+    unknown = set(raw) - {"rps", "timeout_seconds"}
     if unknown:
         raise ConfigError(f"Unknown keys in defaults: {sorted(unknown)}")
     return PlanDefaults(
         rps=_positive_number(raw.get("rps", 1.0), "defaults.rps"),
-        refresh_minutes=_positive_int(raw.get("refresh_minutes", 1440), "defaults.refresh_minutes"),
         timeout_seconds=_positive_number(
             raw.get("timeout_seconds", 25.0), "defaults.timeout_seconds"
         ),

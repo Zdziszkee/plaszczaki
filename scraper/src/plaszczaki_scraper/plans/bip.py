@@ -6,22 +6,10 @@ For those the only public evidence is the gmina BIP or its own website. This
 module reads an explicitly curated list of such pages and extracts the planning
 links they contain.
 
-Intended integration (deliberately not wired into ``enrich.py`` or the CLI yet)::
-
-    from plaszczaki_scraper.plans.bip import (
-        discover_bip,
-        filter_bip_links,
-        load_bip_sources,
-    )
-
-    sources = load_bip_sources()
-    with httpx.Client() as client:
-        for source in sources:
-            result = discover_bip(client, source)
-            logger.info(
-                "%s: %s (%s)", source.gmina, result.diagnostic.status, result.diagnostic.reason
-            )
-            links = filter_bip_links(result.links, kind="pog", limit=20)
+``plans.enrich`` consumes this module: it loads the curated list with
+``load_bip_sources`` and, when no WMS/WFS yields an act for a gmina, calls
+``discover_bip`` and ``filter_bip_links`` to record declared coverage. The
+curated list itself is produced by ``plans.bip_discovery``.
 
 The output is **coverage/declared only**. A link proves that the gmina has
 published or is preparing an act; it does not identify the zones covering a
@@ -200,10 +188,6 @@ class BipDiagnostic:
     url: str
     http_status: int | None = None
     links_found: int = 0
-
-    @property
-    def ok(self) -> bool:
-        return self.status == "ok"
 
 
 @dataclass(frozen=True, slots=True)

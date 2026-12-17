@@ -54,10 +54,6 @@ def plan_teryt(teryt: str) -> str:
     return teryt
 
 
-def is_krakow(teryt: str) -> bool:
-    return plan_teryt(teryt) == KRAKOW_TERYT
-
-
 def _slug(value: str) -> str:
     return _SLUG.sub("-", value.casefold()).strip("-")
 

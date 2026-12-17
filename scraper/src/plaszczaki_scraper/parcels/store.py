@@ -57,7 +57,6 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 """
 
-MAX_ATTEMPTS = 6
 RETRY_BASE_SECONDS = 60 * 60
 RETRY_MAX_SECONDS = 7 * 24 * 60 * 60
 
@@ -152,10 +151,6 @@ class ParcelStore:
                 ),
             )
 
-    def cache_delete(self, key: str) -> None:
-        with self.conn:
-            self.conn.execute("DELETE FROM cache WHERE key = ?", (key,))
-
     def prune_cache(self, *, now: int | None = None) -> int:
         current = _now_ms() if now is None else now
         with self.conn:
@@ -240,7 +235,7 @@ class ParcelStore:
                     due_at = excluded.due_at,
                     attempts = excluded.attempts,
                     last_error = excluded.last_error,
-                    force_plans = 0
+                    force_plans = max(job.force_plans, 0)
                 """,
                 (listing_id, current + delay * 1000, attempts, error[:500]),
             )
@@ -353,26 +348,6 @@ class ParcelStore:
                     json.dumps(payload, ensure_ascii=False, sort_keys=True),
                 ),
             )
-
-    def recent_observations(self, listing_id: int, limit: int = 5) -> list[dict[str, Any]]:
-        rows = self.conn.execute(
-            """
-            SELECT observed_at, change_kind, payload
-            FROM observation
-            WHERE listing_id = ?
-            ORDER BY observed_at DESC
-            LIMIT ?
-            """,
-            (listing_id, max(1, limit)),
-        ).fetchall()
-        return [
-            {
-                "observedAt": int(row["observed_at"]),
-                "changeKind": str(row["change_kind"]),
-                "payload": json.loads(row["payload"]),
-            }
-            for row in rows
-        ]
 
     def prune_observations(self, *, older_than_days: int = 365, now: int | None = None) -> int:
         current = _now_ms() if now is None else now

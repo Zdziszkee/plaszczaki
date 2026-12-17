@@ -5,21 +5,17 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from plaszczaki_scraper.config import RCN_RELATIVE_PATH, find_config_path
 
 
 @dataclass(frozen=True, slots=True)
 class RcnConfig:
-    source_page: str
     export_url: str
     object_kinds: tuple[str, ...]
     batch_rows: int
     grid_degrees: float
     request_timeout_seconds: float
-    attribution: str
-    comparables: dict[str, Any]
 
     def dataset_url(self, region_teryt: str, object_kind: str) -> str:
         return self.export_url.format(region=region_teryt, kind=object_kind)
@@ -40,12 +36,9 @@ def load_rcn_config(path: Path | None = None) -> RcnConfig:
     if not 0 < grid_degrees <= 0.1:
         raise ValueError("rcn.grid_degrees must be in (0, 0.1]")
     return RcnConfig(
-        source_page=str(payload["source_page"]),
         export_url=str(payload["export_url"]),
         object_kinds=object_kinds,
         batch_rows=batch_rows,
         grid_degrees=grid_degrees,
         request_timeout_seconds=float(payload.get("request_timeout_seconds", 900)),
-        attribution=str(payload["attribution"]),
-        comparables=dict(payload.get("comparables", {})),
     )

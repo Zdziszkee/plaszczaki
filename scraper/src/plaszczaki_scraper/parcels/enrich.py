@@ -638,7 +638,7 @@ def refresh_parcels(
     # workers: ParcelStore.__init__ creates the schema and runs migrations, and
     # two threads racing on that can fail intermittently. Reusing a fixed pool
     # also avoids opening a connection per group.
-    worker_stores = [ParcelStore() for _ in range(config.workers)]
+    worker_stores = [ParcelStore(store.path) for _ in range(config.workers)]
     available: queue.SimpleQueue[ParcelStore] = queue.SimpleQueue()
     for worker_store in worker_stores:
         available.put(worker_store)

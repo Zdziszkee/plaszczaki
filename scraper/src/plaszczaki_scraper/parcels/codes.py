@@ -57,24 +57,6 @@ LAND_USE_CATEGORIES: dict[str, LandCategory] = {
 
 _CASEFOLD_CODES = {code.casefold(): code for code in LAND_USE_CATEGORIES}
 
-LAND_CATEGORY_LABELS: dict[LandCategory, str] = {
-    "agricultural": "rolna",
-    "forest": "leśna",
-    "built_up": "budowlana",
-    "water": "wodna",
-    "other": "inna",
-    "unknown": "nieznana",
-}
-
-LAND_CATEGORY_DESCRIPTIONS: dict[LandCategory, str] = {
-    "agricultural": "grunty rolne (R, S, Ł, Ps, Br, Wsr, W, Lzr)",
-    "forest": "grunty leśne (Ls, Lz)",
-    "built_up": "grunty zabudowane i zurbanizowane (B, Ba, Bi, Bp, Bz, K, dr, Tk, Ti, Tp)",
-    "water": "grunty pod wodami (Wm, Wp, Ws)",
-    "other": "nieużytki i tereny różne (N, Tr)",
-    "unknown": "brak danych ewidencyjnych",
-}
-
 PLAN_STATUS_LABELS: dict[MpzpStatus, str] = {
     "binding": "obowiązuje",
     "adoption": "w trakcie przyjmowania",
@@ -128,10 +110,6 @@ def land_category(raw: object) -> LandCategory:
     return LAND_USE_CATEGORIES.get(code, "unknown")
 
 
-def land_category_label(category: LandCategory | None) -> str:
-    return LAND_CATEGORY_LABELS.get(category or "unknown", LAND_CATEGORY_LABELS["unknown"])
-
-
 def plan_status(raw: object) -> MpzpStatus:
     """Map a Rejestr Urbanistyczny status label or enum value to a stable value."""
     text = str(raw or "").strip().casefold()
@@ -142,8 +120,3 @@ def plan_status(raw: object) -> MpzpStatus:
 
 def plan_status_label(status: MpzpStatus | None) -> str:
     return PLAN_STATUS_LABELS.get(status or "unknown", PLAN_STATUS_LABELS["unknown"])
-
-
-def plan_status_is_current(status: MpzpStatus) -> bool:
-    """Whether a plan with this status shapes what may be built today."""
-    return status in {"binding", "adoption"}

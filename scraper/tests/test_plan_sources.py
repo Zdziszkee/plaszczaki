@@ -404,7 +404,6 @@ def test_build_payload_has_metadata_defaults_and_coverage() -> None:
     ]
     assert payload["defaults"] == {
         "rps": 1.0,
-        "refresh_minutes": 1440,
         "timeout_seconds": 25.0,
     }
     assert len(payload["sources"]) == 3

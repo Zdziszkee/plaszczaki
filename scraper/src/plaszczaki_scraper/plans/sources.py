@@ -418,7 +418,6 @@ def build_payload(
         },
         "defaults": {
             "rps": 1.0,
-            "refresh_minutes": 1440,
             "timeout_seconds": 25.0,
         },
         "sources": [source.to_dict() for source in deduped],

@@ -234,7 +234,6 @@ def import_dataset(
                         source_layer=source_layer,
                         source_url=url,
                         grid_degrees=config.grid_degrees,
-                        now_ms=0,
                     )
                     if normalized is None:
                         skipped_rows += 1

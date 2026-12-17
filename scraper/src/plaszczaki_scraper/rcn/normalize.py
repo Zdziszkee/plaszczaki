@@ -194,7 +194,6 @@ def normalize_row(
     source_layer: str,
     source_url: str,
     grid_degrees: float,
-    now_ms: int,
 ) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """Return a transaction/object pair, or ``None`` for an unusable source row."""
     county_teryt = _text(_pick(row, "TERYT")) or region_teryt

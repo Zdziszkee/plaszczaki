@@ -12,6 +12,7 @@ import pytest
 from plaszczaki_scraper.config import ConfigError, repo_root
 from plaszczaki_scraper.db import Database
 from plaszczaki_scraper.parcels.config import parse_parcels_config
+from plaszczaki_scraper.parcels.store import ParcelStore
 from plaszczaki_scraper.plans import enrich
 from plaszczaki_scraper.plans.bip import BipSource, BipSourceKind
 from plaszczaki_scraper.plans.config import (
@@ -145,7 +146,7 @@ def plan_source(
 def plan_config(*sources: PlanSourceConfig) -> PlanSourcesConfig:
     return PlanSourcesConfig(
         generated_at="2026-12-01T00:00:00Z",
-        defaults=PlanDefaults(rps=1000.0, refresh_minutes=1440, timeout_seconds=5.0),
+        defaults=PlanDefaults(rps=1000.0, timeout_seconds=5.0),
         voivodeships={
             "malopolskie": PlanVoivodeship(
                 id="malopolskie",
@@ -1452,6 +1453,42 @@ def test_refresh_plans_parallel_handles_distinct_parcels(
     assert sorted(calls) == sorted([KRZESZOWICE_PARCEL, "120606_4.0020.99/1"])
     assert report["groups"] == 2
     assert report["processed"] == 2
+
+
+def test_refresh_plans_workers_open_the_callers_store_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths: list[Path] = []
+
+    def fake_resolve(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        paths.append(kwargs["store"].path)
+        return [plan_row()]
+
+    monkeypatch.setattr(enrich, "resolve_listing_plans", fake_resolve)
+    custom_path = tmp_path / "custom" / "parcel.db"
+    with database(tmp_path) as db, ParcelStore(custom_path) as store:
+        for lat, lng in ((50.135, 19.633), (50.136, 19.634)):
+            db.conn.execute(
+                "INSERT INTO listing (property_type, parcel_id, lat, lng) VALUES ('plot', ?, ?, ?)",
+                (KRZESZOWICE_PARCEL, lat, lng),
+            )
+        db.conn.commit()
+
+        report = refresh_plans(
+            db,
+            store,
+            FakeParcelClient(),
+            plan_config(plan_source(kind="mpzp")),
+            build_parcel_config(),
+            limit=10,
+            now=1_700_000_000_000,
+            overrides={},
+            workers=4,
+        )
+
+    assert report["processed"] == 2
+    assert paths
+    assert set(paths) == {custom_path}
 
 
 def test_krakow_districts_use_the_city_wfs_with_a_zone(

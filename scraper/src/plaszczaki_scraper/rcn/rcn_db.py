@@ -65,32 +65,6 @@ OBJECT_COLUMNS = (
     "record_hash",
 )
 
-NULLABLE_TRANSACTION_COLUMNS = frozenset(
-    column
-    for column in TRANSACTION_COLUMNS
-    if column
-    not in {
-        "transaction_key",
-        "county_teryt",
-        "region_id",
-        "iip_namespace",
-        "local_id",
-        "record_hash",
-    }
-)
-NULLABLE_OBJECT_COLUMNS = frozenset(
-    column
-    for column in OBJECT_COLUMNS
-    if column
-    not in {
-        "object_key",
-        "region_id",
-        "object_kind",
-        "source_layer",
-        "record_hash",
-    }
-)
-
 
 def _now_ms() -> int:
     return int(time.time() * 1000)

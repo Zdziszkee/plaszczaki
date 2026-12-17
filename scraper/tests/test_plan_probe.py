@@ -62,7 +62,7 @@ def make_source(
 def make_config(*sources: PlanSourceConfig) -> PlanSourcesConfig:
     return PlanSourcesConfig(
         generated_at="2026-01-01T00:00:00Z",
-        defaults=PlanDefaults(rps=1.0, refresh_minutes=1440, timeout_seconds=60.0),
+        defaults=PlanDefaults(rps=1.0, timeout_seconds=60.0),
         voivodeships={},
         sources={source.id: source for source in sources},
         coverage={"total": len(sources)},
@@ -326,7 +326,7 @@ def write_plans_json(path: Path) -> None:
             "generated_at": "2026-01-01T00:00:00Z",
             "voivodeships": [{"id": "malopolskie", "name": "małopolskie", "teryt": "12"}],
         },
-        "defaults": {"rps": 1.0, "refresh_minutes": 1440, "timeout_seconds": 60.0},
+        "defaults": {"rps": 1.0, "timeout_seconds": 60.0},
         "sources": [
             {
                 "id": "PL.ZIPPZP.1",
