@@ -15,7 +15,7 @@
 ## Code
 - Import from the app root with the `#/*` alias (for example `#/db`, `#/lib/auth`, `#/components/ui/button`).
 - Routes live in `web/src/routes` and use `createFileRoute`; `web/src/routes/__root.tsx` is the app shell.
-- Server code: use `createServerFn` from `@tanstack/react-start` (see `web/src/routes/demo/drizzle.tsx`) or server route handlers via a route's `server.handlers` (see `web/src/routes/api/auth/$.ts`).
+- Server code: use `createServerFn` from `@tanstack/react-start` (see `web/src/lib/scraper-monitor.functions.ts`) or server route handlers via a route's `server.handlers` (see `web/src/routes/api/auth/$.ts`).
 - Database: schema in `web/src/db/schema.ts`, client in `web/src/db/index.ts`, Drizzle config in `web/drizzle.config.ts`. After schema changes use the drizzle-kit scripts: `bun run db:generate`, `bun run db:push`, `bun run db:migrate`.
 - Auth server config: `web/src/lib/auth.ts`; client: `web/src/lib/auth-client.ts`; handler: `web/src/routes/api/auth/$.ts`.
 - Do not edit the generated `web/src/routeTree.gen.ts`.

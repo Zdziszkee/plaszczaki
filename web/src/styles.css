@@ -14,8 +14,6 @@
 
 /* Not inline: utilities read these through the generated theme variables. */
 @theme {
-  --text-2xs: 0.6875rem;
-  --text-2xs--line-height: calc(1 / 0.6875);
   --text-3xs: 0.625rem;
   --text-3xs--line-height: calc(0.875 / 0.625);
 }
@@ -128,7 +126,6 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
-  --shadow-floating: 0 10px 24px rgb(0 0 0 / 0.18);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -380,43 +377,6 @@ body {
   font-size: 10px;
   font-weight: 600;
   line-height: 1.4;
-}
-
-.listing-plan-buildable {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-  margin: 0 0 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.listing-plan-buildable strong {
-  font-size: 12px;
-}
-
-.listing-plan-buildable-note {
-  color: var(--muted-foreground);
-  font-size: 10px;
-}
-
-.listing-plan-buildable--yes {
-  border-color: rgba(34, 197, 94, 0.45);
-  background: rgba(34, 197, 94, 0.1);
-}
-
-.listing-plan-buildable--no {
-  border-color: rgba(239, 68, 68, 0.45);
-  background: rgba(239, 68, 68, 0.1);
-}
-
-.listing-plan-buildable--conditional {
-  border-color: rgba(245, 158, 11, 0.45);
-  background: rgba(245, 158, 11, 0.12);
 }
 
 .listing-plan-conflict {
@@ -927,8 +887,7 @@ body {
   background-clip: padding-box;
 }
 
-.scrollbar-sleek:hover,
-.scrollbar-sleek-parent:hover .scrollbar-sleek {
+.scrollbar-sleek:hover {
   scrollbar-color: color-mix(in srgb, var(--muted-foreground) 48%, transparent) transparent;
 }
 

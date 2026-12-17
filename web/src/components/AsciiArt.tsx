@@ -1,14 +1,12 @@
-import { type CSSProperties, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 
 type AsciiArtProps = {
 	piece: string;
 	size?: number;
 	speed?: number;
-	look?: string;
 	mono?: boolean;
 	unconstrained?: boolean;
 	className?: string;
-	style?: CSSProperties;
 };
 
 /**
@@ -23,11 +21,9 @@ export default function AsciiArt({
 	piece,
 	size = 12,
 	speed = 1,
-	look,
 	mono = false,
 	unconstrained = false,
 	className,
-	style,
 }: AsciiArtProps) {
 	const hostRef = useRef<HTMLDivElement>(null);
 
@@ -40,7 +36,6 @@ export default function AsciiArt({
 		art.setAttribute("size", String(size));
 		art.setAttribute("speed", String(speed));
 		art.setAttribute("aria-hidden", "true");
-		if (look) art.setAttribute("look", look);
 		if (mono) art.setAttribute("mono", "");
 		if (unconstrained) {
 			art.style.maxWidth = "none";
@@ -51,7 +46,7 @@ export default function AsciiArt({
 		return () => {
 			art.remove();
 		};
-	}, [look, mono, piece, size, speed, unconstrained]);
+	}, [mono, piece, size, speed, unconstrained]);
 
-	return <div ref={hostRef} aria-hidden className={className} style={style} />;
+	return <div ref={hostRef} aria-hidden className={className} />;
 }

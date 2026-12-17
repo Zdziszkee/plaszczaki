@@ -10,7 +10,6 @@ import {
 	CardTitle,
 } from "#/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
-import { cn } from "#/lib/utils";
 
 export type ChartTable = {
 	columns: string[];
@@ -27,7 +26,6 @@ type ChartCardProps = {
 	interpretation: string;
 	table?: ChartTable;
 	children: React.ReactNode;
-	className?: string;
 };
 
 export default function ChartCard({
@@ -39,11 +37,10 @@ export default function ChartCard({
 	interpretation,
 	table,
 	children,
-	className,
 }: ChartCardProps) {
 	if (hidden) return null;
 	return (
-		<Card className={cn("gap-4 py-5", className)}>
+		<Card className="gap-4 py-5">
 			<CardHeader className="gap-1 px-5">
 				<div className="flex items-start justify-between gap-3">
 					<CardTitle className="text-base">{title}</CardTitle>
