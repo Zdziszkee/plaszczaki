@@ -23,7 +23,7 @@ import { sendAlertEmail, smtpConfigured } from "#/lib/alert-email.server";
 import { matchesAlert } from "#/lib/alert-engine";
 import { normalizeStoredAlertDefinition } from "#/lib/alert-validation";
 import { formatAreaAr, plotAreaM2, pricePerArPln } from "#/lib/listing-format";
-import { toListingRecord } from "#/lib/listing-record.server";
+import { toListingRecord } from "#/lib/listing-record";
 import type { ListingPreview, ListingRecord } from "#/lib/listing-types";
 
 const DEFAULT_BATCH_SIZE = 500;

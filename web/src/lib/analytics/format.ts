@@ -9,10 +9,6 @@ export const CHART_COLORS = [
 ] as const;
 
 const integer = new Intl.NumberFormat("pl-PL", { maximumFractionDigits: 0 });
-const compact = new Intl.NumberFormat("pl-PL", {
-	notation: "compact",
-	maximumFractionDigits: 1,
-});
 const monthFormat = new Intl.DateTimeFormat("pl-PL", {
 	month: "short",
 	year: "2-digit",
@@ -60,10 +56,6 @@ export function signedPercent(
 	return `${value > 0 ? "+" : ""}${formatted}%`;
 }
 
-export function compactNumber(value: number): string {
-	return compact.format(value);
-}
-
 export function monthLabel(key: string): string {
 	const match = /^(\d{4})-(\d{2})$/.exec(key);
 	if (!match) return key;
@@ -77,6 +69,7 @@ export function quarterLabel(key: string): string {
 	return key.replace(" Q", " · Q");
 }
 
+/** Room keys are already display labels ("1".."5+"). */
 export function roomLabel(key: string): string {
-	return key === "5+" ? "5+" : key;
+	return key;
 }

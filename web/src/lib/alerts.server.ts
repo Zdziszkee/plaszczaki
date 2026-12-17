@@ -22,7 +22,7 @@ import {
 	normalizeStoredAlertDefinition,
 	validateAlertDefinition,
 } from "#/lib/alert-validation";
-import { toListingRecord } from "#/lib/listing-record.server";
+import { toListingRecord } from "#/lib/listing-record";
 import type { ListingPreview } from "#/lib/listing-types";
 
 function iso(value: Date | null | undefined): string | null {
@@ -254,10 +254,6 @@ export async function markAllNotificationsData(
 	return { count: rows.length };
 }
 
-function preview(row: ListingPreview): ListingPreview {
-	return row;
-}
-
 const PREVIEW_PAGE_SIZE = 500;
 const PREVIEW_ITEM_LIMIT = 12;
 
@@ -297,31 +293,29 @@ export async function previewAlertData(
 			if (!matchesAlert(definition, record, now)) continue;
 			total += 1;
 			if (items.length >= PREVIEW_ITEM_LIMIT) continue;
-			items.push(
-				preview({
-					id: record.id,
-					title: record.title,
-					url: record.url,
-					image: record.images[0] ?? null,
-					sourceId: record.sourceId,
-					sourceLabel: record.sourceLabel,
-					offerType: record.offerType,
-					propertyType: record.propertyType,
-					pricePln: record.pricePln,
-					rentPln: record.rentPln,
-					areaM2: record.areaM2,
-					landAreaM2: record.landAreaM2,
-					rooms: record.rooms,
-					city: record.city,
-					district: record.district,
-					street: record.street,
-					publishedAt:
-						record.publishedAt === null
-							? null
-							: new Date(record.publishedAt).toISOString(),
-					firstSeenAt: new Date(record.firstSeenAt).toISOString(),
-				}),
-			);
+			items.push({
+				id: record.id,
+				title: record.title,
+				url: record.url,
+				image: record.images[0] ?? null,
+				sourceId: record.sourceId,
+				sourceLabel: record.sourceLabel,
+				offerType: record.offerType,
+				propertyType: record.propertyType,
+				pricePln: record.pricePln,
+				rentPln: record.rentPln,
+				areaM2: record.areaM2,
+				landAreaM2: record.landAreaM2,
+				rooms: record.rooms,
+				city: record.city,
+				district: record.district,
+				street: record.street,
+				publishedAt:
+					record.publishedAt === null
+						? null
+						: new Date(record.publishedAt).toISOString(),
+				firstSeenAt: new Date(record.firstSeenAt).toISOString(),
+			});
 		}
 		if (rows.length < PREVIEW_PAGE_SIZE) break;
 		cursor = rows[rows.length - 1]?.id ?? null;

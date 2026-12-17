@@ -9,8 +9,6 @@ const CACHE_TTL_MS = 15 * 60 * 1000;
 const FILE_TTL_MS = 6 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 12_000;
 
-export { MACRO_ATTRIBUTION } from "./types";
-
 type Json = Record<string, unknown>;
 
 function record(value: unknown): Json {

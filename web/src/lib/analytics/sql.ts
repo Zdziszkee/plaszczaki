@@ -320,10 +320,3 @@ export function analyticsUpperBoundIso(): string {
 		.toISOString()
 		.slice(0, 10);
 }
-
-/** "2024-03-14" -> "2024-03" */
-export const monthKey = (column: SQL): SQL => sql`substr(${column}, 1, 7)`;
-
-/** "2024-03-14" -> "2024 Q1" (sorts lexicographically). */
-export const quarterKey = (column: SQL): SQL =>
-	sql`substr(${column}, 1, 4) || ' Q' || cast((cast(substr(${column}, 6, 2) as integer) + 2) / 3 as text)`;

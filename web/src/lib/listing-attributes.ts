@@ -1,3 +1,4 @@
+import { formatDatePl, formatPln } from "#/lib/format";
 import type { ListingDetails } from "#/lib/listing-details";
 import {
 	BUILDING_MATERIAL_LABELS,
@@ -16,6 +17,7 @@ import {
 	WINDOWS_LABELS,
 } from "#/lib/listing-labels";
 import { formatParcelDate, landCategoryLabel } from "#/lib/parcel-labels";
+import { polishPlural } from "#/lib/plural";
 
 export type ListingAttribute = {
 	label: string;
@@ -29,12 +31,6 @@ export type ListingAttributeGroup = {
 
 const numberFormatter = new Intl.NumberFormat("pl-PL", {
 	maximumFractionDigits: 2,
-});
-
-const currencyFormatter = new Intl.NumberFormat("pl-PL", {
-	style: "currency",
-	currency: "PLN",
-	maximumFractionDigits: 0,
 });
 
 const distanceFormatter = new Intl.NumberFormat("pl-PL", {
@@ -76,7 +72,7 @@ export function formatFloorValue(
 }
 
 function formatMoney(value: number | null): string | null {
-	return value === null ? null : currencyFormatter.format(value);
+	return value === null ? null : formatPln(value);
 }
 
 function formatDateValue(
@@ -86,22 +82,15 @@ function formatDateValue(
 	if (!value) return null;
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) return null;
+	if (!withTime) return formatDatePl(date);
 	return new Intl.DateTimeFormat("pl-PL", {
 		dateStyle: "medium",
-		...(withTime ? { timeStyle: "short" as const } : {}),
+		timeStyle: "short",
 	}).format(date);
 }
 
 function formatBoolean(value: boolean | null): string | null {
 	return value === null ? null : value ? "Tak" : "Nie";
-}
-
-function plural(value: number, one: string, few: string, many: string): string {
-	const mod10 = value % 10;
-	const mod100 = value % 100;
-	if (value === 1) return one;
-	if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
-	return many;
 }
 
 function formatCount(
@@ -110,7 +99,9 @@ function formatCount(
 	few: string,
 	many: string,
 ): string | null {
-	return value === null ? null : `${value} ${plural(value, one, few, many)}`;
+	return value === null
+		? null
+		: `${value} ${polishPlural(value, one, few, many)}`;
 }
 
 function formatDistanceKm(value: number | null): string | null {

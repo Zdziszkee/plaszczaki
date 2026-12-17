@@ -4,7 +4,6 @@ import {
 	describeAlert,
 	listingFieldValue,
 	matchesAlert,
-	summarizeAlert,
 } from "./alert-engine";
 import {
 	ALERT_FIELD_GROUPS,
@@ -739,7 +738,7 @@ describe("alert description and field extraction", () => {
 		expect(description).toContain("Cena");
 		expect(description).toContain(" i ");
 		expect(description.length).toBeLessThanOrEqual(500);
-		expect(summarizeAlert(definition)).toBe(description);
+		expect(describeAlert(definition)).toBe(description);
 	});
 
 	it("describes conjunction with relative/radius conditions", () => {

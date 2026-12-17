@@ -1,3 +1,4 @@
+import { formatPln } from "#/lib/format";
 import type { ListingPreview } from "#/lib/listing-types";
 
 /**
@@ -11,12 +12,6 @@ import type { ListingPreview } from "#/lib/listing-types";
 
 const arFormatter = new Intl.NumberFormat("pl-PL", {
 	maximumFractionDigits: 2,
-});
-
-const currencyFormatter = new Intl.NumberFormat("pl-PL", {
-	style: "currency",
-	currency: "PLN",
-	maximumFractionDigits: 0,
 });
 
 /** Land area of a plot listing in m², falling back to the generic area. */
@@ -55,5 +50,5 @@ export function formatPricePerAr(
 	areaM2: number | null,
 ): string | null {
 	const perAr = pricePerArPln(pricePln, areaM2);
-	return perAr === null ? null : `${currencyFormatter.format(perAr)}/ar`;
+	return perAr === null ? null : `${formatPln(perAr)}/ar`;
 }

@@ -85,11 +85,6 @@ export type HistogramPayload = {
 	binWidth: number;
 };
 
-/** Per-chart time scope for the /analizy charts (independent of the global RCN/macrowindow). */
-export const CHART_MONTH_OPTIONS = [1, 3, 12, 36, 60, 120, 0] as const;
-export type ChartMonths = (typeof CHART_MONTH_OPTIONS)[number];
-export type ChartScope = { [key: string]: ChartMonths };
-
 export type OffersPayload = {
 	generatedAt: string;
 	propertyType: AnalyticsPropertyType;

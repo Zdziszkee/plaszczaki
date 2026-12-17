@@ -15,5 +15,3 @@ export function getContext() {
 		queryClient,
 	};
 }
-
-export type TanStackQueryContext = ReturnType<typeof getContext>;

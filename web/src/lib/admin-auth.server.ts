@@ -19,7 +19,7 @@ function expectedOrigin(): string {
 		} catch {
 			throw new SourceAdminError(
 				"VALIDATION",
-				"BETTER_AUTH_URL mała nieprawidłowy format",
+				"BETTER_AUTH_URL ma nieprawidłowy format",
 				500,
 			);
 		}
@@ -121,8 +121,9 @@ export async function adminSessionData(): Promise<AdminSessionResult> {
 		return { user: actor, isAdmin: true };
 	} catch (error) {
 		if (error instanceof SourceAdminError) {
-			if (error.code === "UNAUTHORIZED") return { user: null, isAdmin: false };
-			if (error.code === "FORBIDDEN") return { user: null, isAdmin: false };
+			if (error.code === "UNAUTHORIZED" || error.code === "FORBIDDEN") {
+				return { user: null, isAdmin: false };
+			}
 		}
 		throw error;
 	}

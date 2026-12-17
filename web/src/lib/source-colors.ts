@@ -51,9 +51,6 @@ const SOURCE_COLORS = {
 	nieruchomosciowi: "#e9d5ff",
 } as const satisfies Record<string, string>;
 
-/** Neutral color for a source outside the curated palette. */
-export const SOURCE_FALLBACK_COLOR = "#94a3b8";
-
 function hashString(value: string): number {
 	let hash = 0;
 	for (let index = 0; index < value.length; index += 1) {
