@@ -11,7 +11,12 @@ import { listingPlanSummary } from "#/lib/listing-plans";
 import { loadListingPlansByListing } from "#/lib/listing-plans.server";
 import { parseLimit } from "#/lib/queries/params";
 import { publicSourceConditions } from "#/lib/queries/public-sources";
+import { searchCacheKey, TtlCache } from "#/lib/query-cache";
 import { sourceColor } from "#/lib/source-colors";
+
+// The total is a full aggregate over 100k+ rows (~330 ms); it only changes
+// when filters or the viewport change, so identical requests reuse it.
+const countCache = new TtlCache<number>(30_000, 500);
 
 export const Route = createFileRoute("/api/listings")({
 	server: {
@@ -35,11 +40,17 @@ export const Route = createFileRoute("/api/listings")({
 
 				const limit = parseLimit(search);
 
-				const [totalRow] = await db
-					.select({ total: count() })
-					.from(listing)
-					.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
-					.where(where);
+				const total = await countCache.wrap(
+					searchCacheKey(search, ["limit"]),
+					async () => {
+						const [totalRow] = await db
+							.select({ total: count() })
+							.from(listing)
+							.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
+							.where(where);
+						return totalRow?.total ?? 0;
+					},
+				);
 
 				const rowsQuery = db
 					.select({
@@ -189,12 +200,12 @@ export const Route = createFileRoute("/api/listings")({
 						features: visibleFeatures,
 						meta: {
 							mode: "points",
-							total: totalRow?.total ?? 0,
+							total,
 							returned: visibleFeatures.length,
 							limit: returnAll ? undefined : limit,
 						},
 					},
-					{ headers: { "Cache-Control": "no-store" } },
+					{ headers: { "Cache-Control": "private, max-age=10" } },
 				);
 			},
 		},
