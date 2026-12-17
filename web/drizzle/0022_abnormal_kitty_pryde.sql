@@ -1,0 +1,1 @@
+CREATE INDEX `scraper_run_source_mode_started_idx` ON `scraper_run` (`source_id`,`mode`,`started_at`,`id`);

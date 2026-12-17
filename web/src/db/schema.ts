@@ -682,6 +682,12 @@ export const scraperRun = sqliteTable(
 	},
 	(table) => [
 		index("scraper_run_source_started_idx").on(table.sourceId, table.startedAt),
+		index("scraper_run_source_mode_started_idx").on(
+			table.sourceId,
+			table.mode,
+			table.startedAt,
+			table.id,
+		),
 		index("scraper_run_status_heartbeat_idx").on(
 			table.status,
 			table.heartbeatAt,

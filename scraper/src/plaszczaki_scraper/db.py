@@ -14,7 +14,7 @@ import sqlite3
 import time
 import uuid
 from collections.abc import Generator, Iterable, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -739,8 +739,14 @@ class Database:
         self.conn.execute("PRAGMA busy_timeout = 30000")
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.execute("PRAGMA synchronous = NORMAL")
+        # Keep the write-ahead log bounded: with a long-lived reader SQLite
+        # cannot reset the WAL, and without a size limit it grows without bound.
+        self.conn.execute("PRAGMA journal_size_limit = 67108864")
 
     def close(self) -> None:
+        # Passive: never blocks other readers/writers, just merges what it can.
+        with suppress(sqlite3.Error):
+            self.conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
         self.conn.close()
 
     def __enter__(self) -> Database:

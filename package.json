@@ -9,6 +9,7 @@
     "preview": "bun run --cwd web preview",
     "start": "bun run --cwd web start",
     "typecheck": "bun run --cwd web typecheck",
+    "test": "bun run --cwd web test",
     "check": "biome check",
     "format": "biome format --write",
     "lint": "biome lint",
