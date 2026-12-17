@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { and, desc, eq } from "drizzle-orm";
-import { db } from "#/db";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { db, searchIndexEnabled } from "#/db";
 import { listing, source, sourceCatalog } from "#/db/schema";
 import {
 	listingSearchConditions,
@@ -25,6 +25,14 @@ export const Route = createFileRoute("/api/listings/search")({
 				}
 
 				const limit = parseLimit(search, 8, 20);
+				// FTS5 prefix match per folded token, same AND semantics as the
+				// instr() scan it replaces.
+				const match = parsed.tokens
+					.map((token) => `"${token.replaceAll('"', '""')}"*`)
+					.join(" AND ");
+				const textCondition = searchIndexEnabled
+					? sql`${listing.id} IN (SELECT rowid FROM listing_search WHERE listing_search MATCH ${match})`
+					: and(...listingSearchConditions(parsed.tokens));
 				const rows = await db
 					.select({
 						id: listing.id,
@@ -46,12 +54,7 @@ export const Route = createFileRoute("/api/listings/search")({
 					.from(listing)
 					.innerJoin(source, eq(source.id, listing.sourceId))
 					.innerJoin(sourceCatalog, eq(sourceCatalog.id, listing.sourceId))
-					.where(
-						and(
-							...listingSearchConditions(parsed.tokens),
-							...publicSourceConditions,
-						),
-					)
+					.where(and(textCondition, ...publicSourceConditions))
 					.orderBy(
 						listingSearchRank(parsed.text),
 						desc(listing.lastSeenAt),

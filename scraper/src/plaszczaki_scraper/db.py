@@ -725,12 +725,19 @@ class Database:
         self.conn.execute("PRAGMA busy_timeout = 30000")
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.execute("PRAGMA synchronous = NORMAL")
+        # Defaults are a 2 MB cache and no mmap, far too small for a 6.5 GB file.
+        self.conn.execute("PRAGMA cache_size = -131072")
+        self.conn.execute("PRAGMA mmap_size = 1073741824")
+        self.conn.execute("PRAGMA temp_store = MEMORY")
         # Keep the write-ahead log bounded: with a long-lived reader SQLite
         # cannot reset the WAL, and without a size limit it grows without bound.
         self.conn.execute("PRAGMA journal_size_limit = 67108864")
 
     def close(self) -> None:
-        # Passive: never blocks other readers/writers, just merges what it can.
+        # Refresh planner statistics for tables that changed a lot, then merge
+        # the WAL back (passive: never blocks other readers/writers).
+        with suppress(sqlite3.Error):
+            self.conn.execute("PRAGMA optimize")
         with suppress(sqlite3.Error):
             self.conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
         self.conn.close()

@@ -144,6 +144,31 @@ function likePattern(value: string): string {
 }
 
 /**
+ * Folded, concatenated haystack of every searchable listing column, for a
+ * table alias (`listing`, `new`, `old`, or "" for the bare table). The fold
+ * chain is built from the shared `SEARCH_FOLD_PAIRS` list so the FTS index,
+ * the fallback scan and `foldSearchText` on the client stay in sync.
+ */
+export function foldedListingHaystack(prefix: string): string {
+	const p = prefix ? `${prefix}.` : "";
+	let expression = `lower(coalesce(${p}title, '') || ' ' ||
+		coalesce(${p}external_id, '') || ' ' ||
+		cast(${p}id as text) || ' ' ||
+		coalesce(${p}address_text, '') || ' ' ||
+		coalesce(${p}city, '') || ' ' ||
+		coalesce(${p}street, '') || ' ' ||
+		coalesce(${p}district, '') || ' ' ||
+		coalesce(${p}commune, '') || ' ' ||
+		coalesce(${p}county, '') || ' ' ||
+		coalesce(${p}voivodeship, '') || ' ' ||
+		coalesce(${p}parcel_id, ''))`;
+	for (const [from, to] of SEARCH_FOLD_PAIRS) {
+		expression = `replace(${expression}, '${from}', '${to}')`;
+	}
+	return expression;
+}
+
+/**
  * One condition per token: the token must appear in the title, either id, the
  * address fields or the parcel id. Tokens are already folded by
  * `parseListingSearch`.
@@ -152,19 +177,7 @@ function likePattern(value: string): string {
  * once per row instead of once per column.
  */
 export function listingSearchConditions(tokens: string[]): SQL[] {
-	const haystack = foldedColumn(sql`
-		coalesce(${listing.title}, '') || ' ' ||
-		coalesce(${listing.externalId}, '') || ' ' ||
-		cast(${listing.id} as text) || ' ' ||
-		coalesce(${listing.addressText}, '') || ' ' ||
-		coalesce(${listing.city}, '') || ' ' ||
-		coalesce(${listing.street}, '') || ' ' ||
-		coalesce(${listing.district}, '') || ' ' ||
-		coalesce(${listing.commune}, '') || ' ' ||
-		coalesce(${listing.county}, '') || ' ' ||
-		coalesce(${listing.voivodeship}, '') || ' ' ||
-		coalesce(${listing.parcelId}, '')
-	`);
+	const haystack = sql.raw(foldedListingHaystack("listing"));
 	return tokens.map((token) => sql`instr(${haystack}, ${token}) > 0`);
 }
 
