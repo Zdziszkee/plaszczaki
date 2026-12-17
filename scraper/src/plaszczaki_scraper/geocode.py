@@ -1820,21 +1820,6 @@ class GeocodeWorker:
             require_house_number=require_house_number,
         )
 
-    def _candidate(
-        self,
-        listing: Listing,
-        item: Any,
-        address: AddressQuery | None,
-        *,
-        require_house_number: bool = False,
-    ) -> Candidate | str:
-        return self.resolver.candidate(
-            listing,
-            item,
-            address,
-            require_house_number=require_house_number,
-        )
-
     def _regions_for_point(self, lat: float, lng: float) -> set[str]:
         matches: set[str] = set()
         for region in self.regions.config.regions.values():

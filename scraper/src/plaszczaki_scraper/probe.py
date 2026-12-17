@@ -13,7 +13,6 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from plaszczaki_scraper.adapters.base import ParseError
 from plaszczaki_scraper.adapters.registry import build_adapter
@@ -296,7 +295,3 @@ def probe_sources(
     temporary.replace(target)
     report["output"] = str(target)
     return report
-
-
-def host_of(url: str) -> str:
-    return urlsplit(url).netloc.lower().removeprefix("www.")

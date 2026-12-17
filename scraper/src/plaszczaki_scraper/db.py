@@ -15,7 +15,7 @@ import time
 import uuid
 from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -423,20 +423,6 @@ class UpsertResult(StrEnum):
     INSERTED = "inserted"
     UPDATED = "updated"
     UNCHANGED = "unchanged"
-
-
-@dataclass(frozen=True, slots=True)
-class RunSummary:
-    inserted: int = 0
-    updated: int = 0
-    unchanged: int = 0
-    details_ok: int = 0
-    details_failed: int = 0
-    removed: int = 0
-    out_of_scope: int = 0
-    skipped_region: int = 0
-    skipped_robots: int = 0
-    http_errors: int = 0
 
 
 def default_database_path() -> Path:
@@ -1589,42 +1575,6 @@ class Database:
             )
         return after
 
-    def reschedule_source(
-        self,
-        source_id: str,
-        mode: str = "incremental",
-        *,
-        now_ms: int | None = None,
-    ) -> dict[str, Any] | None:
-        """Schedule the next periodic run after a worker releases its claim."""
-        self._validate_mode(mode)
-        now = _now_ms() if now_ms is None else now_ms
-        with self.transaction():
-            catalog = self.conn.execute(
-                "SELECT * FROM source_catalog WHERE id = ?",
-                (source_id,),
-            ).fetchone()
-            if catalog is None:
-                return None
-            schedule = self._ensure_schedule_row(source_id, mode, now)
-            if schedule is None:
-                return None
-            next_run = catalog["next_run_at_override"]
-            if next_run is None:
-                next_run = now + self._period_minutes(catalog) * MINUTE_MS
-            self.conn.execute(
-                """
-                UPDATE source_schedule SET next_run_at = ?, updated_at = ?
-                WHERE source_id = ? AND mode = ?
-                """,
-                (next_run, now, source_id, mode),
-            )
-            schedule = self.conn.execute(
-                "SELECT * FROM source_schedule WHERE source_id = ? AND mode = ?",
-                (source_id, mode),
-            ).fetchone()
-        return dict(schedule) if schedule is not None else None
-
     def get_listing(self, source_id: str, external_id: str) -> Listing | None:
         row = self.conn.execute(
             "SELECT * FROM listing WHERE source_id = ? AND external_id = ?",
@@ -1956,27 +1906,6 @@ class Database:
             ).fetchone()
         return int(row["count"]) if row is not None else 0
 
-    def count_by_axes(
-        self,
-    ) -> dict[tuple[str, str | None, str, str], int]:
-        """Count stored listings by (source, voivodeship, offer, property)."""
-        rows = self.conn.execute(
-            """
-            SELECT source_id, voivodeship, offer_type, property_type, COUNT(*) AS count
-            FROM listing
-            GROUP BY source_id, voivodeship, offer_type, property_type
-            """,
-        ).fetchall()
-        return {
-            (
-                str(row["source_id"]),
-                None if row["voivodeship"] is None else str(row["voivodeship"]),
-                str(row["offer_type"]),
-                str(row["property_type"]),
-            ): int(row["count"])
-            for row in rows
-        }
-
     @staticmethod
     def _is_stale_run(row: sqlite3.Row, *, now_ms: int, stale_after_ms: int) -> bool:
         heartbeat = row["heartbeat_at"]
@@ -2216,10 +2145,6 @@ class Database:
                 ),
             )
         return int(cursor.lastrowid or 0)
-
-    def claim_run(self, **kwargs: Any) -> int | None:
-        """Explicit alias for callers that treat ``start_run`` as a queue claim."""
-        return self.start_run(**kwargs)
 
     def claim_run_ownership(self, *, run_id: int, worker_id: str) -> bool:
         """Verify a worker still owns a running claim and refresh its heartbeat."""

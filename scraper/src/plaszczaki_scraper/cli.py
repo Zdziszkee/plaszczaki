@@ -431,7 +431,6 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="inventory raw page fields and report parsed canonical coverage",
     )
-    probe.add_argument("--limit", type=int)
     probe.add_argument("--rps", type=float, default=1.0)
 
     geocode = subparsers.add_parser(

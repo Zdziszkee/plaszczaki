@@ -89,14 +89,6 @@ def base_url() -> str:
     return os.environ.get("LLM_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
 
 
-def allow_retention_models() -> bool:
-    return os.environ.get("LLM_ALLOW_RETENTION_FREE_MODELS", "").lower() in {
-        "1",
-        "true",
-        "yes",
-    }
-
-
 def allow_paid_fallback() -> bool:
     return os.environ.get("LLM_ALLOW_PAID_FALLBACK", "").lower() in {
         "1",

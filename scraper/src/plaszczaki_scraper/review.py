@@ -43,6 +43,7 @@ POSTAL_RE = re.compile(r"\d{2}-\d{3}")
 JSONLD_RE = re.compile(r"application/ld\+json", re.I)
 
 DEFAULT_RECHECK_DAYS = 90
+DEFAULT_RECHECK_DAYS = 90
 MAX_CRAWL_DELAY_SECONDS = 10.0
 
 

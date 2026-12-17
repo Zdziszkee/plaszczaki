@@ -67,8 +67,6 @@ class WatchJob:
     offer_types: tuple[str, ...]
     next_due_at: int
     period_minutes: int
-    query_count: int | None = None
-    planning_error: str | None = None
 
 
 def watch_mode(
@@ -391,8 +389,6 @@ def _job_for_source(
     now_ms: int,
     *,
     dry_run: bool = False,
-    query_count: int | None = None,
-    planning_error: str | None = None,
 ) -> WatchJob:
     del catalog  # Kept in the signature so callers cannot accidentally use stale config state.
     _, period, next_due = _schedule_state(db, source, mode, now_ms, dry_run=dry_run)
@@ -405,8 +401,6 @@ def _job_for_source(
         offer_types=tuple(offer_types),
         next_due_at=next_due,
         period_minutes=period,
-        query_count=query_count,
-        planning_error=planning_error,
     )
 
 
@@ -568,84 +562,6 @@ def _status_name(rank: int) -> str:
         if value == rank:
             return name
     return "partial"
-
-
-def _execute_lane(
-    job: WatchJob,
-    *,
-    db: Database,
-    regions: RegionRegistry,
-    dry_run: bool,
-    on_saved: Callable[[Sequence[Listing]], None] | None,
-    limit: int | None,
-    deadline_at: float,
-    claim: Any = None,
-) -> dict[str, Any]:
-    """Execute one lane of an already-claimed source cycle."""
-    source = job.source
-    mode = job.mode
-    client: HttpClient | None = None
-    try:
-        adapter = build_adapter(source, regions=regions)
-        queries = _filtered_queries(adapter, job.region_ids, job.offer_types)
-        query_count = len(queries)
-        query_offset = _query_offset(db, source.id, mode, query_count)
-        client = HttpClient(
-            rps=source.rps,
-            ua=source.user_agent or user_agent(),
-            fetch_mode=source.fetch_mode,
-            browser_headless=source.browser_headless,
-            browser_solve_cloudflare=source.browser_solve_cloudflare,
-            browser_wait_ms=source.browser_wait_ms,
-            crawl_delay_mode=source.crawl_delay_mode,
-        )
-        result = Runner(
-            options=RunOptions(
-                source_id=source.id,
-                mode=mode,
-                regions=job.region_ids,
-                offer_types=job.offer_types,
-                newest_only=True,
-                incremental_pages=source.incremental_pages,
-                dry_run=dry_run,
-                limit=limit,
-                lane=job.lane,
-                query_offset=query_offset,
-                deadline_at=int(time.time() * 1000 + _remaining_seconds(deadline_at) * 1000),
-            ),
-            adapter=adapter,
-            db=db,
-            client=client,
-            regions=regions,
-            source_config=source,
-            on_saved=on_saved,
-        ).run()
-        result["query_offset"] = query_offset
-        result["query_count"] = query_count
-        if query_count == 0:
-            if result.get("status") == "empty":
-                result["status"] = "ok"
-            result["warning"] = "adapter emitted no queries for the scheduled scope"
-            logger.warning("watch source=%s emitted no queries", source.id)
-        if not dry_run:
-            _persist_query_rotation(db, job, query_count, query_offset, result, limit)
-        return {"source_id": source.id, "mode": mode, **result}
-    except Exception as exc:  # keep one broken adapter from stopping the pass
-        logger.exception("watch source failed: %s", source.id)
-        if not dry_run:
-            _record_failed_run(db, job, exc, claim)
-        return {
-            "source_id": source.id,
-            "mode": mode,
-            "status": "failed",
-            "error": f"{type(exc).__name__}: {exc}",
-        }
-    finally:
-        if client is not None:
-            try:
-                client.close()
-            except Exception:
-                logger.exception("watch client close failed: %s", source.id)
 
 
 def _source_lane_jobs(

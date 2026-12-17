@@ -22,7 +22,6 @@ class FieldSpec:
     applies_to: str = "1"
 
 
-_ALL = "1"
 _RESIDENTIAL = "property_type IN ('flat', 'house', 'room')"
 _RENT = "offer_type = 'rent'"
 _AUCTION = "offer_type = 'auction'"
