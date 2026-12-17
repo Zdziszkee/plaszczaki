@@ -1,7 +1,6 @@
 import {
 	createFileRoute,
 	Link,
-	redirect,
 	useNavigate,
 	useRouter,
 } from "@tanstack/react-router";
@@ -32,22 +31,15 @@ import type {
 import {
 	deleteAlert,
 	getAlertsPageData,
-	getCurrentUser,
 	markAllNotificationsRead,
 	markNotificationRead,
 	toggleAlert,
 } from "#/lib/alerts.functions";
 import { authClient } from "#/lib/auth-client";
+import { clearCurrentUser } from "#/lib/current-user";
 import { cn } from "#/lib/utils";
 
 export const Route = createFileRoute("/alerty")({
-	beforeLoad: async () => {
-		const user = await getCurrentUser();
-		if (!user) {
-			throw redirect({ to: "/login", search: { next: "/alerty" } });
-		}
-		return { user };
-	},
 	loader: async () => getAlertsPageData(),
 	head: () => ({
 		meta: [
@@ -230,6 +222,7 @@ function AlertsPage() {
 		setSigningOut(true);
 		try {
 			await authClient.signOut();
+			clearCurrentUser();
 			await router.invalidate();
 			await navigate({
 				to: "/login",
@@ -271,7 +264,7 @@ function AlertsPage() {
 					</Button>
 					<div className="ml-auto hidden flex-wrap items-center gap-2 lg:flex">
 						<span className="max-w-56 truncate text-xs text-muted-foreground">
-							{user.name} · {user.email}
+							{user ? `${user.name} · ${user.email}` : null}
 						</span>
 						<Button
 							type="button"

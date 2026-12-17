@@ -149,6 +149,10 @@ export default function AlertEditor({
 	const [preview, setPreview] = useState<AlertPreviewResult | null>(null);
 	const [previewState, setPreviewState] = useState<PreviewState>("incomplete");
 	const previewRequest = useRef(0);
+	const baselineKey = useMemo(
+		() => JSON.stringify(baseline.definition),
+		[baseline],
+	);
 
 	const summary = useMemo(() => {
 		try {
@@ -181,6 +185,15 @@ export default function AlertEditor({
 			return;
 		}
 
+		// An untouched rule needs no live preview: it scans every listing
+		// server-side (~3 s on the full database) and its result is already
+		// known from the saved matches.
+		if (JSON.stringify(normalized) === baselineKey) {
+			setPreview(null);
+			setPreviewState("idle");
+			return;
+		}
+
 		setPreviewState("loading");
 
 		const timer = setTimeout(() => {
@@ -197,8 +210,12 @@ export default function AlertEditor({
 				});
 		}, 350);
 
-		return () => clearTimeout(timer);
-	}, [definition, conditionCount]);
+		return () => {
+			clearTimeout(timer);
+			// Ignore a response that arrives after unmount or a newer edit.
+			if (previewRequest.current === requestId) previewRequest.current += 1;
+		};
+	}, [definition, conditionCount, baselineKey]);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();

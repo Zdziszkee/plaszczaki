@@ -24,6 +24,7 @@ import {
 } from "#/lib/alert-validation";
 import { toListingRecord } from "#/lib/listing-record";
 import type { ListingPreview } from "#/lib/listing-types";
+import { TtlCache } from "#/lib/query-cache";
 
 function iso(value: Date | null | undefined): string | null {
 	return value ? value.toISOString() : null;
@@ -256,11 +257,22 @@ export async function markAllNotificationsData(
 
 const PREVIEW_PAGE_SIZE = 500;
 const PREVIEW_ITEM_LIMIT = 12;
+// A preview walks every listing, so identical definitions (re-editing,
+// reverting an edit, several tabs) reuse the previous scan for a minute.
+const previewCache = new TtlCache<AlertPreviewResult>(60_000, 50);
 
 export async function previewAlertData(
 	definitionInput: unknown,
 ): Promise<AlertPreviewResult> {
 	const definition: AlertDefinition = validateAlertDefinition(definitionInput);
+	return previewCache.wrap(JSON.stringify(definition), () =>
+		scanAlertPreview(definition),
+	);
+}
+
+async function scanAlertPreview(
+	definition: AlertDefinition,
+): Promise<AlertPreviewResult> {
 	const usedFields = new Set(alertConditionFields(definition));
 	const now = new Date();
 	const items: ListingPreview[] = [];

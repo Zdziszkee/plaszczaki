@@ -5,6 +5,7 @@ import {
 	analyticsRcnPoint,
 	analyticsRcnVolume,
 } from "#/db/schema";
+import { TtlCache } from "#/lib/query-cache";
 import { type CpiSnapshot, cpiSnapshot } from "./cpi.server";
 import { ensureRcnRollup } from "./rollup.server";
 import {
@@ -209,7 +210,17 @@ function totalPriceHistogram(
 	});
 }
 
+const payloadCache = new TtlCache<RcnPayload>(60_000, 20);
+
 export async function rcnPayload(
+	filters: AnalyticsSearch,
+): Promise<RcnPayload> {
+	return payloadCache.wrap(JSON.stringify(filters), () =>
+		computeRcnPayload(filters),
+	);
+}
+
+async function computeRcnPayload(
 	filters: AnalyticsSearch,
 ): Promise<RcnPayload> {
 	await ensureRcnRollup();

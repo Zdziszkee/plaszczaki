@@ -21,6 +21,7 @@ import {
 } from "#/components/ui/dropdown-menu";
 import { Spinner } from "#/components/ui/spinner";
 import { authClient } from "#/lib/auth-client";
+import { clearCurrentUser } from "#/lib/current-user";
 import ScraperStatusPill from "./ScraperStatusPill";
 import ThemeToggle from "./ThemeToggle";
 
@@ -72,6 +73,7 @@ export default function Header() {
 		setSigningOut(true);
 		try {
 			await authClient.signOut();
+			clearCurrentUser();
 			await router.invalidate();
 			await navigate({ to: "/login", search: { next: "/" }, replace: true });
 		} finally {

@@ -13,6 +13,7 @@ import { listing, source, sourceCatalog } from "#/db/schema";
 import { effectiveMarketExpression } from "#/lib/listing-filters";
 import { CONDITION_LABELS } from "#/lib/listing-labels";
 import { publicSourceConditions } from "#/lib/queries/public-sources";
+import { TtlCache } from "#/lib/query-cache";
 import { createRepresentatives, dropRepresentatives } from "./offers-dedupe";
 import {
 	foldCity,
@@ -201,7 +202,19 @@ const PLOT_BUCKET_KEY = sql`case
 	else '4'
 end`;
 
+// Analytics payloads take seconds to build over the full database and only
+// change when the scraper writes, so identical filter sets are reused briefly.
+const payloadCache = new TtlCache<OffersPayload>(60_000, 20);
+
 export async function offersPayload(
+	filters: AnalyticsSearch,
+): Promise<OffersPayload> {
+	return payloadCache.wrap(JSON.stringify(filters), () =>
+		computeOffersPayload(filters),
+	);
+}
+
+async function computeOffersPayload(
 	filters: AnalyticsSearch,
 ): Promise<OffersPayload> {
 	const representatives = await createRepresentatives();

@@ -8,6 +8,7 @@ import {
 } from "#/db/schema";
 import { effectiveMarketExpression } from "#/lib/listing-filters";
 import { publicSourceConditions } from "#/lib/queries/public-sources";
+import { TtlCache } from "#/lib/query-cache";
 import { cpiSnapshot } from "./cpi.server";
 import { createRepresentatives, dropRepresentatives } from "./offers-dedupe";
 import { ensureRcnRollup } from "./rollup.server";
@@ -30,7 +31,17 @@ const RCN_FROM = sql`${analyticsRcnPoint} left join ${analyticsCpiMonth} on ${an
  * representative per canonical key, like the offers section, so a cross-posted
  * flat does not weigh several times against a single transaction median.
  */
+const payloadCache = new TtlCache<GapPayload>(60_000, 20);
+
 export async function gapPayload(
+	filters: AnalyticsSearch,
+): Promise<GapPayload> {
+	return payloadCache.wrap(JSON.stringify(filters), () =>
+		computeGapPayload(filters),
+	);
+}
+
+async function computeGapPayload(
 	filters: AnalyticsSearch,
 ): Promise<GapPayload> {
 	await ensureRcnRollup();

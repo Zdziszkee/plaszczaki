@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { getCurrentUser } from "#/lib/alerts.functions";
+import { currentUser } from "#/lib/current-user";
 import ErrorComponent from "../components/ErrorComponent";
 import Footer from "../components/Footer";
 import Header from "../components/Header";
@@ -25,9 +26,9 @@ const THEME_INIT_SCRIPT = `(function(){try{var stored=window.localStorage.getIte
 export const Route = createRootRouteWithContext<MyRouterContext>()({
 	beforeLoad: async ({ location }) => {
 		if (location.pathname === "/login" || location.pathname === "/register") {
-			return;
+			return { user: null };
 		}
-		const user = await getCurrentUser();
+		const user = await currentUser(getCurrentUser);
 		if (!user) {
 			throw redirect({
 				to: "/login",

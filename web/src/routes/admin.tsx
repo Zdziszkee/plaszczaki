@@ -19,6 +19,7 @@ import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { getAdminSession } from "#/lib/admin.functions";
 import { authClient } from "#/lib/auth-client";
+import { clearCurrentUser } from "#/lib/current-user";
 
 export const Route = createFileRoute("/admin")({
 	beforeLoad: async ({ location }) => {
@@ -62,6 +63,7 @@ function AdminLayout() {
 			if (result.error) {
 				throw new Error(result.error.message || "Nie udało się wylogować.");
 			}
+			clearCurrentUser();
 			await router.invalidate();
 			await navigate({
 				to: "/login",
