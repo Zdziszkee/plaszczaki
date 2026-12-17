@@ -465,9 +465,8 @@ class Runner:
 
         self._newest_sort_applied = False
         logger.warning(
-            "source %s has no newest sort available; scanning up to %s page(s) as-is",
+            "source %s has no newest sort available; scanning every page as-is",
             self.options.source_id,
-            self.options.incremental_pages,
         )
         return query
 
@@ -475,7 +474,10 @@ class Runner:
         page = 1
         total_pages = 1
         max_pages = self.options.max_pages
-        if self.options.newest_only:
+        # Without a newest-first sort the page cap would rescan the same first
+        # pages forever and never reach the rest of the catalogue (e.g. an
+        # investment on page 12 of 12), so only cap sorted sources.
+        if self.options.newest_only and self._newest_sort_applied:
             configured = self.options.incremental_pages
             max_pages = min(max_pages or configured, configured)
         logger.info("discover %s page %s", query.key, page)

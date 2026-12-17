@@ -219,7 +219,7 @@ def test_hydrate_details_false_saves_search_cards(tmp_path: Path) -> None:
         assert db.count_listings("fake") == 2
 
 
-def test_incremental_without_newest_sort_flags_truncated_coverage(tmp_path: Path) -> None:
+def test_incremental_without_newest_sort_scans_every_page(tmp_path: Path) -> None:
     adapter = FakeAdapter()
     client = FakeClient()
     config = replace(_source_config(), newest_param=None, newest_value=None)
@@ -245,13 +245,44 @@ def test_incremental_without_newest_sort_flags_truncated_coverage(tmp_path: Path
             source_config=config,
         ).run()
 
+        # Without a newest sort the page cap cannot be honoured, otherwise the
+        # same first pages would be rescanned forever.
         assert result["status"] == "ok"
-        assert result["pages_scanned"] == 2
+        assert result["pages_scanned"] == 5
         assert result["pages_available"] == 5
-        assert result["coverage_truncated"] == 1
+        assert result["coverage_truncated"] == 0
         samples = [sample for sample in result["error_samples"] if sample["kind"] == "coverage"]
-        assert len(samples) == 1
-        assert "no newest sort available" in samples[0]["error"]
+        assert samples == []
+
+
+def test_incremental_without_newest_sort_still_respects_max_pages(tmp_path: Path) -> None:
+    adapter = FakeAdapter()
+    client = FakeClient()
+    config = replace(_source_config(), newest_param=None, newest_value=None)
+    with _database(tmp_path) as db:
+        db.upsert_source(
+            source_id="fake",
+            label="Fake",
+            homepage_url="https://example.test",
+            adapter="fake",
+        )
+
+        result = Runner(
+            options=RunOptions(
+                source_id="fake",
+                mode="incremental",
+                newest_only=True,
+                incremental_pages=2,
+                max_pages=3,
+            ),
+            adapter=cast(Adapter, adapter),
+            db=db,
+            client=cast(HttpClient, client),
+            regions=RegionRegistry(load_regions_config()),
+            source_config=config,
+        ).run()
+
+        assert result["pages_scanned"] == 3
 
 
 def test_404_past_first_page_ends_pagination_without_an_error(tmp_path: Path) -> None:
