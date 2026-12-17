@@ -28,7 +28,9 @@ LAND_USE_CATEGORIES: dict[str, LandCategory] = {
     "S": "agricultural",
     "Ł": "agricultural",
     "Ps": "agricultural",
-    "Br": "agricultural",
+    # "Grunty rolne zabudowane": a farmstead (siedlisko), i.e. land that is
+    # already built up, so it counts as building land in our categories.
+    "Br": "built_up",
     "Wsr": "agricultural",
     "W": "agricultural",
     "Lzr": "agricultural",

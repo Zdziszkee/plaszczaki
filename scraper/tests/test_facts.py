@@ -416,6 +416,20 @@ def test_plot_without_confirmed_building_rights_keeps_null_fact() -> None:
     assert negative["features"]["building_plot"] is False
 
 
+def test_siedlisko_plot_counts_as_building_plot() -> None:
+    payload = _extract(
+        _row(
+            property_type="plot",
+            area_m2=None,
+            land_area_m2=1500,
+            title="Działka siedliskowa",
+            description="Siedlisko z domem, stodołą i media.",
+        )
+    )
+
+    assert payload["features"]["building_plot"] is True
+
+
 def test_extracted_facts_extra_can_confirm_objective_features() -> None:
     payload = _extract(
         _row(

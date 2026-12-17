@@ -73,9 +73,10 @@
 			"warunki zabudowy",
 			"pod zabudowe",
 			"zabudowy jednorodzinnej",
-			"pozwolenie na budowe"
+			"pozwolenie na budowe",
+			"siedliskow"
 		],
-		"plot_negative": ["rolna", "rolne", "lesna", "lesne", "siedliskow", "rekreacyjn", "ogrodowa", "ogrodowe"],
+		"plot_negative": ["rolna", "rolne", "lesna", "lesne", "rekreacyjn", "ogrodowa", "ogrodowe"],
 		"nature_forest": ["przy lesie", "obok lasu", "w lesie", "nad lesiem", "z lasem", "lasem", "lesie", "lasu", "puszczy", "boru"],
 		"nature_lake": ["nad jeziorem", "przy jeziorze", "obok jeziora", "jezior", "staw", "zalew", "zbiornik"],
 		"nature_river": ["nad rzeka", "przy rzece", "rzeki", "rzeka", "strumien", "potok", "widok na wode", "linia brzegowa"],

@@ -143,7 +143,7 @@ def test_land_category_codes() -> None:
     assert normalize_land_use("") is None
     assert normalize_land_use("Rolna") is None
     assert land_category("R") == "agricultural"
-    assert land_category("Br") == "agricultural"
+    assert land_category("Br") == "built_up"
     assert land_category("Ls") == "forest"
     assert land_category("Bp") == "built_up"
     assert land_category("dr") == "built_up"
